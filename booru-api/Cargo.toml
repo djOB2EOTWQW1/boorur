@@ -1,0 +1,8 @@
+[package]
+name = "booru-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+booru-core = { path = "../booru-core" }
+thiserror.workspace = true
