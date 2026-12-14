@@ -9,6 +9,7 @@ use booru_api::yandere::{self, YandereProvider, YandereTransport};
 use booru_core::{
     DownloadUnavailable, PageRequest, Post, PostId, PostPage, Provider, ProviderError, Rating,
     RatingSelection, SearchQuery, SiteId, SkipReason, SkippedPost, Tag, TagSuggestion,
+    search_posts,
 };
 use common::{check_search, check_suggestions};
 use reqwest::{Response, Url};
@@ -105,6 +106,43 @@ async fn recorded_search_maps_posts_in_order_with_both_links() {
         }),
     )
     .await;
+}
+
+#[tokio::test]
+async fn application_search_with_no_tags_filters_previews_in_source_order() {
+    let mut rows: Vec<Value> = serde_json::from_slice(POSTS).unwrap();
+    let mut hidden = rows[0].clone();
+    hidden["rating"] = json!("e");
+    hidden["id"] = json!(1);
+    hidden["preview_url"] = json!("https://example.invalid/hidden.jpg");
+    rows.insert(1, hidden);
+    for (ratings, filter, last_code) in [
+        (RatingSelection::Default, "rating%3As", "s"),
+        (
+            RatingSelection::Explicit([Rating::Safe, Rating::Questionable].into_iter().collect()),
+            "-rating%3Ae",
+            "q",
+        ),
+    ] {
+        rows[2]["rating"] = json!(last_code);
+        let query = SearchQuery {
+            tags: vec![],
+            ratings,
+        };
+        let url = format!("https://yande.re/post.json?tags={filter}&page=1&limit=3");
+        let provider = replay(&url, serde_json::to_vec(&rows).unwrap());
+        let result = search_posts(&provider, &query, page(1, 3)).await.unwrap();
+        assert!(result.has_next);
+        assert!(result.skipped.is_empty());
+        let previews: Vec<_> = result.posts.iter().map(Post::preview_url).collect();
+        assert_eq!(
+            previews,
+            [
+                rows[0]["preview_url"].as_str(),
+                rows[2]["preview_url"].as_str()
+            ]
+        );
+    }
 }
 
 #[tokio::test]

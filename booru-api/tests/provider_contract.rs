@@ -3,7 +3,7 @@ mod common;
 use booru_api::fake::FakeProvider;
 use booru_core::{
     PageRequest, Post, PostId, PostPage, Provider, ProviderError, Rating, RatingSelection,
-    SearchQuery, SiteId, SkipReason, SkippedPost, Tag, TagSuggestion,
+    SearchQuery, SiteId, SkipReason, SkippedPost, Tag, TagSuggestion, search_posts,
 };
 use common::{check_search, check_suggestions};
 use std::num::NonZeroU32;
@@ -61,6 +61,25 @@ async fn search_exposes_posts_skips_and_continuation_independently() {
     check_search(&provider, &query, page(1, 2), Ok(first)).await;
     check_search(&provider, &query, page(2, 2), Ok(second)).await;
     check_search(&provider, &query, page(3, 2), Ok(PostPage::default())).await;
+}
+
+#[tokio::test]
+async fn application_search_short_circuits_only_an_empty_selection() {
+    let mut provider = FakeProvider::new(site());
+    let mut query = SearchQuery::new(vec![]);
+    let request = page(1, 1);
+    let failure = ProviderError::RateLimited {
+        retry_after: Some(std::time::Duration::from_secs(8)),
+    };
+    provider.set_search(query.clone(), request, Err(failure.clone()));
+    assert_eq!(search_posts(&provider, &query, request).await, Err(failure));
+
+    // The fake fails any unconfigured call, including this empty selection.
+    query.ratings = RatingSelection::Explicit(Default::default());
+    assert_eq!(
+        search_posts(&provider, &query, request).await,
+        Ok(PostPage::default())
+    );
 }
 
 #[tokio::test]

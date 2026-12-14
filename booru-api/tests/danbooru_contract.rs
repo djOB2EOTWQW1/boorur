@@ -10,6 +10,7 @@ use booru_api::danbooru::{DanbooruProvider, DanbooruTransport};
 use booru_core::{
     LimitParameter, PageRequest, Post, PostId, PostPage, Provider, ProviderError, Rating,
     RatingSelection, SearchQuery, SearchTagLimit, SkipReason, SkippedPost, Tag, TagSuggestion,
+    search_posts,
 };
 use common::{check_search, check_suggestions};
 use reqwest::{Response, Url};
@@ -331,6 +332,45 @@ async fn failures_preserve_error_categories() {
 
 const POSTS: &str = include_str!("fixtures/danbooru/posts.json");
 const TAGS: &str = include_str!("fixtures/danbooru/tags.json");
+
+#[tokio::test]
+async fn application_search_preserves_continuation_after_filtering_a_whole_page() {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(POSTS).unwrap();
+    let mut first = rows.clone();
+    first[0]["rating"] = serde_json::json!("s");
+    first[1]["rating"] = serde_json::json!("?");
+    let provider = adapter([
+        ok(
+            "/posts.json?tags=landscape+sky+id%3A%3E0+rating%3Ag&page=1&limit=2",
+            &serde_json::to_string(&first).unwrap(),
+        ),
+        ok(
+            "/posts.json?tags=landscape+sky+id%3A%3E0+rating%3Ag&page=2&limit=2",
+            &serde_json::to_string(&rows[..1]).unwrap(),
+        ),
+    ]);
+    let search = query(&["landscape", "sky", "id:>0"]);
+    assert_eq!(
+        search_posts(&provider, &search, page(1, 2)).await.unwrap(),
+        PostPage {
+            posts: vec![],
+            skipped: vec![SkippedPost {
+                id: rows[1]["id"].as_u64(),
+                reason: SkipReason::UnknownRating { code: "?".into() },
+            }],
+            has_next: true,
+        }
+    );
+    let last = search_posts(&provider, &search, page(2, 2)).await.unwrap();
+    assert!(!last.has_next);
+    assert!(last.skipped.is_empty());
+    assert_eq!(last.posts.len(), 1);
+    assert_eq!(last.posts[0].rating, Rating::General);
+    assert_eq!(
+        last.posts[0].preview_url(),
+        rows[0]["preview_file_url"].as_str()
+    );
+}
 
 #[tokio::test]
 async fn recorded_search_maps_the_complete_page_in_order() {
