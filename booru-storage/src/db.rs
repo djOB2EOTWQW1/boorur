@@ -16,6 +16,10 @@ pub enum StorageError {
     UnsupportedVersion(i32),
     #[error("unversioned metadata database already contains schema objects")]
     UnversionedSchema,
+    #[error("invalid stored rating {0:?}")]
+    InvalidRating(String),
+    #[error("invalid stored tag: {0}")]
+    InvalidTag(#[from] booru_core::TagError),
 }
 
 #[derive(Debug)]

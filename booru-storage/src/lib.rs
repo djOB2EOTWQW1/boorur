@@ -3,6 +3,7 @@
 mod config;
 mod db;
 mod paths;
+mod posts;
 
 pub use config::{AppConfig, ConfigError};
 pub use db::{MetadataStore, StorageError};
