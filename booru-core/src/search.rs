@@ -1,6 +1,6 @@
 use crate::{RatingSelection, Tag};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SearchQuery {
     pub tags: Vec<Tag>,
     pub ratings: RatingSelection,

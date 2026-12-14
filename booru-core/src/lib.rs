@@ -1,12 +1,16 @@
 //! Domain models shared by booru adapters and clients.
 
 mod post;
+mod provider;
 mod rating;
 mod search;
 mod site;
 mod tag;
 
 pub use post::{DownloadUnavailable, Post, PostId};
+pub use provider::{
+    PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,
+};
 pub use rating::{Rating, RatingSelection};
 pub use search::SearchQuery;
 pub use site::{InvalidSiteId, SiteId};

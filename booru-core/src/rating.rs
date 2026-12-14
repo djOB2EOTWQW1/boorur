@@ -9,7 +9,7 @@ pub enum Rating {
     Explicit,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum RatingSelection {
     #[default]
     Default,
