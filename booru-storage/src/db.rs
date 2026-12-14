@@ -12,9 +12,9 @@ pub enum StorageError {
     DataDirectory { path: PathBuf, source: io::Error },
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("unsupported metadata schema version {0}")]
+    #[error("unsupported database schema version {0}")]
     UnsupportedVersion(i32),
-    #[error("unversioned metadata database already contains schema objects")]
+    #[error("unversioned database already contains schema objects")]
     UnversionedSchema,
     #[error("invalid stored rating {0:?}")]
     InvalidRating(String),
@@ -36,17 +36,17 @@ impl MetadataStore {
         })?;
         let mut connection = Connection::open(paths.metadata_file())?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        migrate(&mut connection)?;
+        migrate(&mut connection, MIGRATIONS)?;
         Ok(Self { connection })
     }
 }
 
-fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
+pub(crate) fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), StorageError> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let applied =
         usize::try_from(version).map_err(|_| StorageError::UnsupportedVersion(version))?;
-    let pending = MIGRATIONS
+    let pending = migrations
         .get(applied..)
         .ok_or(StorageError::UnsupportedVersion(version))?;
     if applied == 0 {

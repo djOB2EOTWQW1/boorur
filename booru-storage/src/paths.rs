@@ -60,4 +60,8 @@ impl AppPaths {
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
     }
+
+    pub fn cache_file(&self) -> PathBuf {
+        self.cache_dir.join("cache.sqlite3")
+    }
 }
