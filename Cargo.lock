@@ -80,7 +80,10 @@ dependencies = [
 name = "booru-storage"
 version = "0.1.0"
 dependencies = [
+ "booru-core",
  "directories",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

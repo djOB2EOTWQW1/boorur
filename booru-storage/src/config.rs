@@ -1,0 +1,123 @@
+use crate::AppPaths;
+use booru_core::{Rating, RatingSelection};
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
+use std::fs;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use tempfile::NamedTempFile;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum ConfigError {
+    #[error("could not access configuration at {path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("invalid configuration at {path}: {source}")]
+    Format {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppConfig {
+    pub ratings: RatingSelection,
+}
+
+impl AppConfig {
+    /// Missing settings use domain defaults. Reading never creates application files.
+    pub fn load(paths: &AppPaths) -> Result<Self, ConfigError> {
+        let path = paths.config_file();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(source) => return Err(ConfigError::Io { path, source }),
+        };
+        serde_json::from_slice(&bytes).map_err(|source| ConfigError::Format { path, source })
+    }
+
+    /// Replace the configuration only after the new document has been written completely.
+    pub fn save(&self, paths: &AppPaths) -> Result<(), ConfigError> {
+        let path = paths.config_file();
+        let ratings = match &self.ratings {
+            RatingSelection::Default => None,
+            RatingSelection::Explicit(set) => Some(set.iter().copied().map(StoredRating).collect()),
+        };
+        let mut bytes = serde_json::to_vec_pretty(&ConfigFields { ratings }).map_err(|source| {
+            ConfigError::Format {
+                path: path.clone(),
+                source,
+            }
+        })?;
+        bytes.push(b'\n');
+
+        let io_error = |source| ConfigError::Io {
+            path: path.clone(),
+            source,
+        };
+        fs::create_dir_all(paths.config_dir()).map_err(io_error)?;
+        let mut temp = NamedTempFile::new_in(paths.config_dir()).map_err(io_error)?;
+        temp.write_all(&bytes).map_err(io_error)?;
+        temp.persist(&path).map_err(|e| io_error(e.error))?;
+        Ok(())
+    }
+}
+
+// Serde's derived struct decoder also accepts positional arrays. Settings are a JSON object.
+impl<'de> Deserialize<'de> for AppConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ConfigObject;
+
+        impl<'de> Visitor<'de> for ConfigObject {
+            type Value = AppConfig;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a configuration object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<AppConfig, M::Error> {
+                let fields = ConfigFields::deserialize(MapAccessDeserializer::new(map))?;
+                let ratings = match fields.ratings {
+                    None => RatingSelection::Default,
+                    Some(list) => {
+                        RatingSelection::Explicit(list.into_iter().map(|r| r.0).collect())
+                    }
+                };
+                Ok(AppConfig { ratings })
+            }
+        }
+
+        deserializer.deserialize_map(ConfigObject)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigFields {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_ratings"
+    )]
+    ratings: Option<Vec<StoredRating>>,
+}
+
+// Only an absent field selects the default. An explicit JSON null is a format error.
+fn present_ratings<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<StoredRating>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredRating(#[serde(with = "RatingName")] Rating);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Rating", rename_all = "lowercase")]
+enum RatingName {
+    Safe,
+    General,
+    Sensitive,
+    Questionable,
+    Explicit,
+}
