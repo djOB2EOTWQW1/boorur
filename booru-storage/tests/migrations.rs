@@ -1,0 +1,95 @@
+use booru_storage::{AppPaths, MetadataStore, StorageError};
+use rusqlite::{Connection, ErrorCode};
+use std::fs;
+
+fn paths(root: &tempfile::TempDir) -> AppPaths {
+    AppPaths::new(
+        root.path().join("config"),
+        root.path().join("data"),
+        root.path().join("cache"),
+    )
+}
+
+fn version(conn: &Connection) -> i32 {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn first_open_creates_only_the_metadata_database() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    assert_eq!(
+        paths.metadata_file(),
+        paths.data_dir().join("metadata.sqlite3")
+    );
+    assert!(!paths.data_dir().exists());
+    drop(MetadataStore::open(&paths).unwrap());
+    assert!(!paths.config_dir().exists());
+    assert!(!paths.cache_dir().exists());
+    let conn = Connection::open(paths.metadata_file()).unwrap();
+    assert_eq!(version(&conn), 1);
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+        .unwrap();
+    let tables = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(tables, ["post_tags", "posts"]);
+}
+
+#[test]
+fn rejects_future_and_unversioned_databases_with_their_data_intact() {
+    for existing_version in [0, 2] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(&root);
+        fs::create_dir(paths.data_dir()).unwrap();
+        let conn = Connection::open(paths.metadata_file()).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE existing(value TEXT); INSERT INTO existing VALUES ('preserved')",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", existing_version)
+            .unwrap();
+        drop(conn);
+
+        let error = MetadataStore::open(&paths).unwrap_err();
+        match existing_version {
+            0 => assert!(matches!(error, StorageError::UnversionedSchema)),
+            _ => assert!(matches!(error, StorageError::UnsupportedVersion(2))),
+        }
+        let conn = Connection::open(paths.metadata_file()).unwrap();
+        assert_eq!(version(&conn), existing_version);
+        let value: String = conn
+            .query_row("SELECT value FROM existing", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, "preserved");
+    }
+}
+
+#[test]
+fn failed_migration_commit_rolls_back_schema_and_version_and_can_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    fs::create_dir(paths.data_dir()).unwrap();
+    let reader = Connection::open(paths.metadata_file()).unwrap();
+    // In rollback-journal mode a reader permits the DDL but blocks the final commit.
+    reader
+        .execute_batch("PRAGMA journal_mode=DELETE; BEGIN; SELECT * FROM sqlite_schema;")
+        .unwrap();
+    let error = MetadataStore::open(&paths).unwrap_err();
+    assert!(
+        matches!(error, StorageError::Sqlite(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
+    );
+    reader.execute_batch("COMMIT").unwrap();
+
+    assert_eq!(version(&reader), 0);
+    let count: u32 = reader
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    drop(MetadataStore::open(&paths).unwrap());
+    assert_eq!(version(&reader), 1);
+}

@@ -1,0 +1,63 @@
+use crate::AppPaths;
+use rusqlite::{Connection, TransactionBehavior};
+use std::{fs, io, path::PathBuf};
+use thiserror::Error;
+
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_initial.sql")];
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum StorageError {
+    #[error("could not create data directory {path}: {source}")]
+    DataDirectory { path: PathBuf, source: io::Error },
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("unsupported metadata schema version {0}")]
+    UnsupportedVersion(i32),
+    #[error("unversioned metadata database already contains schema objects")]
+    UnversionedSchema,
+}
+
+#[derive(Debug)]
+pub struct MetadataStore {
+    pub(crate) connection: Connection,
+}
+
+impl MetadataStore {
+    /// Open the metadata database, creating the data directory and migrating as needed.
+    pub fn open(paths: &AppPaths) -> Result<Self, StorageError> {
+        fs::create_dir_all(paths.data_dir()).map_err(|source| StorageError::DataDirectory {
+            path: paths.data_dir().to_owned(),
+            source,
+        })?;
+        let mut connection = Connection::open(paths.metadata_file())?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut connection)?;
+        Ok(Self { connection })
+    }
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: i32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let applied =
+        usize::try_from(version).map_err(|_| StorageError::UnsupportedVersion(version))?;
+    let pending = MIGRATIONS
+        .get(applied..)
+        .ok_or(StorageError::UnsupportedVersion(version))?;
+    if applied == 0 {
+        let nonempty: bool =
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
+                row.get(0)
+            })?;
+        if nonempty {
+            return Err(StorageError::UnversionedSchema);
+        }
+    }
+    for (next_version, sql) in (version + 1..).zip(pending) {
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", next_version)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
