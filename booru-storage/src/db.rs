@@ -8,6 +8,12 @@ const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_initial.sql")];
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum StorageError {
+    #[error("could not create cache directory {path}: {source}")]
+    CacheDirectory { path: PathBuf, source: io::Error },
+    #[error("cache value of {size} bytes exceeds the limit of {limit} bytes")]
+    CacheValueTooLarge { size: u64, limit: u64 },
+    #[error("cache timestamp is outside the supported Unix nanosecond range")]
+    CacheTimestampOutOfRange,
     #[error("could not create data directory {path}: {source}")]
     DataDirectory { path: PathBuf, source: io::Error },
     #[error("SQLite error: {0}")]
@@ -41,7 +47,10 @@ impl MetadataStore {
     }
 }
 
-pub(crate) fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), StorageError> {
+pub(crate) fn migrate(
+    connection: &mut Connection,
+    migrations: &[&str],
+) -> Result<(), StorageError> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let applied =
