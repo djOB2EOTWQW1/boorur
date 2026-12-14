@@ -4,6 +4,7 @@ pub mod danbooru;
 mod error;
 #[cfg(feature = "fake")]
 pub mod fake;
+mod response;
 pub mod yandere;
 
 pub use error::RatingMappingError;

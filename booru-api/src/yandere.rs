@@ -92,7 +92,11 @@ impl<T: YandereTransport> Provider for YandereProvider<T> {
             return Ok(PostPage::default());
         };
         let response = self.transport.get_response(url).await?;
-        response::posts(&self.site, &response::body(response).await?, page.size)
+        response::posts(
+            &self.site,
+            &crate::response::body(response).await?,
+            page.size,
+        )
     }
 
     async fn suggest_tags(
@@ -103,6 +107,6 @@ impl<T: YandereTransport> Provider for YandereProvider<T> {
         self.capabilities().validate_suggestions(limit)?;
         let url = request::suggestions(prefix, limit);
         let response = self.transport.get_response(url).await?;
-        response::suggestions(&response::body(response).await?, prefix, limit)
+        response::suggestions(&crate::response::body(response).await?, prefix, limit)
     }
 }
