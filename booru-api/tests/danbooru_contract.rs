@@ -8,8 +8,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use booru_api::danbooru::{DanbooruProvider, DanbooruTransport};
 use booru_core::{
-    LimitParameter, PageRequest, PostPage, Provider, ProviderError, Rating, RatingSelection,
-    SearchQuery, SearchTagLimit, SkipReason, SkippedPost, Tag,
+    LimitParameter, PageRequest, Post, PostId, PostPage, Provider, ProviderError, Rating,
+    RatingSelection, SearchQuery, SearchTagLimit, SkipReason, SkippedPost, Tag, TagSuggestion,
 };
 use common::{check_search, check_suggestions};
 use reqwest::{Response, Url};
@@ -327,6 +327,116 @@ async fn failures_preserve_error_categories() {
         Err(ProviderError::InvalidResponse(_))
     ));
     check_suggestions(&provider, "landsc", n(3), Err(offline)).await;
+}
+
+const POSTS: &str = include_str!("fixtures/danbooru/posts.json");
+const TAGS: &str = include_str!("fixtures/danbooru/tags.json");
+
+#[tokio::test]
+async fn recorded_search_maps_the_complete_page_in_order() {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(POSTS).unwrap();
+    assert_eq!(rows.len(), 2);
+    let provider = adapter([ok(SEARCH, POSTS)]);
+    assert_eq!(provider.site_id().as_str(), "danbooru");
+    let expected = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row["rating"], "g");
+            Post::new(
+                PostId {
+                    site: provider.site_id().clone(),
+                    number: row["id"].as_u64().unwrap(),
+                },
+                row["tag_string"]
+                    .as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .map(|name| Tag::new(name).unwrap())
+                    .collect(),
+                Rating::General,
+                row["preview_file_url"].as_str().map(str::to_owned),
+                row["file_url"].as_str().map(str::to_owned),
+            )
+        })
+        .collect();
+    check_search(
+        &provider,
+        &query(&["landscape"]),
+        page(1, 2),
+        Ok(PostPage {
+            posts: expected,
+            skipped: vec![],
+            has_next: true,
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn short_pages_preserve_each_rating_and_independent_links() {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(POSTS).unwrap();
+    for (code, rating, preview, original) in [
+        ("g", Rating::General, true, true),
+        ("s", Rating::Sensitive, false, true),
+        ("q", Rating::Questionable, true, false),
+        ("e", Rating::Explicit, false, false),
+    ] {
+        let mut row = rows[0].clone();
+        row["rating"] = serde_json::json!(code);
+        if !preview {
+            row["preview_file_url"] = serde_json::Value::Null;
+        }
+        if !original {
+            row.as_object_mut().unwrap().remove("file_url");
+        }
+        let mut search = query(&["landscape"]);
+        search.ratings = RatingSelection::Explicit([rating].into_iter().collect());
+        let target = format!("/posts.json?tags=landscape+rating%3A{code}&page=1&limit=2");
+        let body = serde_json::to_string(&[row]).unwrap();
+        let page = adapter([ok(&target, &body)])
+            .search(&search, page(1, 2))
+            .await
+            .unwrap();
+        assert!(!page.has_next);
+        assert!(page.skipped.is_empty());
+        assert_eq!(page.posts.len(), 1);
+        assert_eq!(page.posts[0].rating, rating);
+        assert_eq!(page.posts[0].preview_url().is_some(), preview);
+        assert_eq!(page.posts[0].download_url().is_ok(), original);
+    }
+}
+
+#[tokio::test]
+async fn recorded_suggestions_keep_prefix_order_and_counts() {
+    let expected = [("landscape", 10707), ("landscape_ngw", 2), ("landsc", 0)]
+        .into_iter()
+        .map(|(name, count)| TagSuggestion {
+            name: Tag::new(name).unwrap(),
+            post_count: Some(count),
+        })
+        .collect();
+    check_suggestions(&adapter([ok(SUGGEST, TAGS)]), "landsc", n(3), Ok(expected)).await;
+}
+
+#[tokio::test]
+async fn suggestions_enforce_the_prefix_and_limit_and_allow_missing_counts() {
+    let mut rows: Vec<serde_json::Value> = serde_json::from_str(TAGS).unwrap();
+    let mut missing = rows[0].clone();
+    missing.as_object_mut().unwrap().remove("post_count");
+    rows[0]["name"] = serde_json::json!("unrelated");
+    rows.insert(1, missing);
+    let body = serde_json::to_string(&rows).unwrap();
+    let target = "/tags.json?search%5Bname_matches%5D=landsc*&search%5Border%5D=count&limit=1";
+    check_suggestions(
+        &adapter([ok(target, &body)]),
+        "landsc",
+        n(1),
+        Ok(vec![TagSuggestion {
+            name: Tag::new("landscape").unwrap(),
+            post_count: None,
+        }]),
+    )
+    .await;
 }
 
 #[tokio::test]
