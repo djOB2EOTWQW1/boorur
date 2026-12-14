@@ -73,6 +73,8 @@ pub trait Provider: Send + Sync {
         SiteCapabilities::default()
     }
 
+    /// Fetches a source page. Use [`crate::search_posts`] for display or preview loading,
+    /// since the server can return posts outside the requested rating selection.
     async fn search(
         &self,
         query: &SearchQuery,
