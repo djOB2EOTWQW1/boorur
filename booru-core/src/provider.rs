@@ -1,9 +1,10 @@
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::{Post, SearchQuery, SiteId, Tag};
+use crate::{LimitParameter, Post, SearchQuery, SiteCapabilities, SiteId, Tag};
 
 /// Page numbers start at one. Adapters translate them to the site's convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,11 +47,31 @@ pub struct TagSuggestion {
 pub enum ProviderError {
     #[error("provider request failed: {0}")]
     RequestFailed(String),
+    #[error("unsupported provider operation: {operation}")]
+    UnsupportedOperation { operation: &'static str },
+    #[error("{parameter:?} limit is {maximum}, requested {requested}")]
+    LimitExceeded {
+        parameter: LimitParameter,
+        maximum: NonZeroU32,
+        requested: usize,
+    },
+    #[error("provider rate limit reached")]
+    RateLimited { retry_after: Option<Duration> },
+    #[error("provider denied access")]
+    AccessDenied,
+    #[error("transport error: {0}")]
+    Transport(String),
+    #[error("invalid provider response: {0}")]
+    InvalidResponse(String),
 }
 
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn site_id(&self) -> &SiteId;
+
+    fn capabilities(&self) -> SiteCapabilities {
+        SiteCapabilities::default()
+    }
 
     async fn search(
         &self,

@@ -1,5 +1,6 @@
 //! Domain models shared by booru adapters and clients.
 
+mod capabilities;
 mod post;
 mod provider;
 mod rating;
@@ -7,6 +8,7 @@ mod search;
 mod site;
 mod tag;
 
+pub use capabilities::{LimitParameter, SearchTagLimit, SiteCapabilities};
 pub use post::{DownloadUnavailable, Post, PostId};
 pub use provider::{
     PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,
