@@ -53,6 +53,10 @@ impl AppPaths {
         self.data_dir.join("metadata.sqlite3")
     }
 
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.data_dir.join("downloads")
+    }
+
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
     }

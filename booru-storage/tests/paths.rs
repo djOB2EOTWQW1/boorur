@@ -23,6 +23,7 @@ fn linux_directories_follow_xdg_without_creating_files() {
             assert_eq!(path, home.join(root).join("booru-what"));
         }
         assert_eq!(paths.config_file(), paths.config_dir().join("config.json"));
+        assert_eq!(paths.downloads_dir(), paths.data_dir().join("downloads"));
         assert_eq!(fs::read_dir(home).unwrap().count(), 0);
         return;
     }
