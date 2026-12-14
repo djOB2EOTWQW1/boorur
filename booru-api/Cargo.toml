@@ -6,3 +6,14 @@ edition.workspace = true
 [dependencies]
 booru-core = { path = "../booru-core" }
 thiserror.workspace = true
+async-trait = { workspace = true, optional = true }
+
+[features]
+fake = ["dep:async-trait"]
+
+[dev-dependencies]
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "macros"] }
+
+[[test]]
+name = "provider_contract"
+required-features = ["fake"]
