@@ -1,5 +1,5 @@
 [workspace]
-members = ["booru-core", "booru-api"]
+members = ["booru-core", "booru-api", "booru-storage"]
 resolver = "3"
 
 [workspace.package]

@@ -1,0 +1,55 @@
+use directories::ProjectDirs;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+#[error("could not determine system directories for booru-what")]
+pub struct ProjectDirsUnavailable;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    config_dir: PathBuf,
+    data_dir: PathBuf,
+    cache_dir: PathBuf,
+}
+
+impl AppPaths {
+    /// Resolve platform defaults without accessing or creating application files.
+    pub fn discover() -> Result<Self, ProjectDirsUnavailable> {
+        let dirs = ProjectDirs::from("", "", "booru-what").ok_or(ProjectDirsUnavailable)?;
+        Ok(Self::new(
+            dirs.config_dir(),
+            dirs.data_local_dir(),
+            dirs.cache_dir(),
+        ))
+    }
+
+    /// Use explicit application directories (including the application name, if desired).
+    pub fn new(
+        config_dir: impl Into<PathBuf>,
+        data_dir: impl Into<PathBuf>,
+        cache_dir: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            data_dir: data_dir.into(),
+            cache_dir: cache_dir.into(),
+        }
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.config_dir.join("config.json")
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+}
