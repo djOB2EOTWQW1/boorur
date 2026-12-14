@@ -118,3 +118,48 @@ async fn suggestions_preserve_prefix_limit_order_and_optional_count() {
     check_suggestions(&provider, "x", one, Ok(vec![])).await;
     assert!(provider.suggest_tags("BL", one).await.is_err());
 }
+
+#[tokio::test]
+async fn provider_exposes_and_enforces_its_profile_and_preserves_retry_after() {
+    use booru_core::{LimitParameter, SearchTagLimit, SiteCapabilities};
+    use std::time::Duration;
+
+    let one = NonZeroU32::MIN;
+    let caps = SiteCapabilities {
+        search_tag_limit: SearchTagLimit::Maximum(one),
+        supports_tag_suggestions: false,
+        ..SiteCapabilities::default()
+    };
+    let mut fake = FakeProvider::with_capabilities(site(), caps);
+    let valid = SearchQuery::new(vec![tag("sky")]);
+    let invalid = SearchQuery::new(vec![tag("sky"), tag("water")]);
+    let failure = ProviderError::RateLimited {
+        retry_after: Some(Duration::from_secs(8)),
+    };
+    fake.set_search(valid.clone(), page(1, 1), Err(failure.clone()));
+    fake.set_search(invalid.clone(), page(1, 1), Ok(PostPage::default()));
+    fake.set_suggestions("sk", one, Ok(vec![]));
+    let provider: &dyn Provider = &fake;
+    assert_eq!(provider.capabilities(), caps);
+    check_search(provider, &valid, page(1, 1), Err(failure)).await;
+    check_search(
+        provider,
+        &invalid,
+        page(1, 1),
+        Err(ProviderError::LimitExceeded {
+            parameter: LimitParameter::SearchTags,
+            maximum: one,
+            requested: 2,
+        }),
+    )
+    .await;
+    check_suggestions(
+        provider,
+        "sk",
+        one,
+        Err(ProviderError::UnsupportedOperation {
+            operation: "suggest_tags",
+        }),
+    )
+    .await;
+}

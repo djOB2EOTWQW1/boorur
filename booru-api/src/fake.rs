@@ -4,21 +4,28 @@ use std::num::NonZeroU32;
 
 use async_trait::async_trait;
 use booru_core::{
-    PageRequest, PostPage, Provider, ProviderError, SearchQuery, SiteId, TagSuggestion,
+    PageRequest, PostPage, Provider, ProviderError, SearchQuery, SiteCapabilities, SiteId,
+    TagSuggestion,
 };
 
 type Responses<K, V> = HashMap<K, Result<V, ProviderError>>;
 
 pub struct FakeProvider {
     site: SiteId,
+    capabilities: SiteCapabilities,
     searches: HashMap<SearchQuery, Responses<PageRequest, PostPage>>,
     suggestions: HashMap<String, Responses<NonZeroU32, Vec<TagSuggestion>>>,
 }
 
 impl FakeProvider {
     pub fn new(site: SiteId) -> Self {
+        Self::with_capabilities(site, SiteCapabilities::default())
+    }
+
+    pub fn with_capabilities(site: SiteId, capabilities: SiteCapabilities) -> Self {
         Self {
             site,
+            capabilities,
             searches: HashMap::new(),
             suggestions: HashMap::new(),
         }
@@ -52,11 +59,18 @@ impl Provider for FakeProvider {
         &self.site
     }
 
+    fn capabilities(&self) -> SiteCapabilities {
+        self.capabilities
+    }
+
     async fn search(
         &self,
         query: &SearchQuery,
         page: PageRequest,
     ) -> Result<PostPage, ProviderError> {
+        // Fake search counts each explicit tag once and adds no server filters.
+        self.capabilities
+            .validate_search(query.tags.len(), page.size)?;
         self.searches
             .get(query)
             .and_then(|pages| pages.get(&page))
@@ -73,6 +87,7 @@ impl Provider for FakeProvider {
         prefix: &str,
         limit: NonZeroU32,
     ) -> Result<Vec<TagSuggestion>, ProviderError> {
+        self.capabilities.validate_suggestions(limit)?;
         let response = self
             .suggestions
             .get(prefix)
