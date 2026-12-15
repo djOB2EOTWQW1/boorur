@@ -1,0 +1,362 @@
+use std::{
+    collections::VecDeque,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use tokio::{sync::watch, task::AbortHandle, time::Instant};
+
+use crate::{
+    DownloadControl, DownloadError, DownloadedPost, OriginalError, OriginalSource, Post, PostId,
+    QueueDownloadStore, SavedFile, download::finish_download,
+};
+
+/// Stable within the queue that issued it.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct JobId(usize);
+
+#[derive(Debug, Clone)]
+pub enum DownloadState {
+    Queued,
+    Running,
+    Cancelling,
+    WaitingRetry { delay: Duration },
+    Cancelled,
+    Failed(Arc<DownloadError>),
+    Succeeded,
+}
+
+impl DownloadState {
+    fn active(&self) -> bool {
+        !matches!(self, Self::Cancelled | Self::Failed(_) | Self::Succeeded)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadJob {
+    pub id: JobId,
+    pub post: PostId,
+    pub state: DownloadState,
+    /// Network attempts started in this run. An explicit network retry starts a new run.
+    pub attempt: u8,
+    pub bytes_written: u64,
+    pub total_bytes: Option<u64>,
+    /// Retained across metadata-only retries.
+    pub saved_file: Option<SavedFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelResult {
+    Requested,
+    TooLate,
+    UnknownJob,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum RetryError {
+    #[error("unknown download job")]
+    UnknownJob,
+    #[error("only a cancelled or failed job can be retried")]
+    InvalidState,
+    #[error("another job for this post is already active")]
+    PostActive(JobId),
+}
+
+struct Entry {
+    post: Arc<Post>,
+    job: DownloadJob,
+    control: Option<DownloadControl>,
+    timer: Option<AbortHandle>,
+}
+
+struct Jobs {
+    entries: Vec<Entry>,
+    ready: VecDeque<JobId>,
+    running: usize,
+    view: watch::Sender<Vec<DownloadJob>>,
+}
+
+impl Jobs {
+    fn publish(&self, id: JobId) {
+        self.view
+            .send_modify(|jobs| jobs[id.0] = self.entries[id.0].job.clone());
+    }
+
+    fn active_job(&self, post: &PostId) -> Option<JobId> {
+        self.entries
+            .iter()
+            .rev()
+            .map(|e| &e.job)
+            .find(|j| j.post == *post && j.state.active())
+            .map(|j| j.id)
+    }
+
+    fn cancel(&mut self, id: JobId) -> CancelResult {
+        let Some(entry) = self.entries.get_mut(id.0) else {
+            return CancelResult::UnknownJob;
+        };
+        match entry.job.state {
+            DownloadState::Queued => self.ready.retain(|queued| *queued != id),
+            DownloadState::WaitingRetry { .. } => {
+                if let Some(timer) = entry.timer.take() {
+                    timer.abort();
+                }
+            }
+            DownloadState::Running => {
+                if !entry.control.as_ref().unwrap().cancel() {
+                    return CancelResult::TooLate;
+                }
+                entry.job.state = DownloadState::Cancelling;
+                self.publish(id);
+                return CancelResult::Requested;
+            }
+            DownloadState::Cancelling | DownloadState::Cancelled => return CancelResult::Requested,
+            DownloadState::Succeeded | DownloadState::Failed(_) => return CancelResult::TooLate,
+        }
+        entry.job.state = DownloadState::Cancelled;
+        self.publish(id);
+        CancelResult::Requested
+    }
+}
+
+struct Queue {
+    source: Arc<dyn OriginalSource>,
+    store: Arc<dyn QueueDownloadStore>,
+    limit: NonZeroUsize,
+    jobs: Mutex<Jobs>,
+}
+
+/// In-memory FIFO queue for posts selected from search results. Submit work on a Tokio runtime.
+pub struct DownloadQueue {
+    inner: Arc<Queue>,
+}
+
+impl DownloadQueue {
+    pub fn new(source: Arc<dyn OriginalSource>, store: Arc<dyn QueueDownloadStore>) -> Self {
+        Self::with_limit(source, store, NonZeroUsize::new(2).unwrap())
+    }
+
+    pub fn with_limit(
+        source: Arc<dyn OriginalSource>,
+        store: Arc<dyn QueueDownloadStore>,
+        limit: NonZeroUsize,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Queue {
+                source,
+                store,
+                limit,
+                jobs: Mutex::new(Jobs {
+                    entries: Vec::new(),
+                    ready: VecDeque::new(),
+                    running: 0,
+                    view: watch::Sender::new(Vec::new()),
+                }),
+            }),
+        }
+    }
+
+    /// The latest snapshot in submission order. Release borrowed views before queue calls or awaits.
+    pub fn subscribe(&self) -> watch::Receiver<Vec<DownloadJob>> {
+        self.inner.jobs.lock().unwrap().view.subscribe()
+    }
+
+    pub fn enqueue(&self, post: Post) -> JobId {
+        let mut jobs = self.inner.jobs.lock().unwrap();
+        if let Some(id) = jobs.active_job(&post.id) {
+            return id;
+        }
+        let id = JobId(jobs.entries.len());
+        let job = DownloadJob {
+            id,
+            post: post.id.clone(),
+            state: DownloadState::Queued,
+            attempt: 0,
+            bytes_written: 0,
+            total_bytes: None,
+            saved_file: None,
+        };
+        jobs.view.send_modify(|view| view.push(job.clone()));
+        jobs.entries.push(Entry {
+            post: Arc::new(post),
+            job,
+            control: None,
+            timer: None,
+        });
+        jobs.ready.push_back(id);
+        self.inner.start_ready(&mut jobs);
+        id
+    }
+
+    /// Requested cancellation becomes terminal only after any outstanding disk work drains.
+    pub fn cancel(&self, id: JobId) -> CancelResult {
+        self.inner.jobs.lock().unwrap().cancel(id)
+    }
+
+    pub fn retry(&self, id: JobId) -> Result<(), RetryError> {
+        let mut jobs = self.inner.jobs.lock().unwrap();
+        let entry = jobs.entries.get(id.0).ok_or(RetryError::UnknownJob)?;
+        if !matches!(
+            entry.job.state,
+            DownloadState::Cancelled | DownloadState::Failed(_)
+        ) {
+            return Err(RetryError::InvalidState);
+        }
+        if let Some(other) = jobs.active_job(&entry.post.id) {
+            return Err(RetryError::PostActive(other));
+        }
+        let job = &mut jobs.entries[id.0].job;
+        job.state = DownloadState::Queued;
+        if job.saved_file.is_none() {
+            job.attempt = 0;
+            job.bytes_written = 0;
+            job.total_bytes = None;
+        }
+        jobs.publish(id);
+        jobs.ready.push_back(id);
+        self.inner.start_ready(&mut jobs);
+        Ok(())
+    }
+}
+
+impl Drop for DownloadQueue {
+    fn drop(&mut self) {
+        let mut jobs = self.inner.jobs.lock().unwrap();
+        for index in 0..jobs.entries.len() {
+            jobs.cancel(JobId(index));
+        }
+    }
+}
+
+impl Queue {
+    fn start_ready(self: &Arc<Self>, jobs: &mut Jobs) {
+        while jobs.running < self.limit.get() {
+            let Some(id) = jobs.ready.pop_front() else {
+                break;
+            };
+            let entry = &mut jobs.entries[id.0];
+            let queue = Arc::downgrade(self);
+            let control = DownloadControl::new(move |bytes, total| {
+                if let Some(queue) = queue.upgrade() {
+                    let mut jobs = queue.jobs.lock().unwrap();
+                    let job = &mut jobs.entries[id.0].job;
+                    job.bytes_written = bytes;
+                    job.total_bytes = total;
+                    jobs.publish(id);
+                }
+            });
+            let file = entry.job.saved_file.clone();
+            if file.is_none() {
+                entry.job.attempt += 1;
+                entry.job.bytes_written = 0;
+                entry.job.total_bytes = None;
+            }
+            entry.job.state = DownloadState::Running;
+            entry.control = Some(control.clone());
+            let post = entry.post.clone();
+            jobs.running += 1;
+            jobs.publish(id);
+            let queue = self.clone();
+            tokio::spawn(async move {
+                let result = queue.download(&post, file, &control).await;
+                queue.finish(id, result);
+            });
+        }
+    }
+
+    async fn download(
+        &self,
+        post: &Post,
+        saved: Option<SavedFile>,
+        control: &DownloadControl,
+    ) -> Result<DownloadedPost, DownloadError> {
+        let file = match saved {
+            Some(file) => {
+                control.begin_publication()?;
+                file
+            }
+            None => {
+                let original = control.read(self.source.open(post.download_url()?)).await?;
+                self.store
+                    .save_controlled(&post.id, original, control)
+                    .await?
+            }
+        };
+        finish_download(post, self.store.as_ref(), file).await
+    }
+
+    fn finish(self: &Arc<Self>, id: JobId, result: Result<DownloadedPost, DownloadError>) {
+        let mut jobs = self.jobs.lock().unwrap();
+        jobs.running -= 1;
+        let entry = &mut jobs.entries[id.0];
+        entry.control = None;
+        entry.job.state = match result {
+            _ if matches!(entry.job.state, DownloadState::Cancelling) => DownloadState::Cancelled,
+            Ok(downloaded) => {
+                entry.job.bytes_written = downloaded.file.bytes_written;
+                entry.job.saved_file = Some(downloaded.file);
+                DownloadState::Succeeded
+            }
+            Err(error) => {
+                if let Some(delay) = retry_delay(&error, entry.job.attempt) {
+                    self.schedule_retry(entry, delay);
+                    DownloadState::WaitingRetry { delay }
+                } else {
+                    if let DownloadError::Metadata { file, .. } = &error {
+                        entry.job.saved_file = Some(file.clone());
+                    }
+                    DownloadState::Failed(Arc::new(error))
+                }
+            }
+        };
+        jobs.publish(id);
+        self.start_ready(&mut jobs);
+    }
+
+    fn schedule_retry(self: &Arc<Self>, entry: &mut Entry, delay: Duration) {
+        // An unrepresentable server deadline can still be cancelled explicitly.
+        let Some(deadline) = Instant::now().checked_add(delay) else {
+            return;
+        };
+        let queue = self.clone();
+        let id = entry.job.id;
+        entry.timer = Some(
+            tokio::spawn(async move {
+                tokio::time::sleep_until(deadline).await;
+                let mut jobs = queue.jobs.lock().unwrap();
+                let entry = &mut jobs.entries[id.0];
+                // Cancellation and an explicit retry can race a timer already waiting for this lock.
+                if entry.timer.as_ref().map(AbortHandle::id) != Some(tokio::task::id()) {
+                    return;
+                }
+                entry.timer = None;
+                entry.job.state = DownloadState::Queued;
+                jobs.publish(id);
+                jobs.ready.push_back(id);
+                queue.start_ready(&mut jobs);
+            })
+            .abort_handle(),
+        );
+    }
+}
+
+fn retry_delay(error: &DownloadError, attempt: u8) -> Option<Duration> {
+    if attempt >= 3 {
+        return None;
+    }
+    let base = Duration::from_secs(u64::from(attempt));
+    let DownloadError::Original(error) = error else {
+        return None;
+    };
+    let (status, delay) = match error {
+        OriginalError::Transport(_) => return Some(base),
+        OriginalError::HttpStatus(status) => (*status, base),
+        OriginalError::RetryAfter {
+            status,
+            retry_after,
+        } => (*status, base.max(*retry_after)),
+        _ => return None,
+    };
+    matches!(status, 408 | 429 | 500 | 502 | 503 | 504).then_some(delay)
+}

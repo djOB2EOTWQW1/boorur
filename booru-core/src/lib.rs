@@ -30,3 +30,8 @@ pub use thumbnails::{
     MAX_THUMBNAIL_BYTES, ThumbnailCache, ThumbnailCacheError, ThumbnailCard, ThumbnailError,
     ThumbnailRequest, ThumbnailSession, ThumbnailSource, ThumbnailState,
 };
+
+mod download_queue;
+pub use download_queue::{
+    CancelResult, DownloadJob, DownloadQueue, DownloadState, JobId, RetryError,
+};
