@@ -55,3 +55,5 @@ pub async fn check_suggestions(
     }
     assert_eq!(actual, expected);
 }
+
+pub mod facade;

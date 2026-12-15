@@ -189,3 +189,36 @@ async fn provider_exposes_and_enforces_its_profile_and_preserves_retry_after() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn facade_accepts_fake_provider_and_filters_its_page() {
+    let mut provider = FakeProvider::new(site());
+    let query = SearchQuery::new(vec![tag("sky")]);
+    let request = page(1, 2);
+    let posts = [Rating::General, Rating::Explicit]
+        .into_iter()
+        .enumerate()
+        .map(|(i, rating)| {
+            Post::new(
+                PostId {
+                    site: site(),
+                    number: 7 + i as u64,
+                },
+                vec![],
+                rating,
+                None,
+                None,
+            )
+        })
+        .collect();
+    provider.set_search(
+        query.clone(),
+        request,
+        Ok(PostPage {
+            posts,
+            has_next: true,
+            skipped: vec![],
+        }),
+    );
+    common::facade::check_page(provider, &query, request, &[7]).await;
+}

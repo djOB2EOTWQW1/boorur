@@ -388,3 +388,14 @@ async fn live_yandere_contract() {
     assert_eq!(tags.len(), 1);
     assert!(tags[0].name.as_str().starts_with("landsc"));
 }
+
+#[tokio::test]
+async fn facade_exposes_yandere_fixture_as_selectable_posts() {
+    common::facade::check_page(
+        replay(POST_URL, POSTS.into()),
+        &search(),
+        page(1, 2),
+        &[1273228, 1273128],
+    )
+    .await;
+}

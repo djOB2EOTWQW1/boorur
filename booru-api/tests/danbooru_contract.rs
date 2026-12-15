@@ -510,3 +510,14 @@ async fn live_danbooru_contract() {
     assert!(!result.is_empty() && result.len() <= 3);
     assert!(result.iter().all(|t| t.name.as_str().starts_with("landsc")));
 }
+
+#[tokio::test]
+async fn facade_exposes_danbooru_fixture_as_selectable_posts() {
+    common::facade::check_page(
+        adapter([ok(SEARCH, POSTS)]),
+        &query(&["landscape"]),
+        page(1, 2),
+        &[12763342, 12763331],
+    )
+    .await;
+}
