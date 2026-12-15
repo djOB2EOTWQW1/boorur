@@ -38,6 +38,7 @@ metadata use the offline subdirectories of the application's data and cache.
 "#;
 
 #[cfg(feature = "offline")]
+#[tokio::main(flavor = "current_thread")]
 async fn run_session() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::BufRead;
     let session = offline::session()?;
@@ -59,15 +60,14 @@ async fn run_session() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(not(feature = "offline"))]
-async fn run_session() -> Result<(), Box<dyn std::error::Error>> {
+fn run_session() -> Result<(), Box<dyn std::error::Error>> {
     Err(
         "build the session backend with cargo run -p booru-cli --features offline -- session"
             .into(),
     )
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
         [arg] if arg == "--help" => write!(io::stdout().lock(), "{HELP}").map_err(Into::into),
@@ -77,7 +77,7 @@ async fn main() -> ExitCode {
             env!("CARGO_PKG_VERSION")
         )
         .map_err(Into::into),
-        [arg] if arg == "session" => run_session().await,
+        [arg] if arg == "session" => run_session(),
         _ => Err("expected --help, --version, or session".into()),
     };
     match result {
