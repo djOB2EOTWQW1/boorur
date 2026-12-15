@@ -113,6 +113,13 @@ async fn search_distinguishes_tags_ratings_and_page_size() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn application_autocomplete_caches_an_empty_provider_response() {
+    let mut provider = FakeProvider::new(site());
+    provider.set_suggestions("landsc", NonZeroU32::new(3).unwrap(), Ok(vec![]));
+    common::check_autocomplete(provider, vec![]).await;
+}
+
 #[tokio::test]
 async fn suggestions_preserve_prefix_limit_order_and_optional_count() {
     let mut provider = FakeProvider::new(site());

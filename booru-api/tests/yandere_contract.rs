@@ -145,6 +145,18 @@ async fn application_search_with_no_tags_filters_previews_in_source_order() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn application_autocomplete_reuses_recorded_suggestions() {
+    common::check_autocomplete(
+        replay(TAG_URL, TAGS.into()),
+        vec![TagSuggestion {
+            name: tag("landscape"),
+            post_count: Some(6786),
+        }],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn recorded_suggestions_map_names_and_counts() {
     let adapter = replay(TAG_URL, TAGS.into());

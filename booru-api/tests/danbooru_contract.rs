@@ -446,6 +446,18 @@ async fn short_pages_preserve_each_rating_and_independent_links() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn application_autocomplete_reuses_recorded_suggestions() {
+    let expected = [("landscape", 10707), ("landscape_ngw", 2), ("landsc", 0)]
+        .into_iter()
+        .map(|(name, count)| TagSuggestion {
+            name: Tag::new(name).unwrap(),
+            post_count: Some(count),
+        })
+        .collect();
+    common::check_autocomplete(adapter([ok(SUGGEST, TAGS)]), expected).await;
+}
+
 #[tokio::test]
 async fn recorded_suggestions_keep_prefix_order_and_counts() {
     let expected = [("landscape", 10707), ("landscape_ngw", 2), ("landsc", 0)]
