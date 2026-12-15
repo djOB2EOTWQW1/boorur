@@ -1,5 +1,6 @@
 //! Domain models shared by booru adapters and clients.
 
+mod autocomplete;
 mod capabilities;
 mod post;
 mod provider;
@@ -8,6 +9,7 @@ mod search;
 mod site;
 mod tag;
 
+pub use autocomplete::{AutocompleteSession, AutocompleteState};
 pub use capabilities::{LimitParameter, SearchTagLimit, SiteCapabilities};
 pub use post::{DownloadUnavailable, Post, PostId};
 pub use provider::{

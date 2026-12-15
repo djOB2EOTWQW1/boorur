@@ -6,3 +6,7 @@ edition.workspace = true
 [dependencies]
 thiserror.workspace = true
 async-trait.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "test-util"] }
