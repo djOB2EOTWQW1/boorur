@@ -17,7 +17,7 @@ fake = []
 
 [dev-dependencies]
 http = "1"
-tokio = { workspace = true, features = ["rt", "macros", "time", "test-util"] }
+tokio = { workspace = true, features = ["rt", "macros", "time", "test-util", "net", "io-util"] }
 
 [[test]]
 name = "provider_contract"
