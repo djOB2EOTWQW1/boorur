@@ -1,14 +1,16 @@
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use booru_api::download::HttpOriginalSource;
 use booru_core::{
-    DownloadError, DownloadStore, OriginalError, Post, PostId, Rating, SiteId, Tag, download_post,
+    CancelResult, DownloadError, DownloadJob, DownloadQueue, DownloadState, DownloadStore, JobId,
+    OriginalError, Post, PostId, Rating, SiteId, Tag, download_post,
 };
 use booru_storage::{AppPaths, DiskDownloadStore, FileStore, MetadataStore};
 use rusqlite::Connection;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
+    sync::{oneshot, watch},
     task::JoinHandle,
     time::{sleep, timeout},
 };
@@ -264,4 +266,239 @@ async fn metadata_failure_returns_published_file_and_allows_metadata_only_retry(
     store.save_metadata(&post).await.unwrap();
     assert_eq!(reader.get_post(&post.id).unwrap(), Some(post));
     assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
+}
+
+fn queue(paths: &AppPaths) -> DownloadQueue {
+    DownloadQueue::new(
+        Arc::new(HttpOriginalSource::new().unwrap()),
+        Arc::new(DiskDownloadStore::new(
+            FileStore::new(paths),
+            MetadataStore::open(paths).unwrap(),
+        )),
+    )
+}
+
+async fn wait_job(
+    view: &mut watch::Receiver<Vec<DownloadJob>>,
+    id: JobId,
+    predicate: impl Fn(&DownloadJob) -> bool,
+) -> DownloadJob {
+    let snapshot = timeout(
+        Duration::from_secs(5),
+        view.wait_for(|jobs| jobs.iter().any(|j| j.id == id && predicate(j))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    snapshot.iter().find(|j| j.id == id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn queue_reports_disk_progress_with_known_and_unknown_lengths() {
+    for chunked in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let queue = queue(&paths);
+        let mut view = queue.subscribe();
+        let (finish, wait) = oneshot::channel();
+        let (url, served) = server("/file.jpg", move |mut socket| async move {
+            let prefix: &[u8] = if chunked {
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\none\r\n"
+            } else {
+                b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\none"
+            };
+            socket.write_all(prefix).await.unwrap();
+            wait.await.unwrap();
+            socket
+                .write_all(if chunked {
+                    b"3\r\ntwo\r\n0\r\n\r\n"
+                } else {
+                    b"two"
+                })
+                .await
+                .unwrap();
+        })
+        .await;
+        let post = post(url);
+        let id = queue.enqueue(post.clone());
+        assert_eq!(queue.enqueue(post.clone()), id);
+        let partial = wait_job(&mut view, id, |j| j.bytes_written == 3).await;
+        assert_eq!(partial.total_bytes, (!chunked).then_some(6));
+        let staged = fs::read_dir(paths.downloads_dir())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(staged.path()).unwrap(), b"one");
+        assert!(!paths.downloads_dir().join("post-one-7.jpg").exists());
+        finish.send(()).unwrap();
+        let done = wait_job(&mut view, id, |j| {
+            matches!(j.state, DownloadState::Succeeded)
+        })
+        .await;
+        let file = done.saved_file.unwrap();
+        assert_eq!(done.bytes_written, file.bytes_written);
+        assert_eq!(done.bytes_written, fs::metadata(&file.path).unwrap().len());
+        assert_eq!(fs::read(file.path).unwrap(), b"onetwo");
+        assert_eq!(
+            MetadataStore::open(&paths)
+                .unwrap()
+                .get_post(&post.id)
+                .unwrap(),
+            Some(post)
+        );
+        served.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cancelling_http_open_or_body_closes_connection_and_cleans_disk() {
+    use tokio::io::AsyncReadExt;
+    for send_body in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let queue = queue(&paths);
+        let mut view = queue.subscribe();
+        let (ready, wait) = oneshot::channel();
+        let (url, served) = server("/image", move |mut socket| async move {
+            if send_body {
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabc")
+                    .await
+                    .unwrap();
+            }
+            ready.send(()).unwrap();
+            assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+        })
+        .await;
+        let post = post(url);
+        let id = queue.enqueue(post.clone());
+        wait.await.unwrap();
+        if send_body {
+            wait_job(&mut view, id, |j| j.bytes_written == 3).await;
+        }
+        assert_eq!(queue.cancel(id), CancelResult::Requested);
+        wait_job(&mut view, id, |j| {
+            matches!(j.state, DownloadState::Cancelled)
+        })
+        .await;
+        assert!(
+            !paths.downloads_dir().exists()
+                || fs::read_dir(paths.downloads_dir()).unwrap().count() == 0
+        );
+        assert!(
+            MetadataStore::open(&paths)
+                .unwrap()
+                .get_post(&post.id)
+                .unwrap()
+                .is_none()
+        );
+        timeout(Duration::from_secs(2), served)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn queue_retries_only_metadata_and_preserves_published_path() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let queue = queue(&paths);
+    let mut view = queue.subscribe();
+    let conn = Connection::open(paths.metadata_file()).unwrap();
+    conn.execute_batch("CREATE TRIGGER reject_tag BEFORE INSERT ON post_tags BEGIN SELECT RAISE(ABORT, 'reject tag'); END;").unwrap();
+    let (url, served) = fixed("/image", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+    let post = post(url);
+    let id = queue.enqueue(post.clone());
+    let failed = wait_job(&mut view, id, |j| matches!(&j.state, DownloadState::Failed(e) if matches!(e.as_ref(), DownloadError::Metadata { .. }))).await;
+    served.await.unwrap(); // The listener has closed permanently.
+    let saved = failed.saved_file.unwrap();
+    assert_eq!(fs::read(&saved.path).unwrap(), b"ok");
+    let mut reader = MetadataStore::open(&paths).unwrap();
+    assert!(reader.get_post(&post.id).unwrap().is_none());
+    queue.retry(id).unwrap();
+    wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Failed(_))
+    })
+    .await;
+    conn.execute_batch("DROP TRIGGER reject_tag").unwrap();
+    queue.retry(id).unwrap();
+    let done = wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Succeeded)
+    })
+    .await;
+    assert_eq!(done.saved_file.unwrap(), saved);
+    assert_eq!(done.bytes_written, 2);
+    assert_eq!(reader.get_post(&post.id).unwrap(), Some(post));
+    assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn queue_honors_http_retry_after_and_restarts_truncated_files_at_zero() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let queue = queue(&paths);
+    let mut view = queue.subscribe();
+    let (url, served) = fixed(
+        "/busy",
+        b"HTTP/1.1 503 Busy\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n",
+    )
+    .await;
+    let id = queue.enqueue(post(url));
+    wait_job(&mut view, id, |j| matches!(j.state, DownloadState::WaitingRetry { delay } if delay == Duration::from_secs(30))).await;
+    assert_eq!(queue.cancel(id), CancelResult::Requested);
+    served.await.unwrap();
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}/image", listener.local_addr().unwrap());
+    let (cut, wait_cut) = oneshot::channel();
+    let (finish, wait_finish) = oneshot::channel();
+    let served = tokio::spawn(async move {
+        async fn get(listener: &TcpListener) -> TcpStream {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            assert_eq!(line, "GET /image HTTP/1.1\r\n");
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+            }
+            reader.into_inner()
+        }
+        let mut first = get(&listener).await;
+        first
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\npartial")
+            .await
+            .unwrap();
+        wait_cut.await.unwrap();
+        drop(first);
+        let mut second = get(&listener).await;
+        wait_finish.await.unwrap();
+        second
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let job = queue.enqueue(post(url));
+    wait_job(&mut view, job, |j| j.bytes_written == 7).await;
+    cut.send(()).unwrap();
+    wait_job(&mut view, job, |j| {
+        matches!(j.state, DownloadState::WaitingRetry { .. })
+    })
+    .await;
+    assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 0);
+    wait_job(&mut view, job, |j| {
+        j.attempt == 2 && j.bytes_written == 0 && j.total_bytes.is_none()
+    })
+    .await;
+    finish.send(()).unwrap();
+    let done = wait_job(&mut view, job, |j| {
+        matches!(j.state, DownloadState::Succeeded)
+    })
+    .await;
+    assert_eq!(fs::read(done.saved_file.unwrap().path).unwrap(), b"ok");
+    assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
+    served.await.unwrap();
 }
