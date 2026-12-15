@@ -1,0 +1,307 @@
+use std::{
+    fs,
+    num::NonZeroU32,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use booru_core::{
+    AppFacade, AutocompleteState, CancelResult, DownloadError, DownloadJob, DownloadState, JobId,
+    Original, OriginalBody, OriginalError, OriginalSource, PageRequest, Post, PostId, PostPage,
+    Provider, ProviderError, Rating, SearchQuery, SelectedPost, SiteId, SiteSession, Tag,
+    TagSuggestion, ThumbnailError, ThumbnailSource, ThumbnailState,
+};
+use booru_storage::{
+    AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache, FileStore,
+    MetadataStore,
+};
+use rusqlite::Connection;
+use tokio::{
+    sync::{Semaphore, watch},
+    time::timeout,
+};
+
+const WAIT: Duration = Duration::from_secs(5);
+
+struct Catalog(Post);
+impl Catalog {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Post::new(
+            PostId {
+                site: SiteId::new("one").unwrap(),
+                number: 7,
+            },
+            ["skyline", "night", "skyline"]
+                .map(|s| Tag::new(s).unwrap())
+                .into(),
+            Rating::General,
+            Some("preview".into()),
+            Some("original".into()),
+        )))
+    }
+}
+
+#[async_trait]
+impl Provider for Catalog {
+    fn site_id(&self) -> &SiteId {
+        &self.0.id.site
+    }
+    async fn suggest_tags(
+        &self,
+        prefix: &str,
+        _: NonZeroU32,
+    ) -> Result<Vec<TagSuggestion>, ProviderError> {
+        assert_eq!(prefix, "sky");
+        Ok(vec![TagSuggestion {
+            name: self.0.tags[0].clone(),
+            post_count: Some(5),
+        }])
+    }
+    async fn search(
+        &self,
+        query: &SearchQuery,
+        page: PageRequest,
+    ) -> Result<PostPage, ProviderError> {
+        assert_eq!(query.tags, self.0.tags[..1]);
+        assert_eq!(page.number.get(), 1);
+        Ok(PostPage {
+            posts: vec![self.0.clone()],
+            ..Default::default()
+        })
+    }
+}
+
+struct Media {
+    thumbnails: AtomicUsize,
+    originals: AtomicUsize,
+    finish: Arc<Semaphore>,
+}
+impl Media {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            thumbnails: AtomicUsize::new(0),
+            originals: AtomicUsize::new(0),
+            finish: Arc::new(Semaphore::new(0)),
+        })
+    }
+}
+
+#[async_trait]
+impl ThumbnailSource for Media {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, ThumbnailError> {
+        assert_eq!(url, "preview");
+        self.thumbnails.fetch_add(1, Ordering::Relaxed);
+        Ok(b"thumbnail".into())
+    }
+}
+
+struct Body {
+    chunks: std::array::IntoIter<&'static [u8], 2>,
+    finish: Arc<Semaphore>,
+}
+#[async_trait]
+impl OriginalBody for Body {
+    fn content_length(&self) -> Option<u64> {
+        Some(8)
+    }
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError> {
+        if self.chunks.len() == 1 {
+            self.finish.acquire().await.unwrap().forget();
+        }
+        Ok(self.chunks.next().map(<[u8]>::to_vec))
+    }
+}
+#[async_trait]
+impl OriginalSource for Media {
+    async fn open(&self, url: &str) -> Result<Original, OriginalError> {
+        assert_eq!(url, "original");
+        self.originals.fetch_add(1, Ordering::Relaxed);
+        Ok(Original {
+            extension: Some("png".into()),
+            body: Box::new(Body {
+                chunks: [b"orig".as_slice(), b"inal"].into_iter(),
+                finish: self.finish.clone(),
+            }),
+        })
+    }
+}
+
+fn paths(root: &Path) -> AppPaths {
+    AppPaths::new(root.join("config"), root.join("data"), root.join("cache"))
+}
+
+fn app(paths: &AppPaths, media: &Arc<Media>) -> AppFacade {
+    let cache = DiskThumbnailCache::new(CacheStore::open(paths, CachePolicy::default()).unwrap());
+    let store = DiskDownloadStore::new(FileStore::new(paths), MetadataStore::open(paths).unwrap());
+    AppFacade::new(
+        media.clone(),
+        Arc::new(cache),
+        media.clone(),
+        Arc::new(store),
+    )
+}
+
+async fn select(site: &SiteSession, tag: Tag) -> SelectedPost {
+    site.search(
+        &SearchQuery::new(vec![tag]),
+        PageRequest {
+            number: NonZeroU32::MIN,
+            size: NonZeroU32::MIN,
+        },
+    )
+    .await
+    .unwrap()
+    .posts
+    .pop()
+    .unwrap()
+}
+
+async fn thumbnail(site: &mut SiteSession, selected: &SelectedPost) {
+    let mut view = site.thumbnails();
+    site.set_visible(std::slice::from_ref(selected));
+    let cards = timeout(
+        WAIT,
+        view.wait_for(|v| matches!(v.first().map(|c| &c.state), Some(ThumbnailState::Ready(_)))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(cards[0].post, selected.post().id);
+    assert_eq!(
+        cards[0].state,
+        ThumbnailState::Ready(b"thumbnail".as_slice().into())
+    );
+    assert!(cards[0].cache_errors.is_empty());
+}
+
+async fn job(
+    view: &mut watch::Receiver<Vec<DownloadJob>>,
+    id: JobId,
+    accept: impl Fn(&DownloadJob) -> bool,
+) -> DownloadJob {
+    let jobs = timeout(
+        WAIT,
+        view.wait_for(|v| v.iter().any(|j| j.id == id && accept(j))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    jobs.iter().find(|j| j.id == id).unwrap().clone()
+}
+
+#[tokio::test]
+async fn suggested_tag_leads_to_a_cached_thumbnail_and_a_published_original() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let media = Media::new();
+    let catalog = Catalog::new();
+    let mut facade = app(&paths, &media);
+    let site = facade.open_site(catalog.clone());
+    let mut tags = site.suggestions();
+    site.set_input("sky", None);
+    let state = timeout(
+        WAIT,
+        tags.wait_for(|s| matches!(s, AutocompleteState::Ready(Ok(v)) if !v.is_empty())),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    let AutocompleteState::Ready(Ok(suggestions)) = state else {
+        unreachable!()
+    };
+    let tag = suggestions[0].name.clone();
+    let selected = select(site, tag.clone()).await;
+    thumbnail(site, &selected).await;
+    assert_eq!(media.thumbnails.load(Ordering::Relaxed), 1);
+
+    // Force a name collision so the assertions exercise the actual returned path.
+    fs::create_dir_all(paths.downloads_dir()).unwrap();
+    let occupied = paths.downloads_dir().join("post-one-7.png");
+    fs::write(&occupied, b"existing").unwrap();
+    let mut view = facade.downloads();
+    let id = facade.enqueue(&selected);
+    assert_eq!(id, facade.enqueue(&selected));
+    let writing = job(&mut view, id, |j| j.bytes_written == 4).await;
+    assert_eq!(writing.total_bytes, Some(8));
+    media.finish.add_permits(1);
+    let done = job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Succeeded)
+    })
+    .await;
+    let file = done.saved_file.unwrap();
+    assert_eq!(file.path, paths.downloads_dir().join("post-one-7 (1).png"));
+    assert_eq!(file.bytes_written, 8);
+    assert_eq!(fs::read(&file.path).unwrap(), b"original");
+    assert_eq!(fs::read(occupied).unwrap(), b"existing");
+    assert_eq!(media.originals.load(Ordering::Relaxed), 1);
+    drop(facade);
+
+    let stored = MetadataStore::open(&paths)
+        .unwrap()
+        .get_post(&selected.post().id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&stored, selected.post());
+    let mut reopened = app(&paths, &media);
+    let site = reopened.open_site(catalog);
+    let selected = select(site, tag).await;
+    thumbnail(site, &selected).await;
+    assert_eq!(media.thumbnails.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn facade_cancel_and_metadata_retry_keep_the_job_and_saved_file() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let media = Media::new();
+    let mut facade = app(&paths, &media);
+    let site = facade.open_site(Catalog::new());
+    let selected = select(site, Tag::new("skyline").unwrap()).await;
+    let mut view = facade.downloads();
+    let id = facade.enqueue(&selected);
+    job(&mut view, id, |j| j.bytes_written == 4).await;
+    assert_eq!(facade.cancel(id), CancelResult::Requested);
+    job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Cancelled)
+    })
+    .await;
+    assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 0);
+    let mut db = MetadataStore::open(&paths).unwrap();
+    assert!(db.get_post(&selected.post().id).unwrap().is_none());
+
+    let conn = Connection::open(paths.metadata_file()).unwrap();
+    conn.execute_batch("CREATE TRIGGER reject_tag BEFORE INSERT ON post_tags BEGIN SELECT RAISE(ABORT, 'reject tag'); END;").unwrap();
+    media.finish.add_permits(1);
+    facade.retry(id).unwrap();
+    let failed = job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Failed(_))
+    })
+    .await;
+    let saved = failed.saved_file.unwrap();
+    assert!(
+        matches!(failed.state, DownloadState::Failed(error) if matches!(error.as_ref(), DownloadError::Metadata { file, .. } if file == &saved))
+    );
+    assert_eq!(fs::read(&saved.path).unwrap(), b"original");
+    assert!(db.get_post(&selected.post().id).unwrap().is_none());
+    assert_eq!(media.originals.load(Ordering::Relaxed), 2);
+
+    conn.execute_batch("DROP TRIGGER reject_tag").unwrap();
+    facade.retry(id).unwrap();
+    let done = job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Succeeded)
+    })
+    .await;
+    assert_eq!(done.saved_file, Some(saved));
+    assert_eq!(media.originals.load(Ordering::Relaxed), 2);
+    assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
+    assert_eq!(
+        db.get_post(&selected.post().id).unwrap().as_ref(),
+        Some(selected.post())
+    );
+}
