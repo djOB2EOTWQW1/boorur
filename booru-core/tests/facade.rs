@@ -1,0 +1,352 @@
+use std::{
+    num::NonZeroU32,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use booru_core::{
+    AppFacade, AutocompleteState, DownloadControl, DownloadError, DownloadState, DownloadStore,
+    DownloadStoreError, DownloadUnavailable, Original, OriginalBody, OriginalError, OriginalSource,
+    PageRequest, Post, PostId, PostPage, Provider, ProviderError, QueueDownloadStore, Rating,
+    RatingSelection, SavedFile, SearchQuery, SiteId, SkipReason, SkippedPost, Tag, TagSuggestion,
+    ThumbnailCache, ThumbnailCacheError, ThumbnailError, ThumbnailRequest, ThumbnailSource,
+    ThumbnailState,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+
+const WAIT: Duration = Duration::from_secs(3);
+
+type Request<T> = (String, oneshot::Sender<T>);
+
+struct Catalog {
+    site: SiteId,
+    searches: Mutex<Vec<PageRequest>>,
+    suggestions: mpsc::UnboundedSender<Request<Vec<TagSuggestion>>>,
+}
+
+impl Catalog {
+    fn new(
+        name: &str,
+    ) -> (
+        Arc<Self>,
+        mpsc::UnboundedReceiver<Request<Vec<TagSuggestion>>>,
+    ) {
+        let (suggestions, requests) = mpsc::unbounded_channel();
+        (
+            Arc::new(Self {
+                site: SiteId::new(name).unwrap(),
+                searches: Mutex::default(),
+                suggestions,
+            }),
+            requests,
+        )
+    }
+
+    fn post(&self, number: u64, rating: Rating, has_file: bool) -> Post {
+        Post::new(
+            PostId {
+                site: self.site.clone(),
+                number,
+            },
+            vec![],
+            rating,
+            Some(format!("{}/preview/{number}", self.site)),
+            has_file.then(|| format!("{}/original/{number}", self.site)),
+        )
+    }
+}
+
+fn skipped() -> SkippedPost {
+    SkippedPost {
+        id: Some(23),
+        reason: SkipReason::UnknownRating { code: "?".into() },
+    }
+}
+
+#[async_trait]
+impl Provider for Catalog {
+    fn site_id(&self) -> &SiteId {
+        &self.site
+    }
+
+    async fn search(&self, _: &SearchQuery, page: PageRequest) -> Result<PostPage, ProviderError> {
+        self.searches.lock().unwrap().push(page);
+        match page.number.get() {
+            1 => Ok(PostPage {
+                posts: vec![self.post(1, Rating::Explicit, true)],
+                skipped: vec![skipped()],
+                has_next: true,
+            }),
+            2 => Ok(PostPage {
+                posts: vec![
+                    self.post(9, Rating::Safe, true),
+                    self.post(1, Rating::Explicit, true),
+                    self.post(4, Rating::General, false),
+                ],
+                ..Default::default()
+            }),
+            _ => Err(ProviderError::AccessDenied),
+        }
+    }
+
+    async fn suggest_tags(
+        &self,
+        prefix: &str,
+        _: NonZeroU32,
+    ) -> Result<Vec<TagSuggestion>, ProviderError> {
+        let (tx, rx) = oneshot::channel();
+        self.suggestions.send((prefix.into(), tx)).unwrap();
+        Ok(rx.await.unwrap())
+    }
+}
+
+struct Media {
+    previews: mpsc::UnboundedSender<Request<Vec<u8>>>,
+    originals: mpsc::UnboundedSender<Request<Vec<u8>>>,
+}
+#[async_trait]
+impl ThumbnailSource for Media {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, ThumbnailError> {
+        let (tx, rx) = oneshot::channel();
+        self.previews.send((url.into(), tx)).unwrap();
+        Ok(rx.await.unwrap())
+    }
+}
+
+struct Body(Option<Vec<u8>>);
+#[async_trait]
+impl OriginalBody for Body {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError> {
+        Ok(self.0.take())
+    }
+}
+#[async_trait]
+impl OriginalSource for Media {
+    async fn open(&self, url: &str) -> Result<Original, OriginalError> {
+        let (tx, rx) = oneshot::channel();
+        self.originals.send((url.into(), tx)).unwrap();
+        Ok(Original {
+            extension: None,
+            body: Box::new(Body(Some(rx.await.unwrap()))),
+        })
+    }
+}
+
+struct Memory;
+#[async_trait]
+impl ThumbnailCache for Memory {
+    async fn get(&self, _: &ThumbnailRequest) -> Result<Option<Vec<u8>>, ThumbnailCacheError> {
+        Ok(None)
+    }
+    async fn put(&self, _: &ThumbnailRequest, _: Arc<[u8]>) -> Result<(), ThumbnailCacheError> {
+        Ok(())
+    }
+}
+#[async_trait]
+impl DownloadStore for Memory {
+    async fn save_original(
+        &self,
+        id: &PostId,
+        original: Original,
+    ) -> Result<SavedFile, DownloadError> {
+        self.save_controlled(id, original, &DownloadControl::default())
+            .await
+    }
+    async fn save_metadata(&self, _: &Post) -> Result<(), DownloadStoreError> {
+        Ok(())
+    }
+}
+#[async_trait]
+impl QueueDownloadStore for Memory {
+    async fn save_controlled(
+        &self,
+        id: &PostId,
+        mut original: Original,
+        control: &DownloadControl,
+    ) -> Result<SavedFile, DownloadError> {
+        let bytes = control.read(original.body.next_chunk()).await?.unwrap();
+        control.begin_publication()?;
+        Ok(SavedFile {
+            path: format!("{}-{}", id.site, id.number).into(),
+            bytes_written: bytes.len() as u64,
+        })
+    }
+}
+
+struct Client {
+    app: AppFacade,
+    previews: mpsc::UnboundedReceiver<Request<Vec<u8>>>,
+    originals: mpsc::UnboundedReceiver<Request<Vec<u8>>>,
+}
+
+fn client() -> Client {
+    let (preview_tx, previews) = mpsc::unbounded_channel();
+    let (original_tx, originals) = mpsc::unbounded_channel();
+    let media = Arc::new(Media {
+        previews: preview_tx,
+        originals: original_tx,
+    });
+    Client {
+        app: AppFacade::new(media.clone(), Arc::new(Memory), media, Arc::new(Memory)),
+        previews,
+        originals,
+    }
+}
+
+fn page(number: u32) -> PageRequest {
+    PageRequest {
+        number: number.try_into().unwrap(),
+        size: NonZeroU32::new(3).unwrap(),
+    }
+}
+
+async fn requested<T>(
+    requests: &mut mpsc::UnboundedReceiver<Request<T>>,
+    expected: &str,
+) -> oneshot::Sender<T> {
+    let (actual, reply) = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(actual, expected);
+    reply
+}
+
+#[tokio::test(start_paused = true)]
+async fn filtered_selection_preserves_page_boundaries_and_limits_media_io() {
+    let Client {
+        mut app,
+        mut previews,
+        mut originals,
+    } = client();
+    let (provider, _) = Catalog::new("one");
+    let site = app.open_site(provider.clone());
+    let mut query = SearchQuery::new(vec![]);
+    let first = site.search(&query, page(1)).await.unwrap();
+    assert!(first.posts.is_empty() && first.has_next);
+    assert_eq!(first.skipped, [skipped()]);
+    assert_eq!(*provider.searches.lock().unwrap(), [page(1)]);
+    query.ratings = RatingSelection::Explicit(Default::default());
+    assert!(site.search(&query, page(2)).await.unwrap().posts.is_empty());
+    assert_eq!(*provider.searches.lock().unwrap(), [page(1)]);
+    query.ratings = RatingSelection::Default;
+    assert_eq!(
+        site.search(&query, page(3)).await.unwrap_err(),
+        ProviderError::AccessDenied
+    );
+    let last = site.search(&query, page(2)).await.unwrap();
+    assert!(!last.has_next && last.skipped.is_empty());
+    assert_eq!(
+        last.posts
+            .iter()
+            .map(|p| p.post().id.number)
+            .collect::<Vec<_>>(),
+        [9, 4]
+    );
+    let mut cards = site.thumbnails();
+    site.set_visible(&last.posts[..1]);
+    requested(&mut previews, "one/preview/9")
+        .await
+        .send(vec![5])
+        .unwrap();
+    timeout(
+        WAIT,
+        cards.wait_for(|v| matches!(v[0].state, ThumbnailState::Ready(_))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        app.download(&last.posts[1]).await,
+        Err(DownloadError::Unavailable(
+            DownloadUnavailable::MissingOriginalUrl
+        ))
+    ));
+    let (result, ()) = tokio::join!(app.download(&last.posts[0]), async {
+        requested(&mut originals, "one/original/9")
+            .await
+            .send(vec![7, 8])
+            .unwrap();
+    });
+    let saved = result.unwrap();
+    assert_eq!(saved.id, last.posts[0].post().id);
+    assert_eq!(saved.file.bytes_written, 2);
+    assert!(previews.try_recv().is_err() && originals.try_recv().is_err());
+    assert!(app.downloads().borrow().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn switching_site_retires_pending_views_and_retains_original_jobs() {
+    let Client {
+        mut app,
+        mut previews,
+        mut originals,
+    } = client();
+    let (first, mut old_tags) = Catalog::new("first");
+    let (second, mut new_tags) = Catalog::new("second");
+    let mut jobs = app.downloads();
+    let q = SearchQuery::new(vec![]);
+    let old = app.open_site(first);
+    old.set_input("sky", None);
+    let mut late_tags = requested(&mut old_tags, "sky").await;
+    let page_one = old.search(&q, page(2)).await.unwrap();
+    old.set_visible(&page_one.posts[..1]);
+    let mut late_card = requested(&mut previews, "first/preview/9").await;
+    let first_job = app.enqueue(&page_one.posts[0]);
+    let finish_first = requested(&mut originals, "first/original/9").await;
+
+    let new = app.open_site(second);
+    timeout(WAIT, async {
+        tokio::join!(late_tags.closed(), late_card.closed());
+    })
+    .await
+    .unwrap();
+    let mut suggestions = new.suggestions();
+    assert_eq!(*suggestions.borrow(), AutocompleteState::Ready(Ok(vec![])));
+    assert!(new.thumbnails().borrow().is_empty());
+    new.set_input("sky", None);
+    let reply = vec![TagSuggestion {
+        name: Tag::new("skyline").unwrap(),
+        post_count: None,
+    }];
+    requested(&mut new_tags, "sky")
+        .await
+        .send(reply.clone())
+        .unwrap();
+    timeout(
+        WAIT,
+        suggestions.wait_for(|s| s == &AutocompleteState::Ready(Ok(reply.clone()))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let page_two = new.search(&q, page(2)).await.unwrap();
+    let second_job = app.enqueue(&page_two.posts[0]);
+    assert_ne!(first_job, second_job);
+    let finish_second = requested(&mut originals, "second/original/9").await;
+    app.close_site();
+    assert!(app.site().is_none());
+    finish_second.send(vec![2]).unwrap();
+    finish_first.send(vec![1]).unwrap();
+    let done = timeout(
+        WAIT,
+        jobs.wait_for(|v| {
+            v.len() == 2
+                && v.iter()
+                    .all(|j| matches!(j.state, DownloadState::Succeeded))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (done[0].id, &done[0].post),
+        (first_job, &page_one.posts[0].post().id)
+    );
+    assert_eq!(
+        (done[1].id, &done[1].post),
+        (second_job, &page_two.posts[0].post().id)
+    );
+    assert_ne!(done[0].saved_file, done[1].saved_file);
+}
