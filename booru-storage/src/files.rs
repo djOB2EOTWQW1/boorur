@@ -1,5 +1,5 @@
 use crate::AppPaths;
-use booru_core::PostId;
+use booru_core::{PostId, SavedFile};
 use std::fs;
 use std::io::{self, Read};
 use std::path::PathBuf;
@@ -17,13 +17,7 @@ pub enum FileStoreError {
     NamesExhausted { path: PathBuf },
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct SavedFile {
-    pub path: PathBuf,
-    pub bytes_written: u64,
-}
-
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FileStore {
     directory: PathBuf,
 }
@@ -47,12 +41,20 @@ impl FileStore {
         &self,
         id: &PostId,
         extension: Option<&str>,
-        mut source: impl Read,
+        source: impl Read,
     ) -> Result<SavedFile, FileStoreError> {
+        let mut pending = self.begin(id, extension)?;
+        pending.append(source)?;
+        pending.publish()
+    }
+
+    pub(crate) fn begin(
+        &self,
+        id: &PostId,
+        extension: Option<&str>,
+    ) -> Result<PendingFile, FileStoreError> {
         let extension = extension.unwrap_or("bin");
-        if !(1..=10).contains(&extension.len())
-            || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
-        {
+        if !valid_extension(extension) {
             return Err(FileStoreError::InvalidExtension);
         }
         let extension = extension.to_ascii_lowercase();
@@ -63,19 +65,53 @@ impl FileStore {
             source,
         };
         fs::create_dir_all(&self.directory).map_err(directory_error)?;
-        let mut temp = NamedTempFile::new_in(&self.directory).map_err(directory_error)?;
-        let bytes_written =
-            io::copy(&mut source, temp.as_file_mut()).map_err(|source| FileStoreError::Io {
-                path: base_path.clone(),
-                source,
-            })?;
+        let temp = NamedTempFile::new_in(&self.directory).map_err(directory_error)?;
+        Ok(PendingFile {
+            temp,
+            stem,
+            base_path,
+            extension,
+            bytes_written: 0,
+        })
+    }
+}
 
+pub(crate) fn valid_extension(extension: &str) -> bool {
+    (1..=10).contains(&extension.len()) && extension.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+pub(crate) struct PendingFile {
+    temp: NamedTempFile,
+    stem: String,
+    base_path: PathBuf,
+    extension: String,
+    bytes_written: u64,
+}
+
+impl PendingFile {
+    pub(crate) fn append(&mut self, mut source: impl Read) -> Result<(), FileStoreError> {
+        self.bytes_written += io::copy(&mut source, self.temp.as_file_mut()).map_err(|source| {
+            FileStoreError::Io {
+                path: self.base_path.clone(),
+                source,
+            }
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn publish(self) -> Result<SavedFile, FileStoreError> {
+        let Self {
+            mut temp,
+            stem,
+            extension,
+            base_path,
+            bytes_written,
+        } = self;
         for suffix in 0..=u64::MAX {
             let path = if suffix == 0 {
                 base_path.clone()
             } else {
-                self.directory
-                    .join(format!("{stem} ({suffix}).{extension}"))
+                base_path.with_file_name(format!("{stem} ({suffix}).{extension}"))
             };
             match temp.persist_noclobber(&path) {
                 Ok(_) => {

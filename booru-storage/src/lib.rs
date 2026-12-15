@@ -3,14 +3,17 @@
 mod cache;
 mod config;
 mod db;
+mod download;
 mod files;
 mod paths;
 mod posts;
 
+pub use booru_core::SavedFile;
 pub use cache::{CacheKey, CachePolicy, CacheStore};
 pub use config::{AppConfig, ConfigError};
 pub use db::{MetadataStore, StorageError};
-pub use files::{FileStore, FileStoreError, SavedFile};
+pub use download::DiskDownloadStore;
+pub use files::{FileStore, FileStoreError};
 pub use paths::{AppPaths, ProjectDirsUnavailable};
 
 mod thumbnails;
