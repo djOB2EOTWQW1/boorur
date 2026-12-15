@@ -1,8 +1,7 @@
 #[cfg(feature = "offline")]
 mod offline;
-#[cfg(feature = "offline")]
+mod online;
 mod protocol;
-#[cfg(feature = "offline")]
 mod session;
 
 use std::{
@@ -11,8 +10,11 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = r#"booru-cli --help | --version | session
+const HELP: &str = r#"booru-cli --help | --version | session [--online]
+Search yande.re or Danbooru anonymously: cargo run --locked -p booru-cli -- session --online
 Run locally: cargo run -p booru-cli --features offline -- session
+Online sessions use the application thumbnail cache. download.one and queue.*
+are available in the offline session only.
 Read one JSON object per input line. Replies have version 1, id and result or
 error; unsolicited snapshots have event and data. A request id is a string or
 unsigned integer. EOF drains pending jobs and visible thumbnails, then exits.
@@ -37,11 +39,12 @@ The local sky catalogue supports yande.re and danbooru. Offline media and
 metadata use the offline subdirectories of the application's data and cache.
 "#;
 
-#[cfg(feature = "offline")]
 #[tokio::main(flavor = "current_thread")]
-async fn run_session() -> Result<(), Box<dyn std::error::Error>> {
+async fn run_session(
+    start: fn() -> Result<session::Session, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::BufRead;
-    let session = offline::session()?;
+    let session = start()?;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     // A terminal read can block indefinitely. Do not tie it to the runtime's
     // blocking pool, which must join all readers even after stdout has failed.
@@ -59,14 +62,6 @@ async fn run_session() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(not(feature = "offline"))]
-fn run_session() -> Result<(), Box<dyn std::error::Error>> {
-    Err(
-        "build the session backend with cargo run -p booru-cli --features offline -- session"
-            .into(),
-    )
-}
-
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let result: Result<(), Box<dyn std::error::Error>> = match args.as_slice() {
@@ -77,8 +72,14 @@ fn main() -> ExitCode {
             env!("CARGO_PKG_VERSION")
         )
         .map_err(Into::into),
-        [arg] if arg == "session" => run_session(),
-        _ => Err("expected --help, --version, or session".into()),
+        [arg, mode] if arg == "session" && mode == "--online" => run_session(online::session),
+        #[cfg(feature = "offline")]
+        [arg] if arg == "session" => run_session(offline::session),
+        #[cfg(not(feature = "offline"))]
+        [arg] if arg == "session" => Err(
+            "use session --online or build with --features offline for the local catalogue".into(),
+        ),
+        _ => Err("expected --help, --version, or session [--online]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
