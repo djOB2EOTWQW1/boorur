@@ -2,6 +2,7 @@
 
 mod autocomplete;
 mod capabilities;
+mod download;
 mod post;
 mod provider;
 mod rating;
@@ -11,6 +12,10 @@ mod tag;
 
 pub use autocomplete::{AutocompleteSession, AutocompleteState};
 pub use capabilities::{LimitParameter, SearchTagLimit, SiteCapabilities};
+pub use download::{
+    DownloadError, DownloadStore, DownloadStoreError, DownloadedPost, Original, OriginalBody,
+    OriginalError, OriginalSource, SavedFile, download_post,
+};
 pub use post::{DownloadUnavailable, Post, PostId};
 pub use provider::{
     PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,
