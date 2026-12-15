@@ -1,5 +1,5 @@
 use crate::{AppPaths, StorageError, db::migrate};
-use booru_core::PostId;
+use booru_core::{PostId, ThumbnailRequest};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::borrow::Cow;
 use std::fs;
@@ -120,12 +120,38 @@ impl CacheStore {
         )
     }
 
+    pub(crate) fn put_current_thumbnail(
+        &mut self,
+        request: &ThumbnailRequest,
+        value: &[u8],
+    ) -> Result<(), StorageError> {
+        self.put_if(
+            CacheKey::Thumbnail {
+                post: request.post(),
+                preview_url: request.preview_url(),
+            },
+            value,
+            self.policy.thumbnail_ttl,
+            || request.is_current(),
+        )
+    }
+
     /// Replace the value and evict entries atomically. A zero TTL expires immediately.
     pub fn put(
         &mut self,
         key: CacheKey<'_>,
         value: &[u8],
         ttl: Duration,
+    ) -> Result<(), StorageError> {
+        self.put_if(key, value, ttl, || true)
+    }
+
+    fn put_if(
+        &mut self,
+        key: CacheKey<'_>,
+        value: &[u8],
+        ttl: Duration,
+        current: impl FnOnce() -> bool,
     ) -> Result<(), StorageError> {
         let size = value.len() as u64;
         let limit = self.policy.max_bytes;
@@ -135,6 +161,10 @@ impl CacheStore {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Check after obtaining the SQLite writer lock, also across independent connections.
+        if !current() {
+            return Ok(());
+        }
         let now = (self.now)();
         let expiration = now
             .checked_add(ttl)

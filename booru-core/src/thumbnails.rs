@@ -33,7 +33,7 @@ pub enum ThumbnailCacheError {
     Write(String),
 }
 
-/// Identifies one period of visibility, including across a change back to an old URL.
+/// Identifies one load attempt, including across a change back to an old URL.
 #[derive(Debug, Clone)]
 pub struct ThumbnailRequest {
     post: PostId,
@@ -50,11 +50,12 @@ impl ThumbnailRequest {
         &self.preview_url
     }
 
+    /// True until the attempt completes, is replaced, or leaves the viewport.
     pub fn is_current(&self) -> bool {
         self.current.load(Ordering::Acquire)
     }
 
-    fn cancel(&self) {
+    fn retire(&self) {
         self.current.store(false, Ordering::Release);
     }
 }
@@ -103,7 +104,7 @@ struct Running {
 
 impl Running {
     fn cancel(&self) {
-        self.request.cancel();
+        self.request.retire();
         self.task.abort();
     }
 }
@@ -163,6 +164,15 @@ impl ThumbnailSession {
     /// Call from a Tokio runtime. Leaving and re-entering retries failed cards.
     pub fn set_visible(&mut self, posts: &[Post]) {
         let mut queue = self.loader.queue.lock().unwrap();
+        if queue
+            .view
+            .borrow()
+            .iter()
+            .map(|c| (&c.post, c.preview_url.as_deref()))
+            .eq(posts.iter().map(|p| (&p.id, p.preview_url())))
+        {
+            return;
+        }
         let mut previous: HashMap<_, _> = queue
             .view
             .borrow()
@@ -266,6 +276,7 @@ impl Loader {
         if let Some(state) = self.load(&request, &mut errors).await {
             let mut queue = self.queue.lock().unwrap();
             if request.is_current() {
+                request.retire();
                 queue.running.remove(request.post());
                 queue.view.send_modify(|cards| {
                     let card = cards.iter_mut().find(|c| c.post == request.post).unwrap();

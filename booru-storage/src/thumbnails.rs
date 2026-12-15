@@ -55,7 +55,7 @@ impl ThumbnailCache for DiskThumbnailCache {
                 return Ok(());
             }
             store
-                .put_thumbnail(request.post(), request.preview_url(), &bytes)
+                .put_current_thumbnail(&request, &bytes)
                 .map_err(|e| ThumbnailCacheError::Write(e.to_string()))
         })
         .await
