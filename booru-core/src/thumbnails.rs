@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use tokio::sync::watch;
-use tokio::task::AbortHandle;
+use tokio::sync::{Notify, watch};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
 use crate::{Post, PostId};
 
@@ -111,8 +111,6 @@ impl Running {
 struct Queue {
     view: watch::Sender<Vec<ThumbnailCard>>,
     running: HashMap<PostId, Running>,
-    // Includes cancelled tasks until their transfer futures have actually been dropped.
-    occupied: usize,
     closed: bool,
 }
 
@@ -121,10 +119,14 @@ struct Loader {
     cache: Arc<dyn ThumbnailCache>,
     limit: NonZeroUsize,
     queue: Mutex<Queue>,
+    changed: Notify,
 }
 
 /// One results view. Submit only visible posts from the filtered result of search_posts.
-pub struct ThumbnailSession(Arc<Loader>);
+pub struct ThumbnailSession {
+    loader: Arc<Loader>,
+    dispatcher: Option<JoinHandle<()>>,
+}
 
 impl ThumbnailSession {
     pub fn new(source: Arc<dyn ThumbnailSource>, cache: Arc<dyn ThumbnailCache>) -> Self {
@@ -136,28 +138,31 @@ impl ThumbnailSession {
         cache: Arc<dyn ThumbnailCache>,
         limit: NonZeroUsize,
     ) -> Self {
-        Self(Arc::new(Loader {
-            source,
-            cache,
-            limit,
-            queue: Mutex::new(Queue {
-                view: watch::Sender::new(Vec::new()),
-                running: HashMap::new(),
-                occupied: 0,
-                closed: false,
+        Self {
+            loader: Arc::new(Loader {
+                source,
+                cache,
+                limit,
+                queue: Mutex::new(Queue {
+                    view: watch::Sender::new(Vec::new()),
+                    running: HashMap::new(),
+                    closed: false,
+                }),
+                changed: Notify::new(),
             }),
-        }))
+            dispatcher: None,
+        }
     }
 
     /// Release borrowed snapshots before submitting updates or awaiting changes.
     pub fn subscribe(&self) -> watch::Receiver<Vec<ThumbnailCard>> {
-        self.0.queue.lock().unwrap().view.subscribe()
+        self.loader.queue.lock().unwrap().view.subscribe()
     }
 
     /// Replace the viewport in display order. The first occurrence of each post wins.
     /// Call from a Tokio runtime. Leaving and re-entering retries failed cards.
     pub fn set_visible(&mut self, posts: &[Post]) {
-        let mut queue = self.0.queue.lock().unwrap();
+        let mut queue = self.loader.queue.lock().unwrap();
         let mut previous: HashMap<_, _> = queue
             .view
             .borrow()
@@ -194,58 +199,81 @@ impl ThumbnailSession {
             }
         }
         queue.view.send_replace(cards);
-        self.0.start_queued(&mut queue);
+        drop(queue);
+        if self.dispatcher.is_none() {
+            self.dispatcher = Some(tokio::spawn(self.loader.clone().dispatch()));
+        }
+        self.loader.changed.notify_one();
     }
 }
 
 impl Drop for ThumbnailSession {
     fn drop(&mut self) {
-        let mut queue = self.0.queue.lock().unwrap();
+        let mut queue = self.loader.queue.lock().unwrap();
         queue.closed = true;
         for (_, running) in queue.running.drain() {
             running.cancel();
         }
-        queue.view.send_replace(Vec::new());
+        if let Some(task) = self.dispatcher.take() {
+            task.abort();
+        }
     }
 }
 
 impl Loader {
-    fn start_queued(self: &Arc<Self>, queue: &mut Queue) {
-        if queue.closed || queue.occupied == self.limit.get() {
-            return;
-        }
-        queue.view.send_if_modified(|cards| {
-            let mut changed = false;
-            for card in cards
-                .iter_mut()
-                .filter(|c| matches!(c.state, ThumbnailState::Queued))
-                .take(self.limit.get() - queue.occupied)
+    async fn dispatch(self: Arc<Self>) {
+        let mut tasks = JoinSet::new();
+        loop {
             {
-                let request = ThumbnailRequest {
-                    post: card.post.clone(),
-                    preview_url: card.preview_url.clone().expect("queued card has a preview"),
-                    current: Arc::new(AtomicBool::new(true)),
-                };
-                let slot = Slot {
-                    loader: self.clone(),
-                    request: request.clone(),
-                };
-                let task = tokio::spawn(async move {
-                    slot.run().await;
+                let mut queue = self.queue.lock().unwrap();
+                if queue.closed {
+                    return;
+                }
+                // Aborted transfers still count until join_next confirms they have stopped.
+                let free = self.limit.get() - tasks.len();
+                let Queue { running, view, .. } = &mut *queue;
+                view.send_if_modified(|cards| {
+                    let before = tasks.len();
+                    for card in cards
+                        .iter_mut()
+                        .filter(|c| matches!(c.state, ThumbnailState::Queued))
+                        .take(free)
+                    {
+                        let request = ThumbnailRequest {
+                            post: card.post.clone(),
+                            preview_url: card
+                                .preview_url
+                                .clone()
+                                .expect("queued card has a preview"),
+                            current: Arc::new(AtomicBool::new(true)),
+                        };
+                        let task = tasks.spawn(self.clone().run(request.clone()));
+                        running.insert(card.post.clone(), Running { request, task });
+                        card.state = ThumbnailState::Loading;
+                    }
+                    before != tasks.len()
                 });
-                queue.running.insert(
-                    card.post.clone(),
-                    Running {
-                        request,
-                        task: task.abort_handle(),
-                    },
-                );
-                queue.occupied += 1;
-                card.state = ThumbnailState::Loading;
-                changed = true;
             }
-            changed
-        });
+            tokio::select! {
+                _ = self.changed.notified() => {}
+                _ = tasks.join_next(), if !tasks.is_empty() => {}
+            }
+        }
+    }
+
+    async fn run(self: Arc<Self>, request: ThumbnailRequest) {
+        let mut errors = Vec::new();
+        if let Some(state) = self.load(&request, &mut errors).await {
+            let mut queue = self.queue.lock().unwrap();
+            if request.is_current() {
+                queue.running.remove(request.post());
+                queue.view.send_modify(|cards| {
+                    let card = cards.iter_mut().find(|c| c.post == request.post).unwrap();
+                    card.state = state;
+                    card.cache_errors = errors;
+                });
+            }
+        }
     }
 
     async fn load(
@@ -280,41 +308,5 @@ impl Loader {
             errors.push(error);
         }
         Some(ThumbnailState::Ready(bytes))
-    }
-}
-
-// Created before spawn so cancellation before the first poll also returns capacity.
-struct Slot {
-    loader: Arc<Loader>,
-    request: ThumbnailRequest,
-}
-
-impl Slot {
-    async fn run(&self) {
-        let mut errors = Vec::new();
-        if let Some(state) = self.loader.load(&self.request, &mut errors).await {
-            let queue = self.loader.queue.lock().unwrap();
-            if self.request.is_current() {
-                queue.view.send_modify(|cards| {
-                    let card = cards
-                        .iter_mut()
-                        .find(|c| c.post == self.request.post)
-                        .unwrap();
-                    card.state = state;
-                    card.cache_errors = errors;
-                });
-            }
-        }
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut queue = self.loader.queue.lock().unwrap();
-        if self.request.is_current() {
-            queue.running.remove(&self.request.post);
-        }
-        queue.occupied -= 1;
-        self.loader.start_queued(&mut queue);
     }
 }
