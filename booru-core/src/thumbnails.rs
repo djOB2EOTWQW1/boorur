@@ -1,0 +1,320 @@
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use tokio::sync::watch;
+use tokio::task::AbortHandle;
+
+use crate::{Post, PostId};
+
+pub const MAX_THUMBNAIL_BYTES: usize = 8 * 1024 * 1024;
+const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ThumbnailError {
+    #[error("thumbnail request failed: {0}")]
+    Transport(String),
+    #[error("unexpected thumbnail HTTP status {0}")]
+    HttpStatus(u16),
+    #[error("empty thumbnail")]
+    Empty,
+    #[error("thumbnail exceeds the size limit")]
+    TooLarge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ThumbnailCacheError {
+    #[error("could not read thumbnail cache: {0}")]
+    Read(String),
+    #[error("could not write thumbnail cache: {0}")]
+    Write(String),
+}
+
+/// Identifies one period of visibility, including across a change back to an old URL.
+#[derive(Debug, Clone)]
+pub struct ThumbnailRequest {
+    post: PostId,
+    preview_url: String,
+    current: Arc<AtomicBool>,
+}
+
+impl ThumbnailRequest {
+    pub fn post(&self) -> &PostId {
+        &self.post
+    }
+
+    pub fn preview_url(&self) -> &str {
+        &self.preview_url
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.current.load(Ordering::Acquire)
+    }
+
+    fn cancel(&self) {
+        self.current.store(false, Ordering::Release);
+    }
+}
+
+#[async_trait]
+pub trait ThumbnailSource: Send + Sync {
+    /// Fetch one complete preview. Dropping this future cancels the transfer.
+    async fn fetch(&self, preview_url: &str) -> Result<Vec<u8>, ThumbnailError>;
+}
+
+#[async_trait]
+pub trait ThumbnailCache: Send + Sync {
+    async fn get(&self, request: &ThumbnailRequest)
+    -> Result<Option<Vec<u8>>, ThumbnailCacheError>;
+
+    /// Serialize writes and check is_current inside that serialization boundary.
+    /// A blocking write may outlive the async task which submitted it.
+    async fn put(
+        &self,
+        request: &ThumbnailRequest,
+        bytes: Arc<[u8]>,
+    ) -> Result<(), ThumbnailCacheError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThumbnailState {
+    Queued,
+    Loading,
+    MissingPreview,
+    Ready(Arc<[u8]>),
+    Failed(ThumbnailError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThumbnailCard {
+    pub post: PostId,
+    pub preview_url: Option<String>,
+    pub state: ThumbnailState,
+    pub cache_errors: Vec<ThumbnailCacheError>,
+}
+
+struct Running {
+    request: ThumbnailRequest,
+    task: AbortHandle,
+}
+
+impl Running {
+    fn cancel(&self) {
+        self.request.cancel();
+        self.task.abort();
+    }
+}
+
+struct Queue {
+    view: watch::Sender<Vec<ThumbnailCard>>,
+    running: HashMap<PostId, Running>,
+    // Includes cancelled tasks until their transfer futures have actually been dropped.
+    occupied: usize,
+    closed: bool,
+}
+
+struct Loader {
+    source: Arc<dyn ThumbnailSource>,
+    cache: Arc<dyn ThumbnailCache>,
+    limit: NonZeroUsize,
+    queue: Mutex<Queue>,
+}
+
+/// One results view. Submit only visible posts from the filtered result of search_posts.
+pub struct ThumbnailSession(Arc<Loader>);
+
+impl ThumbnailSession {
+    pub fn new(source: Arc<dyn ThumbnailSource>, cache: Arc<dyn ThumbnailCache>) -> Self {
+        Self::with_limit(source, cache, DEFAULT_CONCURRENCY)
+    }
+
+    pub fn with_limit(
+        source: Arc<dyn ThumbnailSource>,
+        cache: Arc<dyn ThumbnailCache>,
+        limit: NonZeroUsize,
+    ) -> Self {
+        Self(Arc::new(Loader {
+            source,
+            cache,
+            limit,
+            queue: Mutex::new(Queue {
+                view: watch::Sender::new(Vec::new()),
+                running: HashMap::new(),
+                occupied: 0,
+                closed: false,
+            }),
+        }))
+    }
+
+    /// Release borrowed snapshots before submitting updates or awaiting changes.
+    pub fn subscribe(&self) -> watch::Receiver<Vec<ThumbnailCard>> {
+        self.0.queue.lock().unwrap().view.subscribe()
+    }
+
+    /// Replace the viewport in display order. The first occurrence of each post wins.
+    /// Call from a Tokio runtime. Leaving and re-entering retries failed cards.
+    pub fn set_visible(&mut self, posts: &[Post]) {
+        let mut queue = self.0.queue.lock().unwrap();
+        let mut previous: HashMap<_, _> = queue
+            .view
+            .borrow()
+            .iter()
+            .cloned()
+            .map(|card| (card.post.clone(), card))
+            .collect();
+        let mut seen = HashSet::new();
+        let mut cards = Vec::new();
+        for post in posts.iter().filter(|post| seen.insert(&post.id)) {
+            if let Some(card) = previous.remove(&post.id)
+                && card.preview_url.as_deref() == post.preview_url()
+            {
+                cards.push(card);
+                continue;
+            }
+            if let Some(old) = queue.running.remove(&post.id) {
+                old.cancel();
+            }
+            cards.push(ThumbnailCard {
+                post: post.id.clone(),
+                preview_url: post.preview_url().map(str::to_owned),
+                state: if post.preview_url().is_some() {
+                    ThumbnailState::Queued
+                } else {
+                    ThumbnailState::MissingPreview
+                },
+                cache_errors: Vec::new(),
+            });
+        }
+        for id in previous.keys() {
+            if let Some(old) = queue.running.remove(id) {
+                old.cancel();
+            }
+        }
+        queue.view.send_replace(cards);
+        self.0.start_queued(&mut queue);
+    }
+}
+
+impl Drop for ThumbnailSession {
+    fn drop(&mut self) {
+        let mut queue = self.0.queue.lock().unwrap();
+        queue.closed = true;
+        for (_, running) in queue.running.drain() {
+            running.cancel();
+        }
+        queue.view.send_replace(Vec::new());
+    }
+}
+
+impl Loader {
+    fn start_queued(self: &Arc<Self>, queue: &mut Queue) {
+        if queue.closed || queue.occupied == self.limit.get() {
+            return;
+        }
+        queue.view.send_if_modified(|cards| {
+            let mut changed = false;
+            for card in cards
+                .iter_mut()
+                .filter(|c| matches!(c.state, ThumbnailState::Queued))
+                .take(self.limit.get() - queue.occupied)
+            {
+                let request = ThumbnailRequest {
+                    post: card.post.clone(),
+                    preview_url: card.preview_url.clone().expect("queued card has a preview"),
+                    current: Arc::new(AtomicBool::new(true)),
+                };
+                let slot = Slot {
+                    loader: self.clone(),
+                    request: request.clone(),
+                };
+                let task = tokio::spawn(async move {
+                    slot.run().await;
+                });
+                queue.running.insert(
+                    card.post.clone(),
+                    Running {
+                        request,
+                        task: task.abort_handle(),
+                    },
+                );
+                queue.occupied += 1;
+                card.state = ThumbnailState::Loading;
+                changed = true;
+            }
+            changed
+        });
+    }
+
+    async fn load(
+        &self,
+        request: &ThumbnailRequest,
+        errors: &mut Vec<ThumbnailCacheError>,
+    ) -> Option<ThumbnailState> {
+        match self.cache.get(request).await {
+            Ok(Some(bytes)) if (1..=MAX_THUMBNAIL_BYTES).contains(&bytes.len()) => {
+                return Some(ThumbnailState::Ready(bytes.into()));
+            }
+            Err(error) => errors.push(error),
+            _ => {}
+        }
+        if !request.is_current() {
+            return None;
+        }
+        let bytes: Arc<[u8]> = match self.source.fetch(request.preview_url()).await {
+            Ok(bytes) if bytes.is_empty() => {
+                return Some(ThumbnailState::Failed(ThumbnailError::Empty));
+            }
+            Ok(bytes) if bytes.len() > MAX_THUMBNAIL_BYTES => {
+                return Some(ThumbnailState::Failed(ThumbnailError::TooLarge));
+            }
+            Ok(bytes) => bytes.into(),
+            Err(error) => return Some(ThumbnailState::Failed(error)),
+        };
+        if !request.is_current() {
+            return None;
+        }
+        if let Err(error) = self.cache.put(request, bytes.clone()).await {
+            errors.push(error);
+        }
+        Some(ThumbnailState::Ready(bytes))
+    }
+}
+
+// Created before spawn so cancellation before the first poll also returns capacity.
+struct Slot {
+    loader: Arc<Loader>,
+    request: ThumbnailRequest,
+}
+
+impl Slot {
+    async fn run(&self) {
+        let mut errors = Vec::new();
+        if let Some(state) = self.loader.load(&self.request, &mut errors).await {
+            let queue = self.loader.queue.lock().unwrap();
+            if self.request.is_current() {
+                queue.view.send_modify(|cards| {
+                    let card = cards
+                        .iter_mut()
+                        .find(|c| c.post == self.request.post)
+                        .unwrap();
+                    card.state = state;
+                    card.cache_errors = errors;
+                });
+            }
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut queue = self.loader.queue.lock().unwrap();
+        if self.request.is_current() {
+            queue.running.remove(&self.request.post);
+        }
+        queue.occupied -= 1;
+        self.loader.start_queued(&mut queue);
+    }
+}
