@@ -502,3 +502,122 @@ async fn queue_honors_http_retry_after_and_restarts_truncated_files_at_zero() {
     assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
     served.await.unwrap();
 }
+
+// Occupy the only blocking worker just before the second write or the final publication.
+// The queue must keep the slot until the submitted operation can observe cancellation.
+#[test]
+fn cancellation_drains_blocked_disk_work_and_can_win_at_eof() {
+    use async_trait::async_trait;
+    use booru_core::{Original, OriginalBody, OriginalSource};
+    use std::{
+        num::NonZeroUsize,
+        sync::{Mutex, mpsc},
+    };
+
+    struct Body {
+        first: bool,
+        at_eof: bool,
+        blocked: Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>,
+    }
+    #[async_trait]
+    impl OriginalBody for Body {
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError> {
+            if self.first {
+                self.first = false;
+                return Ok(Some(vec![1]));
+            }
+            if let Some((started, release)) = self.blocked.take() {
+                tokio::task::spawn_blocking(move || {
+                    started.send(()).unwrap();
+                    let _ = release.recv();
+                });
+                if !self.at_eof {
+                    return Ok(Some(vec![2]));
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    struct Source(Mutex<Option<Body>>);
+    #[async_trait]
+    impl OriginalSource for Source {
+        async fn open(&self, _: &str) -> Result<Original, OriginalError> {
+            Ok(Original {
+                extension: None,
+                body: Box::new(self.0.lock().unwrap().take().unwrap()),
+            })
+        }
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for at_eof in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = paths(root.path());
+            let (started, wait) = oneshot::channel();
+            let (release, blocked) = mpsc::channel();
+            let source = Source(Mutex::new(Some(Body {
+                first: true,
+                at_eof,
+                blocked: Some((started, blocked)),
+            })));
+            let store = DiskDownloadStore::new(
+                FileStore::new(&paths),
+                MetadataStore::open(&paths).unwrap(),
+            );
+            let queue =
+                DownloadQueue::with_limit(Arc::new(source), Arc::new(store), NonZeroUsize::MIN);
+            let mut view = queue.subscribe();
+            let post = post("original".into());
+            let id = queue.enqueue(post.clone());
+            let missing = Post::new(
+                PostId {
+                    site: post.id.site.clone(),
+                    number: 8,
+                },
+                vec![],
+                Rating::General,
+                None,
+                None,
+            );
+            let next = queue.enqueue(missing);
+            timeout(Duration::from_secs(5), wait)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(queue.cancel(id), CancelResult::Requested);
+            assert!(
+                view.borrow()
+                    .iter()
+                    .any(|j| j.id == id && matches!(j.state, DownloadState::Cancelling))
+            );
+            assert!(
+                view.borrow()
+                    .iter()
+                    .any(|j| j.id == next && matches!(j.state, DownloadState::Queued))
+            );
+            release.send(()).unwrap();
+            wait_job(&mut view, id, |j| {
+                matches!(j.state, DownloadState::Cancelled)
+            })
+            .await;
+            wait_job(&mut view, next, |j| {
+                matches!(j.state, DownloadState::Failed(_))
+            })
+            .await;
+            assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 0);
+            assert!(
+                MetadataStore::open(&paths)
+                    .unwrap()
+                    .get_post(&post.id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    });
+}

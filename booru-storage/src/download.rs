@@ -24,13 +24,18 @@ impl DiskDownloadStore {
     }
 }
 
+impl From<FileStoreError> for DownloadError {
+    fn from(error: FileStoreError) -> Self {
+        Self::File(Box::new(error))
+    }
+}
+
 async fn file_io<T: Send + 'static>(
-    operation: impl FnOnce() -> Result<T, FileStoreError> + Send + 'static,
+    operation: impl FnOnce() -> Result<T, DownloadError> + Send + 'static,
 ) -> Result<T, DownloadError> {
     task::spawn_blocking(operation)
         .await
-        .map_err(|e| DownloadError::File(Box::new(e)))?
-        .map_err(|e| DownloadError::File(Box::new(e)))
+        .map_err(|error| DownloadError::File(Box::new(error)))?
 }
 
 #[async_trait]
@@ -77,9 +82,10 @@ impl QueueDownloadStore for DiskDownloadStore {
                 break chunk;
             }
         };
-        let mut file =
-            file_io(move || files.begin(&id, extension.as_deref().filter(|e| valid_extension(e))))
-                .await?;
+        let mut file = file_io(move || {
+            Ok(files.begin(&id, extension.as_deref().filter(|e| valid_extension(e)))?)
+        })
+        .await?;
         loop {
             // Await each write before requesting more data.
             file = file_io(move || {
@@ -91,8 +97,12 @@ impl QueueDownloadStore for DiskDownloadStore {
             match control.read(body.next_chunk()).await {
                 Ok(Some(next)) => chunk = next,
                 Ok(None) => {
-                    control.begin_publication()?;
-                    return file_io(move || file.publish()).await;
+                    let control = control.clone();
+                    return file_io(move || {
+                        control.begin_publication()?;
+                        Ok(file.publish()?)
+                    })
+                    .await;
                 }
                 Err(error) => {
                     file_io(move || {
