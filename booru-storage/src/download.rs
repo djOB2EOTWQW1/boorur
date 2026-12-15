@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use booru_core::{
-    DownloadError, DownloadStore, DownloadStoreError, Original, OriginalError, Post, PostId,
-    SavedFile,
+    DownloadControl, DownloadError, DownloadStore, DownloadStoreError, Original, OriginalError,
+    Post, PostId, QueueDownloadStore, SavedFile,
 };
 use tokio::{sync::Mutex, task};
 
@@ -40,14 +40,39 @@ impl DownloadStore for DiskDownloadStore {
         id: &PostId,
         original: Original,
     ) -> Result<SavedFile, DownloadError> {
+        self.save_controlled(id, original, &DownloadControl::default())
+            .await
+    }
+
+    async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError> {
+        let mut metadata = self.metadata.clone().lock_owned().await;
+        let post = post.clone();
+        task::spawn_blocking(move || metadata.save_post(&post)).await??;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl QueueDownloadStore for DiskDownloadStore {
+    async fn save_controlled(
+        &self,
+        id: &PostId,
+        original: Original,
+        control: &DownloadControl,
+    ) -> Result<SavedFile, DownloadError> {
         let Original {
             extension,
             mut body,
         } = original;
         let files = self.files.clone();
         let id = id.clone();
+        let total = body.content_length();
+        control.progress(0, total);
         let mut chunk = loop {
-            let chunk = body.next_chunk().await?.ok_or(OriginalError::Empty)?;
+            let chunk = control
+                .read(body.next_chunk())
+                .await?
+                .ok_or(OriginalError::Empty)?;
             if !chunk.is_empty() {
                 break chunk;
             }
@@ -62,25 +87,22 @@ impl DownloadStore for DiskDownloadStore {
                 Ok(file)
             })
             .await?;
-            match body.next_chunk().await {
+            control.progress(file.bytes_written(), total);
+            match control.read(body.next_chunk()).await {
                 Ok(Some(next)) => chunk = next,
-                Ok(None) => return file_io(move || file.publish()).await,
+                Ok(None) => {
+                    control.begin_publication()?;
+                    return file_io(move || file.publish()).await;
+                }
                 Err(error) => {
                     file_io(move || {
                         drop(file);
                         Ok(())
                     })
                     .await?;
-                    return Err(error.into());
+                    return Err(error);
                 }
             }
         }
-    }
-
-    async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError> {
-        let mut metadata = self.metadata.clone().lock_owned().await;
-        let post = post.clone();
-        task::spawn_blocking(move || metadata.save_post(&post)).await??;
-        Ok(())
     }
 }

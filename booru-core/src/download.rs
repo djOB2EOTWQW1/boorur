@@ -28,9 +28,9 @@ pub enum OriginalError {
     #[error("original request returned HTTP {status} with Retry-After {retry_after:?}")]
     RetryAfter { status: u16, retry_after: Duration },
     #[error("original connection or transfer interrupted: {0}")]
-    Interrupted(String),
-    #[error("original transfer failed: {0}")]
     Transport(String),
+    #[error("original request failed: {0}")]
+    Request(String),
     #[error("original body is empty")]
     Empty,
 }

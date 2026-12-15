@@ -14,22 +14,34 @@ impl HttpOriginalSource {
         let client = Client::builder()
             .user_agent(concat!("Booru-what/", env!("CARGO_PKG_VERSION")))
             .referer(false)
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(20))
             .build()
-            .map_err(transport_error)?;
+            .map_err(|error| OriginalError::Request(error.without_url().to_string()))?;
         Ok(Self { client })
     }
 }
 
 fn transport_error(error: reqwest::Error) -> OriginalError {
-    OriginalError::Transport(error.without_url().to_string())
+    let interrupted =
+        error.is_timeout() || error.is_request() || error.is_body() || error.is_decode();
+    let message = error.without_url().to_string();
+    if interrupted {
+        OriginalError::Transport(message)
+    } else {
+        OriginalError::Request(message)
+    }
 }
 
 struct HttpBody(Response);
 
 #[async_trait]
 impl OriginalBody for HttpBody {
+    fn content_length(&self) -> Option<u64> {
+        self.0.content_length()
+    }
+
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError> {
         Ok(self
             .0
@@ -58,7 +70,14 @@ impl OriginalSource for HttpOriginalSource {
             .map(|(_, ext)| ext.to_owned());
         let response = self.client.get(url).send().await.map_err(transport_error)?;
         if response.status() != StatusCode::OK {
-            return Err(OriginalError::HttpStatus(response.status().as_u16()));
+            let status = response.status().as_u16();
+            return Err(match crate::response::retry_after(&response) {
+                Some(retry_after) => OriginalError::RetryAfter {
+                    status,
+                    retry_after,
+                },
+                None => OriginalError::HttpStatus(status),
+            });
         }
         Ok(Original {
             extension,

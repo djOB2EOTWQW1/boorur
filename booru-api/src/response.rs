@@ -14,11 +14,7 @@ pub(crate) async fn body(response: Response) -> Result<Vec<u8>, ProviderError> {
     match response.status() {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(ProviderError::AccessDenied),
         StatusCode::TOO_MANY_REQUESTS => {
-            let retry_after = response
-                .headers()
-                .get(RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(retry_delay);
+            let retry_after = retry_after(&response);
             Err(ProviderError::RateLimited { retry_after })
         }
         status if status.is_success() => response
@@ -28,6 +24,14 @@ pub(crate) async fn body(response: Response) -> Result<Vec<u8>, ProviderError> {
             .map_err(|e| ProviderError::Transport(e.without_url().to_string())),
         status => Err(ProviderError::RequestFailed(format!("HTTP {status}"))),
     }
+}
+
+pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
+    response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(retry_delay)
 }
 
 fn retry_delay(value: &str) -> Option<Duration> {

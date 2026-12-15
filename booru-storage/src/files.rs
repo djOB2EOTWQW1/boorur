@@ -89,6 +89,10 @@ pub(crate) struct PendingFile {
 }
 
 impl PendingFile {
+    pub(crate) fn bytes_written(&self) -> u64 {
+        self.bytes_written
+    }
+
     pub(crate) fn append(&mut self, mut source: impl Read) -> Result<(), FileStoreError> {
         self.bytes_written += io::copy(&mut source, self.temp.as_file_mut()).map_err(|source| {
             FileStoreError::Io {
