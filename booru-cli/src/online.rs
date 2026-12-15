@@ -14,9 +14,15 @@ use booru_storage::{AppConfig, AppPaths, CachePolicy, CacheStore, DiskThumbnailC
 use crate::{protocol::Error, session::Session};
 
 pub fn session() -> Result<Session, Box<dyn std::error::Error>> {
-    let paths = AppPaths::discover()?;
-    let config = AppConfig::load(&paths)?;
-    let cache = DiskThumbnailCache::new(CacheStore::open(&paths, CachePolicy::default())?);
+    with_providers(&AppPaths::discover()?, open)
+}
+
+fn with_providers(
+    paths: &AppPaths,
+    open: impl Fn(&str) -> Result<Arc<dyn Provider>, Error> + 'static,
+) -> Result<Session, Box<dyn std::error::Error>> {
+    let config = AppConfig::load(paths)?;
+    let cache = DiskThumbnailCache::new(CacheStore::open(paths, CachePolicy::default())?);
     let downloads = Arc::new(UnavailableDownloads);
     let app = AppFacade::new(
         Arc::new(HttpThumbnailSource::new()?),
@@ -69,3 +75,7 @@ impl QueueDownloadStore for UnavailableDownloads {
         Err(DownloadError::File(UNAVAILABLE.into()))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/online/session.rs"]
+mod tests;

@@ -26,3 +26,67 @@ fn help_version_and_invalid_startup() {
     assert!(invalid.stdout.is_empty());
     assert!(!invalid.stderr.is_empty());
 }
+
+#[test]
+fn online_mode_uses_app_config_and_cache_and_rejects_download_commands() {
+    use serde_json::{Value, json};
+    use std::{fs, io::Write, process::Stdio};
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config/booru-what");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.json"), r#"{"ratings":["safe"]}"#).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_booru-cli"))
+        .args(["session", "--online"])
+        .env("XDG_CONFIG_HOME", root.path().join("config"))
+        .env("XDG_CACHE_HOME", root.path().join("cache"))
+        .env("XDG_DATA_HOME", root.path().join("data"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let commands = [
+        json!({"command":"ratings.get"}),
+        json!({"command":"site.open","site":"yande.re"}),
+        json!({"command":"tags.suggest","prefix":"空"}),
+        json!({"command":"site.open","site":"danbooru"}),
+        json!({"command":"ratings.set","ratings":"default"}),
+        json!({"command":"posts.search","tags":["a","b","c"],"size":1,"page":1}),
+        json!({"command":"site.open","site":"other"}),
+        json!({"command":"queue.status"}),
+        json!({"command":"queue.add","selection":1}),
+        json!({"command":"queue.retry","job_id":1}),
+        json!({"command":"queue.cancel","job_id":1}),
+        json!({"command":"download.one","selection":1}),
+    ];
+    let mut input = child.stdin.take().unwrap();
+    for (n, mut command) in commands.into_iter().enumerate() {
+        command["id"] = json!(n);
+        writeln!(input, "{command}").unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let replies: Vec<Value> = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<Value>()
+        .map(Result::unwrap)
+        .filter(|v| v.get("id").is_some())
+        .collect();
+    assert_eq!(replies.len(), 12);
+    for (n, reply) in replies.iter().enumerate() {
+        assert_eq!(reply["id"], n);
+        assert_eq!(reply["version"], 1);
+    }
+    assert_eq!(replies[0]["result"]["ratings"], json!(["safe"]));
+    assert_eq!(replies[1]["result"]["site"], "yande.re");
+    assert_eq!(replies[2]["result"]["suggestions"], json!([]));
+    assert_eq!(replies[3]["result"]["site"], "danbooru");
+    assert_eq!(replies[4]["result"]["ratings"], "default");
+    assert_eq!(replies[5]["error"]["code"], "limit_exceeded");
+    assert_eq!(replies[6]["error"]["code"], "unknown_site");
+    for reply in &replies[7..] {
+        assert_eq!(reply["error"]["code"], "command_unavailable");
+    }
+    assert!(root.path().join("cache/booru-what/cache.sqlite3").is_file());
+    assert!(!root.path().join("cache/booru-what/offline").exists());
+    assert!(!root.path().join("data").exists());
+}

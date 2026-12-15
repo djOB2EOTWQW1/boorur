@@ -10,10 +10,12 @@ use tokio::sync::{mpsc, watch};
 
 use crate::protocol::{self, Command, Error, VERSION};
 
+type OpenSite = dyn Fn(&str) -> Result<Arc<dyn Provider>, Error>;
+
 pub struct Session {
     downloads_enabled: bool,
     facade: AppFacade,
-    open: fn(&str) -> Result<Arc<dyn Provider>, Error>,
+    open: Box<OpenSite>,
     ratings: RatingSelection,
     selected: HashMap<u64, SelectedPost>,
     next_selection: u64,
@@ -25,14 +27,14 @@ impl Session {
     pub fn new(
         facade: AppFacade,
         ratings: RatingSelection,
-        open: fn(&str) -> Result<Arc<dyn Provider>, Error>,
+        open: impl Fn(&str) -> Result<Arc<dyn Provider>, Error> + 'static,
         downloads_enabled: bool,
     ) -> Self {
         let jobs = facade.downloads();
         Self {
             facade,
             downloads_enabled,
-            open,
+            open: Box::new(open),
             ratings,
             selected: HashMap::new(),
             next_selection: 1,
