@@ -15,4 +15,5 @@ tempfile = "3.27"
 thiserror.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "time"] }
+booru-api = { path = "../booru-api" }
+tokio = { workspace = true, features = ["macros", "time", "net", "io-util"] }
