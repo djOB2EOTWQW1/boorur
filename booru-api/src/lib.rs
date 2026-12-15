@@ -1,6 +1,7 @@
 //! Site-specific conversions into domain models.
 
 pub mod danbooru;
+pub mod download;
 mod error;
 #[cfg(feature = "fake")]
 pub mod fake;
