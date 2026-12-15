@@ -13,8 +13,8 @@ use std::{
 const HELP: &str = r#"booru-cli --help | --version | session [--online]
 Search yande.re or Danbooru anonymously: cargo run --locked -p booru-cli -- session --online
 Run locally: cargo run -p booru-cli --features offline -- session
-Online sessions use the application thumbnail cache. download.one and queue.*
-are available in the offline session only.
+Online sessions save originals under downloads/ and metadata in metadata.sqlite3
+in the application's data directory.
 Read one JSON object per input line. Replies have version 1, id and result or
 error; unsolicited snapshots have event and data. A request id is a string or
 unsigned integer. EOF drains pending jobs and visible thumbnails, then exits.
@@ -30,6 +30,7 @@ Example requests (each line is a separate command):
 {"id":8,"command":"queue.add","selection":1}
 {"id":9,"command":"queue.status"}
 {"id":10,"command":"queue.cancel","job_id":1}
+{"id":11,"command":"queue.retry","job_id":1}
 
 Use queue.retry with job_id after the cancelled or failed snapshot.
 Pass selections:[] to clear visibility. Use selection handles from the latest

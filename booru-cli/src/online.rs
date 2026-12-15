@@ -1,15 +1,14 @@
-//! Anonymous site adapters and the shared on-disk thumbnail cache.
+//! Anonymous site adapters and application media stores.
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use booru_api::{
-    danbooru::DanbooruProvider, thumbnails::HttpThumbnailSource, yandere::YandereProvider,
+    danbooru::DanbooruProvider, download::HttpOriginalSource, thumbnails::HttpThumbnailSource,
+    yandere::YandereProvider,
 };
-use booru_core::{
-    AppFacade, DownloadControl, DownloadError, DownloadStore, DownloadStoreError, Original,
-    OriginalError, OriginalSource, Post, PostId, Provider, QueueDownloadStore, SavedFile,
+use booru_core::{AppFacade, Provider};
+use booru_storage::{
+    AppConfig, AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache,
 };
-use booru_storage::{AppConfig, AppPaths, CachePolicy, CacheStore, DiskThumbnailCache};
 
 use crate::{protocol::Error, session::Session};
 
@@ -23,14 +22,18 @@ fn with_providers(
 ) -> Result<Session, Box<dyn std::error::Error>> {
     let config = AppConfig::load(paths)?;
     let cache = DiskThumbnailCache::new(CacheStore::open(paths, CachePolicy::default())?);
-    let downloads = Arc::new(UnavailableDownloads);
+    // JSON Lines v1 reports the exact saved path as a string.
+    paths
+        .downloads_dir()
+        .to_str()
+        .ok_or("download directory must be UTF-8")?;
     let app = AppFacade::new(
         Arc::new(HttpThumbnailSource::new()?),
         Arc::new(cache),
-        downloads.clone(),
-        downloads,
+        Arc::new(HttpOriginalSource::new()?),
+        Arc::new(DiskDownloadStore::from_paths(paths)),
     );
-    Ok(Session::new(app, config.ratings, open, false))
+    Ok(Session::new(app, config.ratings, open))
 }
 
 fn open(site: &str) -> Result<Arc<dyn Provider>, Error> {
@@ -38,41 +41,6 @@ fn open(site: &str) -> Result<Arc<dyn Provider>, Error> {
         "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
         "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
         _ => Err(Error::new("unknown_site", "expected yande.re or danbooru")),
-    }
-}
-
-// AppFacade takes both download adapters. Browsing can run with only cache access.
-struct UnavailableDownloads;
-
-const UNAVAILABLE: &str = "online sessions support browsing only";
-
-#[async_trait]
-impl OriginalSource for UnavailableDownloads {
-    async fn open(&self, _: &str) -> Result<Original, OriginalError> {
-        Err(OriginalError::Request(UNAVAILABLE.into()))
-    }
-}
-
-#[async_trait]
-impl DownloadStore for UnavailableDownloads {
-    async fn save_original(&self, _: &PostId, _: Original) -> Result<SavedFile, DownloadError> {
-        Err(DownloadError::File(UNAVAILABLE.into()))
-    }
-
-    async fn save_metadata(&self, _: &Post) -> Result<(), DownloadStoreError> {
-        Err(UNAVAILABLE.into())
-    }
-}
-
-#[async_trait]
-impl QueueDownloadStore for UnavailableDownloads {
-    async fn save_controlled(
-        &self,
-        _: &PostId,
-        _: Original,
-        _: &DownloadControl,
-    ) -> Result<SavedFile, DownloadError> {
-        Err(DownloadError::File(UNAVAILABLE.into()))
     }
 }
 

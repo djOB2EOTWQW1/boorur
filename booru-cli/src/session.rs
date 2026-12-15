@@ -13,7 +13,6 @@ use crate::protocol::{self, Command, Error, VERSION};
 type OpenSite = dyn Fn(&str) -> Result<Arc<dyn Provider>, Error>;
 
 pub struct Session {
-    downloads_enabled: bool,
     facade: AppFacade,
     open: Box<OpenSite>,
     ratings: RatingSelection,
@@ -28,12 +27,10 @@ impl Session {
         facade: AppFacade,
         ratings: RatingSelection,
         open: impl Fn(&str) -> Result<Arc<dyn Provider>, Error> + 'static,
-        downloads_enabled: bool,
     ) -> Self {
         let jobs = facade.downloads();
         Self {
             facade,
-            downloads_enabled,
             open: Box::new(open),
             ratings,
             selected: HashMap::new(),
@@ -160,18 +157,6 @@ impl Session {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.site()?.set_visible(&posts);
                 Ok(json!({}))
-            }
-            Command::Download { .. }
-            | Command::Add { .. }
-            | Command::Status {}
-            | Command::Cancel { .. }
-            | Command::Retry { .. }
-                if !self.downloads_enabled =>
-            {
-                Err(Error::new(
-                    "command_unavailable",
-                    "online sessions support browsing only",
-                ))
             }
             Command::Download { selection } => {
                 let post = self.selection(selection)?;

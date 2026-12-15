@@ -3,8 +3,9 @@
 use super::*;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
+use async_trait::async_trait;
 use booru_api::{danbooru::DanbooruTransport, yandere::YandereTransport};
-use booru_core::{ProviderError, SiteId};
+use booru_core::{PostId, ProviderError, SiteId};
 use booru_storage::CacheKey;
 use reqwest::{Response, Url};
 use serde_json::{Value, json};

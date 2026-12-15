@@ -28,7 +28,7 @@ fn help_version_and_invalid_startup() {
 }
 
 #[test]
-fn online_mode_uses_app_config_and_cache_and_rejects_download_commands() {
+fn online_browsing_and_queue_commands_use_only_config_and_cache_before_downloading() {
     use serde_json::{Value, json};
     use std::{fs, io::Write, process::Stdio};
     let root = tempfile::tempdir().unwrap();
@@ -83,8 +83,14 @@ fn online_mode_uses_app_config_and_cache_and_rejects_download_commands() {
     assert_eq!(replies[4]["result"]["ratings"], "default");
     assert_eq!(replies[5]["error"]["code"], "limit_exceeded");
     assert_eq!(replies[6]["error"]["code"], "unknown_site");
-    for reply in &replies[7..] {
-        assert_eq!(reply["error"]["code"], "command_unavailable");
+    assert_eq!(replies[7]["result"], json!({"jobs":[]}));
+    for (reply, code) in replies[8..].iter().zip([
+        "unknown_selection",
+        "unknown_job",
+        "unknown_job",
+        "unknown_selection",
+    ]) {
+        assert_eq!(reply["error"]["code"], code);
     }
     assert!(root.path().join("cache/booru-what/cache.sqlite3").is_file());
     assert!(!root.path().join("cache/booru-what/offline").exists());
