@@ -22,18 +22,18 @@ fn with_providers(
 ) -> Result<Session, Box<dyn std::error::Error>> {
     let config = AppConfig::load(paths)?;
     let cache = DiskThumbnailCache::new(CacheStore::open(paths, CachePolicy::default())?);
-    // JSON Lines v1 reports the exact saved path as a string.
-    paths
-        .downloads_dir()
-        .to_str()
-        .ok_or("download directory must be UTF-8")?;
     let app = AppFacade::new(
         Arc::new(HttpThumbnailSource::new()?),
         Arc::new(cache),
         Arc::new(HttpOriginalSource::new()?),
         Arc::new(DiskDownloadStore::from_paths(paths)),
     );
-    Ok(Session::new(app, config.ratings, open))
+    Ok(Session::new(
+        app,
+        config.ratings,
+        open,
+        paths.downloads_dir(),
+    ))
 }
 
 fn open(site: &str) -> Result<Arc<dyn Provider>, Error> {

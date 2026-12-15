@@ -1,6 +1,9 @@
-//! Exercise the online JSONL loop with the normal adapters, HTTP preview source
+//! Exercise the online JSONL loop with the normal adapters, HTTP media sources
 //! and SQLite store. Only the API transport replays recorded responses.
 use super::*;
+
+#[path = "downloads.rs"]
+mod downloads;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
 use async_trait::async_trait;
@@ -232,21 +235,45 @@ impl Media {
                         break;
                     }
                 }
-                log.lock().unwrap().push(path.clone());
-                let (status, body) = match path.as_str() {
-                    "/one" => ("200 OK", "preview A"),
-                    "/two" => ("200 OK", "updated preview"),
-                    _ => ("404 Not Found", "missing"),
+                let attempt = {
+                    let mut requests = log.lock().unwrap();
+                    requests.push(path.clone());
+                    requests.iter().filter(|p| **p == path).count()
                 };
-                let response = format!(
-                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                );
-                stream
-                    .get_mut()
-                    .write_all(response.as_bytes())
-                    .await
-                    .unwrap();
+                tokio::spawn(async move {
+                    let response = match (path.as_str(), attempt) {
+                        ("/one", _) => "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\npreview A",
+                        ("/two", _) => {
+                            "HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\nupdated preview"
+                        }
+                        ("/slow", 1) => {
+                            stream
+                                .get_mut()
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\npart")
+                                .await
+                                .unwrap();
+                            // The remaining body is gated on cancellation closing the connection.
+                            let mut end = String::new();
+                            assert_eq!(stream.read_line(&mut end).await.unwrap(), 0);
+                            return;
+                        }
+                        ("/busy", 1) => {
+                            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 2\r\nContent-Length: 0\r\n\r\n"
+                        }
+                        ("/busy", 2) => {
+                            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
+                        }
+                        ("/slow" | "/busy" | "/original.JPG", _) => {
+                            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\noriginal"
+                        }
+                        _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+                    };
+                    stream
+                        .get_mut()
+                        .write_all(response.as_bytes())
+                        .await
+                        .unwrap();
+                });
             }
         });
         Self { base, requests }

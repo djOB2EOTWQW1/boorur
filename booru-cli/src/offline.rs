@@ -32,7 +32,12 @@ pub fn session() -> Result<Session, Box<dyn std::error::Error>> {
     let store = DiskDownloadStore::new(FileStore::new(&local), MetadataStore::open(&local)?);
     let media = Arc::new(LocalMedia);
     let app = AppFacade::new(media.clone(), Arc::new(cache), media, Arc::new(store));
-    Ok(Session::new(app, config.ratings, open))
+    Ok(Session::new(
+        app,
+        config.ratings,
+        open,
+        local.downloads_dir(),
+    ))
 }
 
 struct Catalog {

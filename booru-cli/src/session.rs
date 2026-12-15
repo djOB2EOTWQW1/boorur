@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io, sync::Arc};
+use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
 
 use booru_core::{
     AppFacade, AutocompleteState, CancelResult, DownloadJob, DownloadState, JobId, PageRequest,
@@ -13,6 +13,7 @@ use crate::protocol::{self, Command, Error, VERSION};
 type OpenSite = dyn Fn(&str) -> Result<Arc<dyn Provider>, Error>;
 
 pub struct Session {
+    downloads_dir: PathBuf,
     facade: AppFacade,
     open: Box<OpenSite>,
     ratings: RatingSelection,
@@ -27,9 +28,11 @@ impl Session {
         facade: AppFacade,
         ratings: RatingSelection,
         open: impl Fn(&str) -> Result<Arc<dyn Provider>, Error> + 'static,
+        downloads_dir: PathBuf,
     ) -> Self {
         let jobs = facade.downloads();
         Self {
+            downloads_dir,
             facade,
             open: Box::new(open),
             ratings,
@@ -57,6 +60,15 @@ impl Session {
         self.selected
             .get(&handle)
             .ok_or_else(|| Error::new("unknown_selection", "selection is not on the current page"))
+    }
+
+    fn download_selection(&self, handle: u64) -> Result<&SelectedPost, Error> {
+        let post = self.selection(handle)?;
+        // JSON Lines v1 must be able to report the exact path of a published file.
+        self.downloads_dir
+            .to_str()
+            .ok_or_else(|| Error::new("file_failed", "download directory must be UTF-8"))?;
+        Ok(post)
     }
 
     // The queue snapshot is in submission order and retains terminal jobs.
@@ -159,7 +171,7 @@ impl Session {
                 Ok(json!({}))
             }
             Command::Download { selection } => {
-                let post = self.selection(selection)?;
+                let post = self.download_selection(selection)?;
                 let saved = self
                     .facade
                     .download(post)
@@ -168,7 +180,7 @@ impl Session {
                 Ok(protocol::downloaded(&saved.id, &saved.file))
             }
             Command::Add { selection } => {
-                let id = self.facade.enqueue(self.selection(selection)?);
+                let id = self.facade.enqueue(self.download_selection(selection)?);
                 let index = self
                     .jobs
                     .borrow()
