@@ -3,6 +3,7 @@
 mod autocomplete;
 mod capabilities;
 mod download;
+mod facade;
 mod post;
 mod provider;
 mod rating;
@@ -16,6 +17,7 @@ pub use download::{
     DownloadControl, DownloadError, DownloadStore, DownloadStoreError, DownloadedPost, Original,
     OriginalBody, OriginalError, OriginalSource, QueueDownloadStore, SavedFile, download_post,
 };
+pub use facade::{AppFacade, SearchPage, SelectedPost, SiteSession};
 pub use post::{DownloadUnavailable, Post, PostId};
 pub use provider::{
     PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,

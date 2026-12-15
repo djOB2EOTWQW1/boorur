@@ -163,13 +163,17 @@ impl ThumbnailSession {
     /// Replace the viewport in display order. The first occurrence of each post wins.
     /// Call from a Tokio runtime. Leaving and re-entering retries failed cards.
     pub fn set_visible(&mut self, posts: &[Post]) {
+        self.set_visible_posts(posts.iter());
+    }
+
+    pub(crate) fn set_visible_posts<'a>(&mut self, posts: impl Iterator<Item = &'a Post> + Clone) {
         let mut queue = self.loader.queue.lock().unwrap();
         if queue
             .view
             .borrow()
             .iter()
             .map(|c| (&c.post, c.preview_url.as_deref()))
-            .eq(posts.iter().map(|p| (&p.id, p.preview_url())))
+            .eq(posts.clone().map(|p| (&p.id, p.preview_url())))
         {
             return;
         }
@@ -182,7 +186,7 @@ impl ThumbnailSession {
             .collect();
         let mut seen = HashSet::new();
         let mut cards = Vec::new();
-        for post in posts.iter().filter(|post| seen.insert(&post.id)) {
+        for post in posts.filter(|post| seen.insert(&post.id)) {
             if let Some(card) = previous.remove(&post.id)
                 && card.preview_url.as_deref() == post.preview_url()
             {
