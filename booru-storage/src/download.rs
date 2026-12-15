@@ -7,19 +7,49 @@ use booru_core::{
 };
 use tokio::{sync::Mutex, task};
 
-use crate::{FileStore, FileStoreError, MetadataStore, files::valid_extension};
+use crate::{
+    AppPaths, FileStore, FileStoreError, MetadataStore, StorageError, files::valid_extension,
+};
 
-/// File publication and transactional post metadata for single-post downloads.
+enum Metadata {
+    Deferred(AppPaths),
+    Open(MetadataStore),
+}
+
+impl Metadata {
+    fn save(&mut self, post: &Post) -> Result<(), StorageError> {
+        let store = match self {
+            Self::Open(store) => store,
+            Self::Deferred(paths) => {
+                let mut store = MetadataStore::open(paths)?;
+                let result = store.save_post(post);
+                *self = Self::Open(store);
+                return result;
+            }
+        };
+        store.save_post(post)
+    }
+}
+
+/// File publication and transactional post metadata for downloads.
 pub struct DiskDownloadStore {
     files: FileStore,
-    metadata: Arc<Mutex<MetadataStore>>,
+    metadata: Arc<Mutex<Metadata>>,
 }
 
 impl DiskDownloadStore {
+    /// Use the application directories, opening SQLite on the first metadata write.
+    pub fn from_paths(paths: &AppPaths) -> Self {
+        Self {
+            files: FileStore::new(paths),
+            metadata: Arc::new(Mutex::new(Metadata::Deferred(paths.clone()))),
+        }
+    }
+
     pub fn new(files: FileStore, metadata: MetadataStore) -> Self {
         Self {
             files,
-            metadata: Arc::new(Mutex::new(metadata)),
+            metadata: Arc::new(Mutex::new(Metadata::Open(metadata))),
         }
     }
 }
@@ -52,7 +82,7 @@ impl DownloadStore for DiskDownloadStore {
     async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError> {
         let mut metadata = self.metadata.clone().lock_owned().await;
         let post = post.clone();
-        task::spawn_blocking(move || metadata.save_post(&post)).await??;
+        task::spawn_blocking(move || metadata.save(&post)).await??;
         Ok(())
     }
 }
