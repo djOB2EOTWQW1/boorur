@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
 booru-core = { path = "../booru-core" }
 directories = "6.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }

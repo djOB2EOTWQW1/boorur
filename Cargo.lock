@@ -81,6 +81,7 @@ dependencies = [
 name = "booru-storage"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "booru-core",
  "directories",
  "rusqlite",
@@ -88,6 +89,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
