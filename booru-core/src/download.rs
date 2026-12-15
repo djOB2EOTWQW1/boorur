@@ -1,11 +1,12 @@
-use std::{error::Error, path::PathBuf};
+use std::{error::Error, future::Future, path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use thiserror::Error;
+use tokio::sync::watch;
 
 use crate::{DownloadUnavailable, Post, PostId};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedFile {
     pub path: PathBuf,
     pub bytes_written: u64,
@@ -24,6 +25,10 @@ pub enum OriginalError {
     InvalidUrl,
     #[error("original request returned HTTP {0}")]
     HttpStatus(u16),
+    #[error("original request returned HTTP {status} with Retry-After {retry_after:?}")]
+    RetryAfter { status: u16, retry_after: Duration },
+    #[error("original connection or transfer interrupted: {0}")]
+    Interrupted(String),
     #[error("original transfer failed: {0}")]
     Transport(String),
     #[error("original body is empty")]
@@ -35,6 +40,8 @@ pub type DownloadStoreError = Box<dyn Error + Send + Sync>;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum DownloadError {
+    #[error("download cancelled")]
+    Cancelled,
     #[error(transparent)]
     Unavailable(#[from] DownloadUnavailable),
     #[error(transparent)]
@@ -51,6 +58,11 @@ pub enum DownloadError {
 
 #[async_trait]
 pub trait OriginalBody: Send {
+    /// Size of the complete body, when known before reading.
+    fn content_length(&self) -> Option<u64> {
+        None
+    }
+
     /// None acknowledges a complete transfer. A truncated transfer returns an error.
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError>;
 }
@@ -78,6 +90,85 @@ pub trait DownloadStore: Send + Sync {
     async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError>;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransferPhase {
+    Reading,
+    Cancelled,
+    Publishing,
+}
+
+/// Coordinates a single attempt. Publication and cancellation claim the same gate.
+#[derive(Clone)]
+pub struct DownloadControl {
+    phase: watch::Sender<TransferPhase>,
+    report: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
+}
+
+impl Default for DownloadControl {
+    fn default() -> Self {
+        Self::new(|_, _| {})
+    }
+}
+
+impl DownloadControl {
+    pub(crate) fn new(report: impl Fn(u64, Option<u64>) + Send + Sync + 'static) -> Self {
+        Self {
+            phase: watch::Sender::new(TransferPhase::Reading),
+            report: Arc::new(report),
+        }
+    }
+
+    fn claim(&self, desired: TransferPhase) -> bool {
+        self.phase.send_if_modified(|phase| {
+            if *phase != TransferPhase::Reading {
+                return false;
+            }
+            *phase = desired;
+            true
+        })
+    }
+
+    pub(crate) fn cancel(&self) -> bool {
+        self.claim(TransferPhase::Cancelled)
+    }
+
+    /// Call immediately before committing a complete file. Once claimed, finish publication and metadata.
+    pub fn begin_publication(&self) -> Result<(), DownloadError> {
+        self.claim(TransferPhase::Publishing)
+            .then_some(())
+            .ok_or(DownloadError::Cancelled)
+    }
+
+    /// Drop an outstanding network future on cancellation. Disk operations must drain separately.
+    pub async fn read<T>(
+        &self,
+        read: impl Future<Output = Result<T, OriginalError>>,
+    ) -> Result<T, DownloadError> {
+        let mut phase = self.phase.subscribe();
+        tokio::select! {
+            biased;
+            _ = phase.wait_for(|p| *p == TransferPhase::Cancelled) => Err(DownloadError::Cancelled),
+            result = read => Ok(result?),
+        }
+    }
+
+    pub fn progress(&self, bytes_written: u64, total_bytes: Option<u64>) {
+        (self.report)(bytes_written, total_bytes);
+    }
+}
+
+/// Storage for queued attempts. Report completed writes, drain them on cancellation,
+/// and claim publication before making the final name visible.
+#[async_trait]
+pub trait QueueDownloadStore: DownloadStore {
+    async fn save_controlled(
+        &self,
+        id: &PostId,
+        original: Original,
+        control: &DownloadControl,
+    ) -> Result<SavedFile, DownloadError>;
+}
+
 /// Download a selected search result. Metadata failure leaves the complete file available.
 pub async fn download_post(
     post: &Post,
@@ -86,6 +177,14 @@ pub async fn download_post(
 ) -> Result<DownloadedPost, DownloadError> {
     let original = source.open(post.download_url()?).await?;
     let file = store.save_original(&post.id, original).await?;
+    finish_download(post, store, file).await
+}
+
+pub(crate) async fn finish_download(
+    post: &Post,
+    store: &dyn DownloadStore,
+    file: SavedFile,
+) -> Result<DownloadedPost, DownloadError> {
     if let Err(source) = store.save_metadata(post).await {
         return Err(DownloadError::Metadata { file, source });
     }
