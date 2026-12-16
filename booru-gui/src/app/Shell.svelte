@@ -1,5 +1,8 @@
 <script lang="ts">
   import { en } from '../text/en';
+  import { fullscreen } from '../actions/registry';
+
+  let { error }: { error: string } = $props();
 </script>
 
 <svelte:head>
@@ -14,6 +17,11 @@
     </svg>
     {en.title}
   </h1>
+  <footer>
+    {#if error}<span role="alert">{error}</span>{/if}
+    <kbd>{fullscreen.defaultBinding}</kbd>
+    {en[fullscreen.labelKey]}
+  </footer>
 </main>
 
 <style>
@@ -36,5 +44,25 @@
   svg {
     width: var(--space-8);
     color: var(--accent);
+  }
+  footer {
+    position: fixed;
+    bottom: var(--space-4);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  kbd {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0 var(--space-1);
+    font: inherit;
+    color: var(--text);
+  }
+  [role='alert'] {
+    color: var(--error);
   }
 </style>
