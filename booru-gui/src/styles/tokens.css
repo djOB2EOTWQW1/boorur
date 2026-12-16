@@ -1,0 +1,28 @@
+/* Provisional values until the design prototypes are approved. */
+:root {
+  color-scheme: dark;
+  --canvas: #15171a;
+  --surface: #1d2024;
+  --surface-active: #292d33;
+  --border: #363b43;
+  --text: #e5e7eb;
+  --muted: #a2a9b4;
+  --accent: #8cb4f8;
+  --focus: var(--accent);
+  --error: #f28b82;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --font: system-ui, sans-serif;
+  --text-sm: 12px;
+  --text-base: 14px;
+  --text-title: 26px;
+  --weight-title: 600;
+  --leading: 1.5;
+}
