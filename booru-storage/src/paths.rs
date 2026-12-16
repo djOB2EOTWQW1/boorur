@@ -49,6 +49,10 @@ impl AppPaths {
         &self.data_dir
     }
 
+    pub fn window_state_file(&self) -> PathBuf {
+        self.config_dir.join("window-state.json")
+    }
+
     pub fn metadata_file(&self) -> PathBuf {
         self.data_dir.join("metadata.sqlite3")
     }
