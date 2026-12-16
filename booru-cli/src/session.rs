@@ -1,16 +1,15 @@
-use std::{collections::HashMap, io, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, io, path::PathBuf};
 
 use booru_core::{
     AppFacade, AutocompleteState, CancelResult, DownloadJob, DownloadState, JobId, PageRequest,
-    Provider, RatingSelection, RetryError, SearchQuery, SelectedPost, SiteSession, SkipReason, Tag,
+    RatingSelection, RetryError, SearchQuery, SelectedPost, SiteSession, SkipReason, Tag,
     ThumbnailCard,
 };
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
+use crate::application::{Application, OpenSite};
 use crate::protocol::{self, Command, Error, VERSION};
-
-type OpenSite = dyn Fn(&str) -> Result<Arc<dyn Provider>, Error>;
 
 pub struct Session {
     downloads_dir: PathBuf,
@@ -24,17 +23,18 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(
-        facade: AppFacade,
-        ratings: RatingSelection,
-        open: impl Fn(&str) -> Result<Arc<dyn Provider>, Error> + 'static,
-        downloads_dir: PathBuf,
-    ) -> Self {
+    pub fn new(application: Application) -> Self {
+        let Application {
+            facade,
+            ratings,
+            open,
+            downloads_dir,
+        } = application;
         let jobs = facade.downloads();
         Self {
             downloads_dir,
             facade,
-            open: Box::new(open),
+            open,
             ratings,
             selected: HashMap::new(),
             next_selection: 1,

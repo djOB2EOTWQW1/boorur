@@ -1,6 +1,7 @@
 //! Exercise the online JSONL loop with the normal adapters, HTTP media sources
 //! and SQLite store. Only the API transport replays recorded responses.
 use super::*;
+use crate::session::Session;
 
 #[path = "downloads.rs"]
 mod downloads;
@@ -50,6 +51,7 @@ impl Replay {
             "danbooru" => Ok(Arc::new(DanbooruProvider::with_transport(replay.clone()))),
             _ => panic!("unexpected site {site}"),
         })
+        .map(Session::new)
         .unwrap()
     }
 }

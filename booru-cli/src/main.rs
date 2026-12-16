@@ -1,3 +1,4 @@
+mod application;
 #[cfg(feature = "offline")]
 mod offline;
 mod online;
@@ -41,11 +42,9 @@ metadata use the offline subdirectories of the application's data and cache.
 "#;
 
 #[tokio::main(flavor = "current_thread")]
-async fn run_session(
-    start: fn() -> Result<session::Session, Box<dyn std::error::Error>>,
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_session(start: application::Start) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::BufRead;
-    let session = start()?;
+    let session = session::Session::new(start()?);
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     // A terminal read can block indefinitely. Do not tie it to the runtime's
     // blocking pool, which must join all readers even after stdout has failed.
@@ -73,9 +72,9 @@ fn main() -> ExitCode {
             env!("CARGO_PKG_VERSION")
         )
         .map_err(Into::into),
-        [arg, mode] if arg == "session" && mode == "--online" => run_session(online::session),
+        [arg, mode] if arg == "session" && mode == "--online" => run_session(online::application),
         #[cfg(feature = "offline")]
-        [arg] if arg == "session" => run_session(offline::session),
+        [arg] if arg == "session" => run_session(offline::application),
         #[cfg(not(feature = "offline"))]
         [arg] if arg == "session" => Err(
             "use session --online or build with --features offline for the local catalogue".into(),

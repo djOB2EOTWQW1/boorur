@@ -13,9 +13,9 @@ use booru_storage::{
     MetadataStore,
 };
 
-use crate::{protocol::Error, session::Session};
+use crate::{application::Application, protocol::Error};
 
-pub fn session() -> Result<Session, Box<dyn std::error::Error>> {
+pub fn application() -> Result<Application, Box<dyn std::error::Error>> {
     let paths = AppPaths::discover()?;
     let config = AppConfig::load(&paths)?;
     let local = AppPaths::new(
@@ -32,7 +32,7 @@ pub fn session() -> Result<Session, Box<dyn std::error::Error>> {
     let store = DiskDownloadStore::new(FileStore::new(&local), MetadataStore::open(&local)?);
     let media = Arc::new(LocalMedia);
     let app = AppFacade::new(media.clone(), Arc::new(cache), media, Arc::new(store));
-    Ok(Session::new(
+    Ok(Application::new(
         app,
         config.ratings,
         open,

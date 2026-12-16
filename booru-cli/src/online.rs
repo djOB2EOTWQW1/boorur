@@ -10,16 +10,16 @@ use booru_storage::{
     AppConfig, AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache,
 };
 
-use crate::{protocol::Error, session::Session};
+use crate::{application::Application, protocol::Error};
 
-pub fn session() -> Result<Session, Box<dyn std::error::Error>> {
+pub fn application() -> Result<Application, Box<dyn std::error::Error>> {
     with_providers(&AppPaths::discover()?, open)
 }
 
 fn with_providers(
     paths: &AppPaths,
     open: impl Fn(&str) -> Result<Arc<dyn Provider>, Error> + 'static,
-) -> Result<Session, Box<dyn std::error::Error>> {
+) -> Result<Application, Box<dyn std::error::Error>> {
     let config = AppConfig::load(paths)?;
     let cache = DiskThumbnailCache::new(CacheStore::open(paths, CachePolicy::default())?);
     let app = AppFacade::new(
@@ -28,7 +28,7 @@ fn with_providers(
         Arc::new(HttpOriginalSource::new()?),
         Arc::new(DiskDownloadStore::from_paths(paths)),
     );
-    Ok(Session::new(
+    Ok(Application::new(
         app,
         config.ratings,
         open,
