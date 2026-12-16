@@ -32,7 +32,7 @@ fn online_browsing_and_queue_commands_use_only_config_and_cache_before_downloadi
     use serde_json::{Value, json};
     use std::{fs, io::Write, process::Stdio};
     let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("config/booru-what");
+    let config = root.path().join("config/boorur");
     fs::create_dir_all(&config).unwrap();
     fs::write(config.join("config.json"), r#"{"ratings":["safe"]}"#).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_booru-cli"))
@@ -92,7 +92,7 @@ fn online_browsing_and_queue_commands_use_only_config_and_cache_before_downloadi
     ]) {
         assert_eq!(reply["error"]["code"], code);
     }
-    assert!(root.path().join("cache/booru-what/cache.sqlite3").is_file());
-    assert!(!root.path().join("cache/booru-what/offline").exists());
+    assert!(root.path().join("cache/boorur/cache.sqlite3").is_file());
+    assert!(!root.path().join("cache/boorur/offline").exists());
     assert!(!root.path().join("data").exists());
 }

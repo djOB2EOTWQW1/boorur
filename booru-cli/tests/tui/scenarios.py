@@ -86,7 +86,7 @@ def suggest_and_search(term, site):
 
 
 def online(root):
-    config = root / "config/booru-what/config.json"
+    config = root / "config/boorur/config.json"
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({"ratings": []}))
     with terminal(root, online=True) as term:
@@ -136,13 +136,13 @@ def search(root):
         term.send(b"d" + QUEUE)
         term.expect("Queue is empty")
         term.finish()
-    with closing(sqlite3.connect(root / "cache/booru-what/offline/cache.sqlite3")) as cache:
+    with closing(sqlite3.connect(root / "cache/boorur/offline/cache.sqlite3")) as cache:
         assert cache.execute("select namespace, entry_key from cache_entries order by namespace, entry_key").fetchall() == [
             ("danbooru", "101"), ("danbooru", "102"), ("yande.re", "101")]
 
 
 def queue(root):
-    data = root / "data/booru-what/offline"
+    data = root / "data/boorur/offline"
     downloads = data / "downloads"
     database = data / "metadata.sqlite3"
     saved = downloads / "post-yande.re-101.bin"

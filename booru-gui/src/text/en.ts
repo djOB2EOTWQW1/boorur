@@ -1,4 +1,4 @@
 export const en = {
-  title: 'Booru-what',
+  title: 'boorur',
   toggleFullscreen: 'Toggle fullscreen',
 } as const;

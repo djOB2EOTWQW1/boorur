@@ -20,7 +20,7 @@ fn linux_directories_follow_xdg_without_creating_files() {
                 .into_iter()
                 .zip([paths.config_dir(), paths.data_dir(), paths.cache_dir()])
         {
-            assert_eq!(path, home.join(root).join("booru-what"));
+            assert_eq!(path, home.join(root).join("boorur"));
         }
         assert_eq!(paths.config_file(), paths.config_dir().join("config.json"));
         assert_eq!(

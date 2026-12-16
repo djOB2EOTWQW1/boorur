@@ -1,6 +1,6 @@
 {
-  "productName": "Booru-what",
-  "identifier": "io.github.djob2eotwqw1.booru-what",
+  "productName": "boorur",
+  "identifier": "io.github.djob2eotwqw1.boorur",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,7 +12,7 @@
       "label": "main",
       "create": false,
       "dragDropEnabled": false,
-      "title": "Booru-what",
+      "title": "boorur",
       "width": 1200,
       "height": 800,
       "minWidth": 800,

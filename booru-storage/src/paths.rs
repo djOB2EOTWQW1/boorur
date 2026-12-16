@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-#[error("could not determine system directories for booru-what")]
+#[error("could not determine system directories for boorur")]
 pub struct ProjectDirsUnavailable;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub struct AppPaths {
 impl AppPaths {
     /// Resolve platform defaults without accessing or creating application files.
     pub fn discover() -> Result<Self, ProjectDirsUnavailable> {
-        let dirs = ProjectDirs::from("", "", "booru-what").ok_or(ProjectDirsUnavailable)?;
+        let dirs = ProjectDirs::from("", "", "boorur").ok_or(ProjectDirsUnavailable)?;
         Ok(Self::new(
             dirs.config_dir(),
             dirs.data_local_dir(),

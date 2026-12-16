@@ -54,7 +54,7 @@ pub struct YandereProvider<T = Client> {
 impl YandereProvider {
     pub fn new() -> Result<Self, ProviderError> {
         let client = Client::builder()
-            .user_agent(concat!("Booru-what/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("boorur/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| ProviderError::Transport(e.to_string()))?;

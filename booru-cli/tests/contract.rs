@@ -28,7 +28,7 @@ impl Client {
         let root = tempdir().unwrap();
         let base = root.path();
         if let Some(config) = config {
-            let dir = base.join("config/booru-what");
+            let dir = base.join("config/boorur");
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("config.json"), config).unwrap();
         }
@@ -64,9 +64,9 @@ impl Client {
     fn paths(&self) -> AppPaths {
         let root = self.root.path();
         AppPaths::new(
-            root.join("config/booru-what"),
-            root.join("data/booru-what/offline"),
-            root.join("cache/booru-what/offline"),
+            root.join("config/boorur"),
+            root.join("data/boorur/offline"),
+            root.join("cache/boorur/offline"),
         )
     }
 

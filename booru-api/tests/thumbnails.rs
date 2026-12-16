@@ -37,7 +37,7 @@ async fn accept(listener: &TcpListener, path: &str) -> TcpStream {
         }
         headers.push_str(&line.to_ascii_lowercase());
     }
-    assert!(headers.contains("user-agent: booru-what/"));
+    assert!(headers.contains("user-agent: boorur/"));
     assert!(!headers.contains("authorization:"));
     reader.into_inner()
 }

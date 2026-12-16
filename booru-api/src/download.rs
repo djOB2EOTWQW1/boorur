@@ -12,7 +12,7 @@ pub struct HttpOriginalSource {
 impl HttpOriginalSource {
     pub fn new() -> Result<Self, OriginalError> {
         let client = Client::builder()
-            .user_agent(concat!("Booru-what/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("boorur/", env!("CARGO_PKG_VERSION")))
             .referer(false)
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(20))

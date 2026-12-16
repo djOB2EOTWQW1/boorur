@@ -21,7 +21,7 @@ pub struct DanbooruSession {
 impl DanbooruSession {
     pub(super) fn new(credentials: Option<(String, String)>) -> Result<Self, ProviderError> {
         let client = Client::builder()
-            .user_agent(concat!("Booru-what/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("boorur/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()

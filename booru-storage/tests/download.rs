@@ -55,7 +55,7 @@ where
                 break;
             }
             let header = line.to_ascii_lowercase();
-            user_agent |= header.starts_with("user-agent: booru-what/");
+            user_agent |= header.starts_with("user-agent: boorur/");
             assert!(!header.starts_with("authorization:") && !header.starts_with("cookie:"));
         }
         assert!(user_agent);
