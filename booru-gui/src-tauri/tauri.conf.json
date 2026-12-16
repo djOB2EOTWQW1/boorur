@@ -10,6 +10,8 @@
   "app": {
     "windows": [{
       "label": "main",
+      "create": false,
+      "dragDropEnabled": false,
       "title": "Booru-what",
       "width": 1200,
       "height": 800,
