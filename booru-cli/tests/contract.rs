@@ -307,6 +307,16 @@ fn offline_smoke() {
     let file = Path::new(saved["path"].as_str().unwrap());
     assert_eq!(file, paths.downloads_dir().join("post-yande.re-102.bin"));
     assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let reference = paths.downloads_dir().join("reference");
+        let ordinary = fs::File::create(reference).unwrap().metadata().unwrap();
+        assert_eq!(
+            fs::metadata(file).unwrap().mode() & 0o777,
+            ordinary.mode() & 0o777
+        );
+    }
     let bytes = fs::read(file).unwrap();
     assert_eq!(bytes, b"offline original\n");
     assert_eq!(saved["bytes_written"], bytes.len());

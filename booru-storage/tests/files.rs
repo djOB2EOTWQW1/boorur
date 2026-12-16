@@ -116,6 +116,17 @@ fn concurrent_writers_publish_their_own_complete_streams() {
     let write = |bytes: &[u8]| {
         let step = ReadStep(|_: &mut [u8]| {
             ready.wait();
+            #[cfg(unix)]
+            {
+                let directories = fs::read_dir(root.path()).map(|entries| {
+                    entries
+                        .filter(|entry| entry.as_ref().is_ok_and(|e| e.path().is_dir()))
+                        .count()
+                });
+                // Both writers must finish observing the staging area before either publishes.
+                ready.wait();
+                assert_eq!(directories?, 2);
+            }
             Ok(0)
         });
         store
@@ -170,4 +181,140 @@ fn failed_publication_removes_staging_file_and_allows_retry() {
         .save(&post("example"), None, b"retry".as_slice())
         .unwrap();
     assert_eq!(fs::read(saved.path).unwrap(), b"retry");
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+    use std::env;
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::{Path, PathBuf};
+    use std::process::{self, Command};
+
+    #[test]
+    fn download_permissions() {
+        const CHILD: &str = "BOORU_TEST_DOWNLOAD_UMASK";
+        if env::var_os(CHILD).is_some() {
+            let store = FileStore::in_directory(".");
+            fs::File::create_new("reference").unwrap();
+            store
+                .save(&post("example"), None, b"new".as_slice())
+                .unwrap();
+            return;
+        }
+
+        // Only the child changes its umask. Pass paths as arguments, including spaces.
+        for mask in ["0022", "0002", "0077", "0000"] {
+            let root = tempdir().unwrap();
+            let base = root.path().join("post-example-42.bin");
+            fs::File::options()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&base)
+                .unwrap()
+                .write_all(b"old")
+                .unwrap();
+            let original = fs::metadata(&base).unwrap();
+            let output = Command::new("sh")
+                .args([
+                    "-c",
+                    r#"umask "$1" && exec "$2" --exact unix::download_permissions"#,
+                    "sh",
+                    mask,
+                ])
+                .arg(env::current_exe().unwrap())
+                .current_dir(root.path())
+                .env(CHILD, mask)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "umask {mask}: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            let reference = fs::metadata(root.path().join("reference")).unwrap();
+            let saved = root.path().join("post-example-42 (1).bin");
+            let actual = fs::metadata(&saved).unwrap().mode() & 0o777;
+            let expected = reference.mode() & 0o777;
+            assert_eq!(
+                actual, expected,
+                "umask {mask}: {actual:04o} vs {expected:04o}"
+            );
+            assert_eq!(fs::read(saved).unwrap(), b"new");
+            assert_eq!(fs::read(&base).unwrap(), b"old");
+            assert_eq!(fs::metadata(&base).unwrap().mode(), original.mode());
+        }
+    }
+
+    fn only_entry(directory: &Path) -> PathBuf {
+        let mut entries = fs::read_dir(directory).unwrap();
+        let entry = entries.next().unwrap().unwrap();
+        assert!(entries.next().is_none());
+        entry.path()
+    }
+
+    fn staged_file(directory: &Path) -> PathBuf {
+        let partial = only_entry(directory);
+        assert!(
+            partial
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".partial-")
+        );
+        let metadata = fs::symlink_metadata(&partial).unwrap();
+        assert!(metadata.is_dir());
+        assert_eq!(metadata.mode() & 0o077, 0);
+        only_entry(&partial)
+    }
+
+    #[test]
+    fn publication_preserves_the_private_staged_file_inode() {
+        let root = tempdir().unwrap();
+        let store = FileStore::in_directory(root.path());
+        let mut staged = None;
+        let step = ReadStep(|_: &mut [u8]| {
+            let path = staged_file(root.path());
+            assert_eq!(fs::read(&path)?, b"first");
+            staged = Some(fs::metadata(path)?);
+            Ok(0)
+        });
+        let source = b"first".as_slice().chain(step).chain(b"second".as_slice());
+        let saved = store.save(&post("example"), None, source).unwrap();
+        let before = staged.unwrap();
+        let after = fs::metadata(&saved.path).unwrap();
+        assert_eq!(before.dev(), fs::metadata(root.path()).unwrap().dev());
+        assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
+        assert_eq!(only_entry(root.path()), saved.path);
+        assert_eq!(fs::read(saved.path).unwrap(), b"firstsecond");
+    }
+
+    #[test]
+    fn abrupt_exit_leaves_partial_data_only_in_a_private_directory() {
+        const CHILD: &str = "BOORU_TEST_EXIT_DURING_DOWNLOAD";
+        if env::var_os(CHILD).is_some() {
+            let step = ReadStep(|_: &mut [u8]| -> io::Result<usize> { process::exit(42) });
+            let source = b"partial".as_slice().chain(step);
+            FileStore::in_directory(".")
+                .save(&post("example"), None, source)
+                .unwrap();
+            panic!("expected exit during the download");
+        }
+
+        let root = tempdir().unwrap();
+        let status = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "unix::abrupt_exit_leaves_partial_data_only_in_a_private_directory",
+            ])
+            .current_dir(root.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap()
+            .status;
+        assert_eq!(status.code(), Some(42));
+        assert_eq!(fs::read(staged_file(root.path())).unwrap(), b"partial");
+    }
 }

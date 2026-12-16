@@ -71,17 +71,25 @@ async fn fixed(target: &'static str, response: &'static [u8]) -> (String, JoinHa
     .await
 }
 
+// These scenarios each have one in-flight download, possibly beside an older post.
+fn staged_file(directory: &Path) -> Option<std::path::PathBuf> {
+    let path = fs::read_dir(directory)
+        .ok()?
+        .map(Result::unwrap)
+        .find(|e| !e.file_name().to_string_lossy().starts_with("post-"))?
+        .path();
+    #[cfg(unix)]
+    let path = fs::read_dir(path).unwrap().next()?.unwrap().path();
+    Some(path)
+}
+
 // Let the server finish only after a chunk is on disk and the new final name is still absent.
 async fn wait_for_staging(directory: &Path, final_path: &Path) {
     timeout(Duration::from_secs(5), async {
         loop {
             assert!(!final_path.exists());
-            if let Ok(mut entries) = fs::read_dir(directory)
-                && entries.any(|e| {
-                    let e = e.unwrap();
-                    !e.file_name().to_string_lossy().starts_with("post-")
-                        && e.metadata().unwrap().len() > 0
-                })
+            if let Some(path) = staged_file(directory)
+                && fs::metadata(path).unwrap().len() > 0
             {
                 return;
             }
@@ -324,12 +332,8 @@ async fn queue_reports_disk_progress_with_known_and_unknown_lengths() {
         assert_eq!(queue.enqueue(post.clone()), id);
         let partial = wait_job(&mut view, id, |j| j.bytes_written == 3).await;
         assert_eq!(partial.total_bytes, (!chunked).then_some(6));
-        let staged = fs::read_dir(paths.downloads_dir())
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap();
-        assert_eq!(fs::read(staged.path()).unwrap(), b"one");
+        let staged = staged_file(&paths.downloads_dir()).unwrap();
+        assert_eq!(fs::read(staged).unwrap(), b"one");
         assert!(!paths.downloads_dir().join("post-one-7.jpg").exists());
         finish.send(()).unwrap();
         let done = wait_job(&mut view, id, |j| {
