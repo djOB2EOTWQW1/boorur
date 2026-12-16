@@ -15,7 +15,7 @@ pub struct Search {
     pub page: Option<SearchPage>,
     number: u32,
     size: NonZeroU32,
-    pending: Option<(u32, JoinHandle<Result<SearchPage, ProviderError>>)>,
+    pending: Option<(PageRequest, JoinHandle<Result<SearchPage, ProviderError>>)>,
     suggestion: usize,
     suggestions: watch::Receiver<AutocompleteState>,
     cards: watch::Receiver<Vec<ThumbnailCard>>,
@@ -103,12 +103,14 @@ impl Search {
             .map(Tag::new)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        if delta == 0 {
-            self.size = NonZeroU32::new(rows.clamp(1, 20) as u32).unwrap();
-        }
+        let size = if delta == 0 {
+            NonZeroU32::new(rows.clamp(1, 20) as u32).unwrap()
+        } else {
+            self.size
+        };
         let request = PageRequest {
             number: NonZeroU32::new(number).unwrap(),
-            size: self.size,
+            size,
         };
         let query = SearchQuery {
             tags,
@@ -117,7 +119,7 @@ impl Search {
         if let Some((_, task)) = self.pending.take() {
             task.abort();
         }
-        self.pending = Some((number, tokio::spawn(site.search(&query, request))));
+        self.pending = Some((request, tokio::spawn(site.search(&query, request))));
         self.editing = false;
         Ok(())
     }
@@ -125,11 +127,11 @@ impl Search {
     pub async fn changed(&mut self, site: &mut SiteSession, notice: &mut String) {
         let page = async {
             match &mut self.pending {
-                Some((number, task)) => (*number, task.await),
+                Some((request, task)) => (*request, task.await),
                 None => std::future::pending().await,
             }
         };
-        let (number, result) = tokio::select! {
+        let (request, result) = tokio::select! {
             result = page => result,
             _ = self.suggestions.changed() => return,
             _ = self.cards.changed() => return,
@@ -142,7 +144,8 @@ impl Search {
             Ok(page) => {
                 self.clear(site);
                 self.page = Some(page);
-                self.number = number;
+                self.number = request.number.get();
+                self.size = request.size;
             }
             Err(error) => *notice = error,
         }
