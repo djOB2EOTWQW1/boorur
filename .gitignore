@@ -3,3 +3,6 @@
 .env.*
 /cache/
 /tmp/
+/booru-gui/node_modules/
+/booru-gui/dist/
+/booru-gui/src-tauri/gen/

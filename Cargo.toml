@@ -1,5 +1,6 @@
 [workspace]
-members = ["booru-core", "booru-api", "booru-storage", "booru-cli"]
+members = ["booru-core", "booru-api", "booru-storage", "booru-cli", "booru-gui/src-tauri"]
+default-members = ["booru-core", "booru-api", "booru-storage", "booru-cli"]
 resolver = "3"
 
 [workspace.package]
