@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import pty
 import select
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -41,7 +40,6 @@ class Terminal:
 
     def resize(self, height):
         termios.tcsetwinsize(self.master, (height, SIZE[1]))
-        self.process.send_signal(signal.SIGWINCH)
 
     def finish(self, keys=QUIT):
         self.send(keys)
