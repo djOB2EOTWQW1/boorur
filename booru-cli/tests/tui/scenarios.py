@@ -123,15 +123,24 @@ def search(root):
         term.expect("Search | danbooru")
         suggest_and_search(term, "danbooru")
         term.expect("Preview: ready")
-        term.send(RATINGS + b"12\r\r")
+        # Only the selected row fits after resizing this multi-result page.
+        term.send(RATINGS + b"5\r\r")
+        term.expect("danbooru #102 | Explicit")
+        term.resize(8)
+        term.send(DOWN)
+        term.expect("> danbooru #102 | Explicit | Preview: ready")
+        term.send(UP)
+        term.expect("> danbooru #101 | General")
+        term.resize(24)
+        term.send(RATINGS + b"012\r\r")
         term.expect("Search | danbooru | Ratings: None")
         term.expect("No matching posts")
         term.send(b"d" + QUEUE)
         term.expect("Queue is empty")
         term.finish()
     with closing(sqlite3.connect(root / "cache/booru-what/offline/cache.sqlite3")) as cache:
-        assert cache.execute("select namespace, entry_key from cache_entries order by namespace").fetchall() == [
-            ("danbooru", "101"), ("yande.re", "101")]
+        assert cache.execute("select namespace, entry_key from cache_entries order by namespace, entry_key").fetchall() == [
+            ("danbooru", "101"), ("danbooru", "102"), ("yande.re", "101")]
 
 
 def queue(root):
