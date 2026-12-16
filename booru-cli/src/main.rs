@@ -4,6 +4,7 @@ mod offline;
 mod online;
 mod protocol;
 mod session;
+mod tui;
 
 use std::{
     env,
@@ -11,7 +12,8 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str = r#"booru-cli --help | --version | session [--online]
+const HELP: &str = r#"booru-cli --help | --version | session [--online] | tui [--online]
+Interactive search and downloads: tui --online, or tui with --features offline.
 Search yande.re or Danbooru anonymously: cargo run --locked -p booru-cli -- session --online
 Run locally: cargo run -p booru-cli --features offline -- session
 Online sessions save originals under downloads/ and metadata in metadata.sqlite3
@@ -79,7 +81,14 @@ fn main() -> ExitCode {
         [arg] if arg == "session" => Err(
             "use session --online or build with --features offline for the local catalogue".into(),
         ),
-        _ => Err("expected --help, --version, or session [--online]".into()),
+        [arg, mode] if arg == "tui" && mode == "--online" => tui::run(online::application),
+        #[cfg(feature = "offline")]
+        [arg] if arg == "tui" => tui::run(offline::application),
+        #[cfg(not(feature = "offline"))]
+        [arg] if arg == "tui" => {
+            Err("use tui --online or build with --features offline for the local catalogue".into())
+        }
+        _ => Err("expected --help, --version, session [--online], or tui [--online]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
