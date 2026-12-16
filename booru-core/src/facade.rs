@@ -45,17 +45,22 @@ impl SiteSession {
     }
 
     /// Fetch exactly one source page, preserving its diagnostics and continuation.
-    pub async fn search(
+    pub fn search(
         &self,
         query: &SearchQuery,
         page: PageRequest,
-    ) -> Result<SearchPage, ProviderError> {
-        let page = search_posts(self.provider.as_ref(), query, page).await?;
-        Ok(SearchPage {
-            posts: page.posts.into_iter().map(SelectedPost).collect(),
-            skipped: page.skipped,
-            has_next: page.has_next,
-        })
+    ) -> impl Future<Output = Result<SearchPage, ProviderError>> + Send + use<> {
+        // An in-flight page must not borrow the UI's input or viewport session.
+        let provider = self.provider.clone();
+        let query = query.clone();
+        async move {
+            let page = search_posts(provider.as_ref(), &query, page).await?;
+            Ok(SearchPage {
+                posts: page.posts.into_iter().map(SelectedPost).collect(),
+                skipped: page.skipped,
+                has_next: page.has_next,
+            })
+        }
     }
 
     /// Submit visible results from this session in display order.
