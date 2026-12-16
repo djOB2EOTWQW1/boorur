@@ -1,7 +1,7 @@
 //! Persist the normal window bounds in logical pixels, separately from application settings.
 use booru_storage::AppPaths;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, sync::Mutex};
+use std::{fs, io, sync::Mutex, time::Duration};
 use tauri::{Manager, Monitor, WebviewWindowBuilder, Window, WindowEvent};
 use tempfile::NamedTempFile;
 
@@ -17,6 +17,7 @@ struct Session {
     paths: Option<AppPaths>,
     geometry: Mutex<Geometry>,
     track_position: bool,
+    pending: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 struct WorkArea {
@@ -122,6 +123,7 @@ pub fn open(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Session {
         paths,
         geometry: Mutex::new(geometry),
+        pending: Mutex::default(),
         track_position,
     });
     window.build()?;
@@ -141,32 +143,59 @@ pub fn record(window: &Window, event: &WindowEvent) {
         return;
     }
     let session = window.state::<Session>();
-    let mut geometry = session.geometry.lock().unwrap();
-    // A fullscreen or minimized window is never the next launch's normal rectangle.
-    if matches!(window.is_fullscreen(), Ok(false))
-        && matches!(window.is_minimized(), Ok(false))
-        && let Ok(maximized) = window.is_maximized()
-    {
-        geometry.maximized = maximized;
-        if !maximized && let (Ok(scale), Ok(size)) = (window.scale_factor(), window.inner_size()) {
-            let size = size.to_logical::<u32>(scale);
-            if size.width >= 800 && size.height >= 500 {
-                geometry.width = size.width;
-                geometry.height = size.height;
-                if session.track_position
-                    && let Ok(pos) = window.outer_position()
-                {
-                    let pos = pos.to_logical::<i32>(scale);
-                    geometry.position = Some([pos.x, pos.y]);
-                }
-            }
-        }
+    let mut pending = session.pending.lock().unwrap();
+    if let Some(task) = pending.take() {
+        task.abort();
     }
-    if matches!(event, WindowEvent::CloseRequested { .. })
-        && let Some(paths) = &session.paths
-        && let Err(error) = geometry.save(paths)
-    {
-        eprintln!("window-state: {error}");
+    if matches!(event, WindowEvent::CloseRequested { .. }) {
+        capture(window);
+        let geometry = *session.geometry.lock().unwrap();
+        if let Some(paths) = &session.paths
+            && let Err(error) = geometry.save(paths)
+        {
+            eprintln!("window-state: {error}");
+        }
+    } else {
+        // On Wayland a resize to the maximized dimensions can precede GTK's
+        // maximized flag. Sample settled window state once per burst of events.
+        let window = window.clone();
+        *pending = Some(tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = window
+                .app_handle()
+                .clone()
+                .run_on_main_thread(move || capture(&window));
+        }));
+    }
+}
+
+fn capture(window: &Window) {
+    // Neither fullscreen nor minimized bounds should replace the last normal rectangle.
+    if !matches!(window.is_fullscreen(), Ok(false)) || !matches!(window.is_minimized(), Ok(false)) {
+        return;
+    }
+    let Ok(maximized) = window.is_maximized() else {
+        return;
+    };
+    let session = window.state::<Session>();
+    let mut geometry = session.geometry.lock().unwrap();
+    geometry.maximized = maximized;
+    if maximized {
+        return;
+    }
+    let (Ok(scale), Ok(size)) = (window.scale_factor(), window.inner_size()) else {
+        return;
+    };
+    let size = size.to_logical::<u32>(scale);
+    if size.width >= 800 && size.height >= 500 {
+        geometry.width = size.width;
+        geometry.height = size.height;
+        if session.track_position
+            && let Ok(pos) = window.outer_position()
+        {
+            let pos = pos.to_logical::<i32>(scale);
+            geometry.position = Some([pos.x, pos.y]);
+        }
     }
 }
 
