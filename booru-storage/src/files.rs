@@ -65,9 +65,29 @@ impl FileStore {
             source,
         };
         fs::create_dir_all(&self.directory).map_err(directory_error)?;
+        #[cfg(unix)]
+        let (temp, staging) = {
+            use std::os::unix::fs::PermissionsExt;
+
+            // Keep partial bytes private while the file inherits ordinary creation
+            // permissions (umask/default ACL). Stage on the destination filesystem.
+            let staging = tempfile::Builder::new()
+                .prefix(".partial-")
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir_in(&self.directory)
+                .map_err(directory_error)?;
+            let temp = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o666))
+                .tempfile_in(staging.path())
+                .map_err(directory_error)?;
+            (temp, staging)
+        };
+        #[cfg(not(unix))]
         let temp = NamedTempFile::new_in(&self.directory).map_err(directory_error)?;
         Ok(PendingFile {
             temp,
+            #[cfg(unix)]
+            _staging: staging,
             stem,
             base_path,
             extension,
@@ -82,6 +102,9 @@ pub(crate) fn valid_extension(extension: &str) -> bool {
 
 pub(crate) struct PendingFile {
     temp: NamedTempFile,
+    // Drop after the file, including on cancellation and after all collision retries.
+    #[cfg(unix)]
+    _staging: tempfile::TempDir,
     stem: String,
     base_path: PathBuf,
     extension: String,
@@ -110,6 +133,7 @@ impl PendingFile {
             extension,
             base_path,
             bytes_written,
+            ..
         } = self;
         for suffix in 0..=u64::MAX {
             let path = if suffix == 0 {
