@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use booru_core::{PostId, SiteId};
+use booru_core::{Post, PostId, Rating, SiteId, Tag};
 use booru_storage::{AppPaths, CacheKey, CachePolicy, CacheStore, MetadataStore};
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
@@ -264,6 +264,89 @@ fn post_id(number: u64) -> PostId {
         site: SiteId::new("yande.re").unwrap(),
         number,
     }
+}
+
+#[test]
+fn offline_smoke() {
+    let mut cli = Client::start(Some(r#"{"ratings":["explicit"]}"#));
+    let ratings = cli.ok(json!({"command":"ratings.get"}));
+    assert_eq!(ratings["ratings"], json!(["explicit"]));
+    cli.ok(json!({"command":"site.open","site":"yande.re"}));
+
+    let suggestions = cli.ok(json!({"command":"tags.suggest","prefix":"sk"}));
+    let tag = suggestions["suggestions"][0]["name"].as_str().unwrap();
+    assert_eq!(tag, "sky");
+    let page = cli.ok(json!({"command":"posts.search","tags":[tag],"page":1,"size":4}));
+    let posts = page["posts"].as_array().unwrap();
+    assert_eq!(posts.len(), 1, "{page}");
+    let post = &posts[0]["post"];
+    assert_eq!(*post, json!({"site":"yande.re","number":102}));
+    assert_eq!(posts[0]["rating"], "explicit");
+    let selection = posts[0]["selection"].as_u64().unwrap();
+
+    cli.ok(json!({"command":"thumbnails.visible","selections":[selection]}));
+    let ready = cli.event(|event| {
+        event["event"] == "thumbnails.changed" && event["data"]["cards"][0]["state"] == "ready"
+    });
+    let card = &ready["data"]["cards"][0];
+    assert_eq!(&card["post"], post);
+    assert_eq!(card["cache_errors"], json!([]));
+
+    let added = cli.ok(json!({"command":"queue.add","selection":selection}));
+    let job_id = added["job_id"].as_u64().unwrap();
+    let completed = cli.event(|event| {
+        event["event"] == "queue.changed" && event["data"]["jobs"][0]["state"] == "succeeded"
+    });
+    let job = &completed["data"]["jobs"][0];
+    assert_eq!(job["job_id"], job_id);
+    assert_eq!(&job["post"], post);
+    cli.finish();
+
+    let paths = cli.paths();
+    let saved = &job["saved_file"];
+    let file = Path::new(saved["path"].as_str().unwrap());
+    assert_eq!(file, paths.downloads_dir().join("post-yande.re-102.bin"));
+    assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
+    let bytes = fs::read(file).unwrap();
+    assert_eq!(bytes, b"offline original\n");
+    assert_eq!(saved["bytes_written"], bytes.len());
+
+    assert!(paths.cache_file().is_file());
+    assert!(paths.metadata_file().is_file());
+    let id = post_id(102);
+    let filtered = post_id(101);
+    let preview_url = "local:hidden-preview";
+    let mut cache = CacheStore::open(&paths, CachePolicy::default()).unwrap();
+    let preview = cache
+        .get(CacheKey::Thumbnail {
+            post: &id,
+            preview_url,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(preview, preview_url.as_bytes());
+    assert_eq!(card["size"], preview.len());
+    assert!(
+        cache
+            .get(CacheKey::Thumbnail {
+                post: &filtered,
+                preview_url: "local:preview"
+            })
+            .unwrap()
+            .is_none()
+    );
+
+    let mut metadata = MetadataStore::open(&paths).unwrap();
+    let stored = metadata.get_post(&id).unwrap().unwrap();
+    let expected = Post::new(
+        id,
+        vec![Tag::new(tag).unwrap()],
+        Rating::Explicit,
+        Some(preview_url.into()),
+        Some("local:hidden-original".into()),
+    );
+    assert_eq!(stored, expected);
+    assert!(metadata.get_post(&filtered).unwrap().is_none());
 }
 
 #[test]
