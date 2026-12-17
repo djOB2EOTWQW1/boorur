@@ -11,7 +11,11 @@
     "test:watch": "vitest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "bench:memory": "tauri build --no-bundle --features gui-bench --config src-tauri/memory.json",
+    "dev:memory": "tauri dev --features gui-bench --config src-tauri/memory.json",
+    "bench:assets": "tauri build --no-bundle --features bench-assets --config src-tauri/assets.json",
+    "dev:assets": "tauri dev --features bench-assets --config src-tauri/assets.json"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
@@ -19,6 +23,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@tanstack/svelte-virtual": "3.14.3",
     "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.12",
     "prettier": "3.10.3",

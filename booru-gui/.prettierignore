@@ -2,3 +2,6 @@ node_modules
 dist
 src-tauri
 package-lock.json
+
+dist-memory
+dist-assets

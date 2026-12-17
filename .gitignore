@@ -6,3 +6,6 @@
 /booru-gui/node_modules/
 /booru-gui/dist/
 /booru-gui/src-tauri/gen/
+
+/booru-gui/dist-memory/
+/booru-gui/dist-assets/
