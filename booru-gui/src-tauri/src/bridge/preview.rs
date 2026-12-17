@@ -1,0 +1,212 @@
+use super::dto::{Card, CardState, Error, Result};
+use booru_core::{PostId, SelectedPost, ThumbnailCacheError, ThumbnailCard, ThumbnailState};
+use std::{collections::HashMap, sync::Arc};
+use tauri::http::{Method, Request, Response, header};
+
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_VISIBLE: usize = 128;
+
+struct Entry {
+    key: String,
+    mime: &'static str,
+    bytes: Arc<[u8]>,
+}
+
+#[derive(Default)]
+pub struct Registry {
+    generation: u64,
+    visible: HashMap<PostId, (String, Option<String>)>,
+    entries: HashMap<String, Entry>,
+    next_key: u64,
+}
+
+impl Registry {
+    // Replace the authorization set synchronously, before acknowledging a viewport change.
+    pub fn replace<'a>(
+        &mut self,
+        posts: impl Iterator<Item = (&'a String, &'a SelectedPost)>,
+    ) -> u64 {
+        self.generation += 1;
+        self.visible.clear();
+        for (selection, selected) in posts {
+            let post = selected.post();
+            self.visible
+                .entry(post.id.clone())
+                .or_insert_with(|| (selection.clone(), post.preview_url().map(str::to_owned)));
+        }
+        self.entries
+            .retain(|selection, _| self.visible.values().any(|(s, _)| s == selection));
+        self.generation
+    }
+
+    fn register(&mut self, selection: &str, bytes: &Arc<[u8]>) -> Result<String> {
+        if let Some(entry) = self.entries.get(selection)
+            && Arc::ptr_eq(&entry.bytes, bytes)
+        {
+            return Ok(entry.key.clone());
+        }
+        self.entries.remove(selection);
+        let used: usize = self.entries.values().map(|e| e.bytes.len()).sum();
+        if self.entries.len() >= MAX_VISIBLE || bytes.len() > MAX_BYTES - used {
+            return Err(Error::PreviewCapacity);
+        }
+        let mime = infer::get(bytes)
+            .map(|t| t.mime_type())
+            .filter(|m| matches!(*m, "image/jpeg" | "image/png" | "image/webp" | "image/gif"))
+            .ok_or(Error::UnsupportedImage)?;
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).map_err(|_| Error::Unavailable)?;
+        self.next_key += 1;
+        let key = format!("{:032x}-{:x}", u128::from_be_bytes(nonce), self.next_key);
+        self.entries.insert(
+            selection.to_owned(),
+            Entry {
+                key: key.clone(),
+                mime,
+                bytes: bytes.clone(),
+            },
+        );
+        Ok(key)
+    }
+
+    pub fn snapshot(&mut self, generation: u64, cards: Vec<ThumbnailCard>) -> Option<Vec<Card>> {
+        // An aborted Tokio task may already be executing its last callback.
+        if self.generation != generation {
+            return None;
+        }
+        let mut result = Vec::new();
+        for card in cards {
+            let Some((selection, url)) = self.visible.get(&card.post) else {
+                continue;
+            };
+            if *url != card.preview_url {
+                continue;
+            }
+            let selection = selection.clone();
+            let state = match card.state {
+                ThumbnailState::Queued => CardState::Queued,
+                ThumbnailState::Loading => CardState::Loading,
+                ThumbnailState::MissingPreview => CardState::MissingPreview,
+                ThumbnailState::Failed(_) => CardState::Failed {
+                    error: Error::ThumbnailFailed,
+                },
+                ThumbnailState::Ready(bytes) => match self.register(&selection, &bytes) {
+                    Ok(key) => CardState::Ready {
+                        uri: format!("booru-preview://localhost/{key}"),
+                    },
+                    Err(error) => CardState::Failed { error },
+                },
+            };
+            result.push(Card {
+                selection,
+                post: (&card.post).into(),
+                state,
+                cache_errors: card
+                    .cache_errors
+                    .iter()
+                    .map(|e| match e {
+                        ThumbnailCacheError::Read(_) => "read",
+                        ThumbnailCacheError::Write(_) => "write",
+                    })
+                    .collect(),
+            });
+        }
+        Some(result)
+    }
+
+    fn lookup(&self, label: &str, request: &Request<Vec<u8>>) -> Option<&Entry> {
+        let uri = request.uri();
+        if label != "main"
+            || request.method() != Method::GET
+            || uri.scheme_str() != Some("booru-preview")
+            || uri.authority()?.as_str() != "localhost"
+            || uri.query().is_some()
+        {
+            return None;
+        }
+        let key = uri.path().strip_prefix('/')?;
+        self.entries.values().find(|entry| entry.key == key)
+    }
+
+    pub fn response(&self, label: &str, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+        let response = Response::builder()
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+        match self.lookup(label, request) {
+            Some(e) => response
+                .header(header::CONTENT_TYPE, e.mime)
+                .body(e.bytes.to_vec()),
+            None => response.status(404).body(Vec::new()),
+        }
+        .expect("fixed response headers")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const PNG: &[u8] = include_bytes!("../../icons/icon.png");
+
+    #[test]
+    fn restricts_requests_and_never_recycles_keys() {
+        let mut store = Registry::default();
+        let data = Arc::from(PNG);
+        let key = store.register("a", &data).unwrap();
+        assert_eq!(store.register("a", &data).unwrap(), key);
+        let uri = format!("booru-preview://localhost/{key}");
+        let get = |url: &str| Request::get(url).body(vec![]).unwrap();
+        let ok = store.response("main", &get(&uri));
+        assert_eq!(ok.body(), PNG);
+        assert_eq!(ok.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(ok.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(ok.headers()[header::CACHE_CONTROL], "no-store");
+        let denied = |res: Response<Vec<u8>>| {
+            assert_eq!(res.status(), 404);
+            assert!(res.body().is_empty());
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+        };
+        for url in [
+            format!("{uri}?x"),
+            format!("{uri}/"),
+            uri.replace("localhost", "localhost:8"),
+            uri.replace("localhost", "outside"),
+            uri.replace("booru-preview", "https"),
+            uri.replace(&key, &format!("../{key}")),
+            uri.replace(&key, &format!("%2e%2e/{key}")),
+        ] {
+            denied(store.response("main", &get(&url)));
+        }
+        denied(store.response("other", &get(&uri)));
+        denied(store.response("main", &Request::post(&uri).body(vec![]).unwrap()));
+        store.replace(std::iter::empty());
+        denied(store.response("main", &get(&uri)));
+        assert_ne!(key, store.register("a", &data).unwrap());
+    }
+
+    #[test]
+    fn rejects_active_content_and_bounds_entries_and_payload() {
+        let mut store = Registry::default();
+        assert!(matches!(
+            store.register("x", &Arc::from(b"<svg></svg>".as_slice())),
+            Err(Error::UnsupportedImage)
+        ));
+        let data = Arc::from(PNG);
+        for i in 0..MAX_VISIBLE {
+            store.register(&i.to_string(), &data).unwrap();
+        }
+        assert!(matches!(
+            store.register("x", &data),
+            Err(Error::PreviewCapacity)
+        ));
+        store.replace(std::iter::empty());
+        let mut large = PNG.to_vec();
+        large.resize(MAX_BYTES / 2, 0);
+        let large = Arc::from(large);
+        store.register("a", &large).unwrap();
+        store.register("b", &large).unwrap();
+        assert!(matches!(
+            store.register("c", &data),
+            Err(Error::PreviewCapacity)
+        ));
+    }
+}

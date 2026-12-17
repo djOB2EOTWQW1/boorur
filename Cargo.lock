@@ -218,8 +218,12 @@ dependencies = [
 name = "booru-gui"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "booru-api",
  "booru-core",
  "booru-storage",
+ "getrandom 0.4.4",
+ "infer",
  "serde",
  "serde_json",
  "tauri",

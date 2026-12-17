@@ -8,16 +8,24 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 tauri = { version = "2.13.1", features = [] }
-booru-core = { path = "../../booru-core", optional = true }
+booru-core = { path = "../../booru-core" }
+booru-api = { path = "../../booru-api" }
+getrandom = "0.4.4"
+infer = { version = "0.22.0", default-features = false }
 booru-storage = { path = "../../booru-storage" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3.27"
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "sync", "rt"] }
 
 [features]
-packaging-spike = ["dep:booru-core"]
+packaging-spike = []
 gui-bench = []
 # Let only this feature enable asset handling. Setting assetProtocol.enable in
 # a CLI config would rewrite the shared tauri dependency on every bench build.
 bench-assets = ["gui-bench", "tauri/protocol-asset"]
+
+[dev-dependencies]
+async-trait.workspace = true
+booru-api = { path = "../../booru-api", features = ["fake"] }
+tokio = { workspace = true, features = ["macros", "test-util"] }

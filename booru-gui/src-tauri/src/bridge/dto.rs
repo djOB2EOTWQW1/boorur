@@ -1,0 +1,375 @@
+//! Wire values contain no provider URLs. Decimal strings preserve u64 values in JS.
+use booru_core::{
+    AutocompleteState, DownloadError, DownloadJob, DownloadState, PostId, ProviderError, Rating,
+    RatingSelection, RetryError, SavedFile, SelectedPost, SkipReason, SkippedPost,
+};
+use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Open {
+        site: String,
+    },
+    Close,
+    Ratings,
+    SetRatings {
+        ratings: Ratings,
+    },
+    Suggest {
+        revision: u32,
+        prefix: String,
+        limit: Option<NonZeroU32>,
+    },
+    Search {
+        context: String,
+        revision: u32,
+        tags: Vec<String>,
+        page: NonZeroU32,
+        size: NonZeroU32,
+    },
+    Visible {
+        revision: u32,
+        selections: Vec<String>,
+    },
+    Download {
+        selection: String,
+    },
+    Enqueue {
+        selection: String,
+    },
+    Jobs,
+    Cancel {
+        job_id: String,
+    },
+    Retry {
+        job_id: String,
+    },
+    Disconnect,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Reply {
+    Context {
+        context: String,
+        ratings: Ratings,
+    },
+    Page {
+        posts: Vec<Post>,
+        skipped: Vec<Skipped>,
+        has_next: bool,
+    },
+    Downloaded {
+        post: Id,
+        file: File,
+    },
+    Job {
+        job_id: String,
+    },
+    Cancel {
+        status: &'static str,
+    },
+    Jobs {
+        jobs: Vec<Job>,
+    },
+    Done,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    Suggestions { revision: u32, state: Suggestions },
+    Thumbnails { revision: u32, cards: Vec<Card> },
+    Queue { jobs: Vec<Job> },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum Error {
+    InvalidArguments,
+    Unavailable,
+    UnknownSite,
+    SiteRequired,
+    Stale,
+    UnknownSelection,
+    UnknownJob,
+    InvalidJobState,
+    PostActive,
+    LimitExceeded { maximum: u32 },
+    RateLimited { retry_after_ms: Option<u64> },
+    AccessDenied,
+    Transport,
+    ProviderFailed,
+    MissingOriginalUrl,
+    OriginalFailed,
+    FileFailed,
+    MetadataFailed { saved_file: File },
+    Cancelled,
+    DownloadFailed,
+    ThumbnailFailed,
+    UnsupportedImage,
+    PreviewCapacity,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<ProviderError> for Error {
+    fn from(error: ProviderError) -> Self {
+        match error {
+            ProviderError::LimitExceeded { maximum, .. } => Self::LimitExceeded {
+                maximum: maximum.get(),
+            },
+            ProviderError::RateLimited { retry_after } => Self::RateLimited {
+                retry_after_ms: retry_after
+                    .map(|d| d.as_millis().min(9_007_199_254_740_991) as u64),
+            },
+            ProviderError::AccessDenied => Self::AccessDenied,
+            ProviderError::Transport(_) => Self::Transport,
+            _ => Self::ProviderFailed,
+        }
+    }
+}
+
+impl From<&DownloadError> for Error {
+    fn from(error: &DownloadError) -> Self {
+        match error {
+            DownloadError::Unavailable(_) => Self::MissingOriginalUrl,
+            DownloadError::Metadata { file, .. } => Self::MetadataFailed {
+                saved_file: file.into(),
+            },
+            DownloadError::File(_) => Self::FileFailed,
+            DownloadError::Original(_) => Self::OriginalFailed,
+            DownloadError::Cancelled => Self::Cancelled,
+            _ => Self::DownloadFailed,
+        }
+    }
+}
+
+impl From<RetryError> for Error {
+    fn from(error: RetryError) -> Self {
+        match error {
+            RetryError::InvalidState => Self::InvalidJobState,
+            RetryError::PostActive(_) => Self::PostActive,
+            RetryError::UnknownJob => Self::UnknownJob,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Ratings {
+    Default(DefaultMode),
+    Explicit(Vec<String>),
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DefaultMode {
+    Default,
+}
+
+const RATINGS: [(Rating, &str); 5] = [
+    (Rating::Safe, "safe"),
+    (Rating::General, "general"),
+    (Rating::Sensitive, "sensitive"),
+    (Rating::Questionable, "questionable"),
+    (Rating::Explicit, "explicit"),
+];
+fn name(r: Rating) -> &'static str {
+    RATINGS.iter().find(|(value, _)| *value == r).unwrap().1
+}
+impl From<&RatingSelection> for Ratings {
+    fn from(value: &RatingSelection) -> Self {
+        match value {
+            RatingSelection::Default => Self::Default(DefaultMode::Default),
+            RatingSelection::Explicit(set) => {
+                Self::Explicit(set.iter().map(|r| name(*r).to_owned()).collect())
+            }
+        }
+    }
+}
+impl TryFrom<Ratings> for RatingSelection {
+    type Error = Error;
+    fn try_from(value: Ratings) -> Result<Self> {
+        match value {
+            Ratings::Default(_) => Ok(Self::Default),
+            Ratings::Explicit(names) => names
+                .into_iter()
+                .map(|n| {
+                    RATINGS
+                        .iter()
+                        .find(|(_, s)| *s == n)
+                        .map(|(r, _)| *r)
+                        .ok_or(Error::InvalidArguments)
+                })
+                .collect::<Result<_>>()
+                .map(Self::Explicit),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Id {
+    site: String,
+    number: String,
+}
+impl From<&PostId> for Id {
+    fn from(id: &PostId) -> Self {
+        Self {
+            site: id.site.to_string(),
+            number: id.number.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Post {
+    pub selection: String,
+    post: Id,
+    tags: Vec<String>,
+    rating: &'static str,
+    has_preview: bool,
+    has_original: bool,
+}
+impl Post {
+    pub fn new(selection: String, selected: &SelectedPost) -> Self {
+        let p = selected.post();
+        Self {
+            selection,
+            post: (&p.id).into(),
+            tags: p.tags.iter().map(|t| t.as_str().to_owned()).collect(),
+            rating: name(p.rating),
+            has_preview: p.preview_url().is_some(),
+            has_original: p.download_url().is_ok(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Skipped {
+    number: Option<String>,
+    reason: &'static str,
+    rating_code: String,
+}
+impl From<SkippedPost> for Skipped {
+    fn from(value: SkippedPost) -> Self {
+        let SkipReason::UnknownRating { code } = value.reason;
+        Self {
+            number: value.id.map(|v| v.to_string()),
+            reason: "unknown_rating",
+            rating_code: code,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Suggestion {
+    name: String,
+    post_count: Option<String>,
+}
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Suggestions {
+    Pending,
+    Ready { items: Vec<Suggestion> },
+    Failed { error: Error },
+}
+impl From<AutocompleteState> for Suggestions {
+    fn from(value: AutocompleteState) -> Self {
+        match value {
+            AutocompleteState::Pending => Self::Pending,
+            AutocompleteState::Ready(Err(e)) => Self::Failed { error: e.into() },
+            AutocompleteState::Ready(Ok(items)) => Self::Ready {
+                items: items
+                    .into_iter()
+                    .map(|s| Suggestion {
+                        name: s.name.as_str().into(),
+                        post_count: s.post_count.map(|v| v.to_string()),
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Card {
+    pub selection: String,
+    pub post: Id,
+    pub state: CardState,
+    pub cache_errors: Vec<&'static str>,
+}
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CardState {
+    Queued,
+    Loading,
+    MissingPreview,
+    Ready { uri: String },
+    Failed { error: Error },
+}
+
+#[derive(Debug, Serialize)]
+pub struct File {
+    path: String,
+    bytes_written: String,
+}
+impl From<&SavedFile> for File {
+    fn from(f: &SavedFile) -> Self {
+        // The download directory is checked before submission. File names are ASCII.
+        Self {
+            path: f.path.to_string_lossy().into_owned(),
+            bytes_written: f.bytes_written.to_string(),
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+pub struct Job {
+    job_id: String,
+    post: Id,
+    state: State,
+    attempt: u8,
+    bytes_written: String,
+    total_bytes: Option<String>,
+    saved_file: Option<File>,
+}
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum State {
+    Queued,
+    Running,
+    Cancelling,
+    WaitingRetry { retry_after_ms: u64 },
+    Cancelled,
+    Failed { error: Error },
+    Succeeded,
+}
+
+pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
+    // The facade retains jobs in insertion order, including terminal states.
+    snapshot
+        .iter()
+        .enumerate()
+        .map(|(index, j)| Job {
+            job_id: (index + 1).to_string(),
+            post: (&j.post).into(),
+            attempt: j.attempt,
+            bytes_written: j.bytes_written.to_string(),
+            total_bytes: j.total_bytes.map(|n| n.to_string()),
+            saved_file: j.saved_file.as_ref().map(Into::into),
+            state: match &j.state {
+                DownloadState::Queued => State::Queued,
+                DownloadState::Running => State::Running,
+                DownloadState::Cancelling => State::Cancelling,
+                DownloadState::WaitingRetry { delay } => State::WaitingRetry {
+                    retry_after_ms: delay.as_millis() as u64,
+                },
+                DownloadState::Cancelled => State::Cancelled,
+                DownloadState::Failed(e) => State::Failed {
+                    error: e.as_ref().into(),
+                },
+                DownloadState::Succeeded => State::Succeeded,
+            },
+        })
+        .collect()
+}
