@@ -39,3 +39,25 @@ it('preloads within one and a half viewports of the end', () => {
   expect(nearEnd(800, 800, 2800)).toBe(true);
   expect(nearEnd(0, 0, 0)).toBe(false);
 });
+
+it.each([
+  [3516, 2144, 1],
+  [3516, 2144, 10],
+  [7360, 4200, 3],
+  [980, 850, 3],
+])(
+  'keeps the last card reachable in a %i × %i viewport with %i:1 previews',
+  (width, height, ratio) => {
+    const layout = geometry(width, height);
+    const size = layout.height(ratio, 1);
+    const items = Array.from({ length: 1500 }, (_, index) => {
+      const start = Math.floor(index / layout.columns) * (size + 12);
+      return { index, start, end: start + size };
+    });
+    const top = items.at(-1)!.end - height;
+    expect(visible(items, top, height).at(-1)?.index).toBe(1499);
+    expect(
+      items.filter((item) => item.end > top && item.start < top + height).length,
+    ).toBeLessThanOrEqual(128);
+  },
+);

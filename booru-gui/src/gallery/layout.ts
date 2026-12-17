@@ -1,19 +1,27 @@
 export const gap = 12;
 
-export function geometry(container: number) {
-  const columns = Math.max(1, Math.floor((container + gap) / (180 + gap)));
+const capacity = 128;
+
+export function geometry(container: number, viewportHeight = 0) {
+  // Reserve one partially visible card per lane. On large displays prefer
+  // wider columns so even 16:9 thumbnails normally fill their entire slot.
+  let columns = Math.min(capacity / 2, Math.max(1, Math.floor((container + gap) / (180 + gap))));
+  const minHeight = () =>
+    Math.max(1, Math.ceil(viewportHeight / (Math.floor(capacity / columns) - 1)) - gap);
+  while (columns > 1 && minHeight() > (((container + gap) / columns - gap) * 9) / 16) columns--;
+  const floor = minHeight();
   const width = Math.max(1, (container - (columns - 1) * gap) / columns);
   return {
     columns,
     width,
-    height: (w: number, h: number) => (w > 0 && h > 0 ? (width * h) / w : width),
+    height: (w: number, h: number) => Math.max(floor, w > 0 && h > 0 ? (width * h) / w : width),
   };
 }
 
 type Bounds = { start: number; end: number };
 type Item = Bounds & { index: number };
 export function visible<T extends Item>(items: T[], top: number, height: number) {
-  return items.filter((item) => item.end > top && item.start < top + height).slice(0, 128);
+  return items.filter((item) => item.end > top && item.start < top + height).slice(0, capacity);
 }
 
 export function anchorAt(items: Item[], top: number) {

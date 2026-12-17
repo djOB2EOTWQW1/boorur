@@ -19,7 +19,7 @@
   let width = $state(0),
     height = $state(0),
     top = $state(0);
-  let layout = $derived(geometry(width));
+  let layout = $derived(geometry(width, height));
   const dimensions = new Map<number, [number, number]>();
   const grid = createVirtualizer<HTMLDivElement, HTMLElement>({
     count: 0,
@@ -61,7 +61,7 @@
   }
   const count = $derived(view.posts.length);
   $effect(() => {
-    if (width && count) untrack(reflow);
+    if (width && height && count) untrack(reflow);
   });
   function measured(index: number, w: number, h: number) {
     if (dimensions.has(index)) return;
