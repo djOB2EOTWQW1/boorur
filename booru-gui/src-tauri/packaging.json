@@ -1,0 +1,21 @@
+{
+  "mainBinaryName": "boorur",
+  "identifier": "io.github.djob2eotwqw1.boorur.packaging",
+  "build": {
+    "beforeBuildCommand": "vite build --mode packaging",
+    "frontendDist": "../dist-packaging"
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["pacman", "appimage"],
+    "icon": ["icons/icon.png"],
+    "category": "Utility",
+    "shortDescription": "boorur packaging diagnostic",
+    "linux": {
+      "pacman": {
+        "pkgname": "boorur",
+        "depends": ["cairo", "dbus", "gdk-pixbuf2", "glib2", "glibc", "gstreamer", "libgcc", "libsoup3"]
+      }
+    }
+  }
+}
