@@ -77,8 +77,8 @@ it('retries the first page with the submitted tags and ignores stale continuatio
 it('uses only the prefix up to the caret and replaces the whole active token', () => {
   const query = 'cloud  skxx blue';
   expect(token(query, 9).prefix).toEqual('sk');
-  expect(complete(query, 9, 'sky')).toEqual({ value: 'cloud  sky blue', caret: 11 });
-  expect(complete('空色', 2, '空色の花')).toEqual({ value: '空色の花 ', caret: 5 });
+  expect(complete(query, 9, 'sky', 'sk', 9)).toEqual({ value: 'cloud  sky blue', caret: 11 });
+  expect(complete('空色', 2, '空色の花', '空色', 2)).toEqual({ value: '空色の花 ', caret: 5 });
   expect(splitTags('  sky\u3000blue\t ')).toEqual(['sky', 'blue']);
   expect(splitTags('  ')).toEqual([]);
 });
@@ -88,4 +88,10 @@ it('preserves hidden ratings across sites and permits an empty choice', () => {
   expect(toggle('default', 'safe')).toEqual(['general']);
   expect(toggle(['safe'], 'safe')).toEqual([]);
   expect(toggle([], 'explicit')).toEqual(['explicit']);
+});
+
+it('rejects a stale suggestion after selection or moving the caret', () => {
+  expect(complete('cloud sk', 0, 'sky', 'sk', 8)).toBeUndefined();
+  expect(complete('cloud sk', 5, 'sky', 'sk', 5)).toBeUndefined();
+  expect(complete('cloud sk', 8, 'sky', 'sk', 8)).toEqual({ value: 'cloud sky ', caret: 10 });
 });

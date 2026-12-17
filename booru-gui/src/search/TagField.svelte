@@ -25,6 +25,10 @@
   let items = $derived(prefix && suggestions?.status === 'ready' ? suggestions.items : []);
 
   function sync() {
+    if (input.selectionStart !== input.selectionEnd) {
+      dismiss();
+      return;
+    }
     const next = token(input.value, input.selectionStart ?? 0).prefix;
     if (next === prefix) return;
     prefix = next;
@@ -43,7 +47,17 @@
   async function accept(index: number) {
     const item = items[index];
     if (!item) return;
-    const result = complete(value, input.selectionStart ?? 0, item.name);
+    const result = complete(
+      value,
+      input.selectionStart ?? 0,
+      item.name,
+      prefix,
+      input.selectionEnd ?? 0,
+    );
+    if (!result) {
+      dismiss();
+      return;
+    }
     value = result.value;
     dismiss();
     await tick();
@@ -59,10 +73,16 @@
       else search();
       return;
     }
+    if (action === 'tags.dismiss') {
+      if (prefix) {
+        event.preventDefault();
+        dismiss();
+      }
+      return;
+    }
     if (!items.length) return;
     event.preventDefault();
-    if (action === 'tags.dismiss') dismiss();
-    else if (action === 'tags.accept') void accept(Math.max(0, active));
+    if (action === 'tags.accept') void accept(Math.max(0, active));
     else {
       const next = action === 'tags.next';
       active =
@@ -97,6 +117,7 @@
       aria-activedescendant={active >= 0 ? 'tag-' + active : undefined}
       oninput={sync}
       onclick={sync}
+      onselect={sync}
       onkeyup={(event) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) sync();
       }}
