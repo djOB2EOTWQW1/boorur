@@ -89,7 +89,10 @@ mod tests {
             );
         }
         let old = request(&format!("booru-preview://localhost/{id}"));
-        store.0.clear();
+        let mut post = request(&format!("booru-preview://localhost/{id}"));
+        *post.method_mut() = Method::POST;
+        assert_eq!(store.response(&post).status(), 404);
+        store.prepare().unwrap();
         assert_eq!(store.response(&old).status(), 404);
     }
 }
