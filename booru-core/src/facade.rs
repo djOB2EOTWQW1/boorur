@@ -131,8 +131,14 @@ impl AppFacade {
         async move { download_post(post.post(), source.as_ref(), store.as_ref()).await }
     }
 
+    /// Only future submissions use this destination. Existing jobs retain theirs on retry.
+    pub fn set_download_store(&mut self, store: Arc<dyn QueueDownloadStore>) {
+        self.store = store;
+    }
+
     pub fn enqueue(&self, post: &SelectedPost) -> JobId {
-        self.queue.enqueue(post.post().clone())
+        self.queue
+            .enqueue_to(post.post().clone(), self.store.clone())
     }
 
     /// The latest snapshot of all jobs. Release borrowed snapshots before commands or awaits.

@@ -305,3 +305,44 @@ async fn facade_cancel_and_metadata_retry_keep_the_job_and_saved_file() {
         Some(selected.post())
     );
 }
+
+#[tokio::test]
+async fn destination_is_pinned_through_cancel_duplicate_and_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let media = Media::new();
+    let catalog = Catalog::new();
+    let cache = DiskThumbnailCache::new(CacheStore::open(&paths, CachePolicy::default()).unwrap());
+    let store = Arc::new(DiskDownloadStore::from_paths(&paths));
+    let mut facade = AppFacade::new(media.clone(), Arc::new(cache), media.clone(), store.clone());
+    let post = select(facade.open_site(catalog.clone()), catalog.0.tags[0].clone()).await;
+    let mut jobs = facade.downloads();
+    let other = root.path().join("выбор");
+    facade.set_download_store(Arc::new(store.with_files(FileStore::in_directory(&other))));
+    assert!(!paths.metadata_file().exists());
+    let id = facade.enqueue(&post);
+    facade.set_download_store(store);
+    assert_eq!(facade.enqueue(&post), id);
+    job(&mut jobs, id, |j| j.bytes_written == 4).await;
+    facade.cancel(id);
+    job(&mut jobs, id, |j| {
+        matches!(j.state, DownloadState::Cancelled)
+    })
+    .await;
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+    media.finish.add_permits(2);
+    facade.retry(id).unwrap();
+    for dir in [other, paths.downloads_dir()] {
+        let next = if dir == paths.downloads_dir() {
+            facade.enqueue(&post)
+        } else {
+            id
+        };
+        let saved = job(&mut jobs, next, |j| {
+            matches!(j.state, DownloadState::Succeeded)
+        })
+        .await;
+        assert_eq!(saved.saved_file.unwrap().path, dir.join("post-one-7.png"));
+    }
+    assert!(paths.metadata_file().exists());
+}

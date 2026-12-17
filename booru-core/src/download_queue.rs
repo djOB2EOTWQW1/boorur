@@ -64,6 +64,7 @@ pub enum RetryError {
 }
 
 struct Entry {
+    store: Arc<dyn QueueDownloadStore>,
     post: Arc<Post>,
     job: DownloadJob,
     control: Option<DownloadControl>,
@@ -163,6 +164,10 @@ impl DownloadQueue {
     }
 
     pub fn enqueue(&self, post: Post) -> JobId {
+        self.enqueue_to(post, self.inner.store.clone())
+    }
+
+    pub(crate) fn enqueue_to(&self, post: Post, store: Arc<dyn QueueDownloadStore>) -> JobId {
         let mut jobs = self.inner.jobs.lock().unwrap();
         if let Some(id) = jobs.active_job(&post.id) {
             return id;
@@ -179,6 +184,7 @@ impl DownloadQueue {
         };
         jobs.view.send_modify(|view| view.push(job.clone()));
         jobs.entries.push(Entry {
+            store,
             post: Arc::new(post),
             job,
             control: None,
@@ -255,11 +261,12 @@ impl Queue {
             entry.job.state = DownloadState::Running;
             entry.control = Some(control.clone());
             let post = entry.post.clone();
+            let store = entry.store.clone();
             jobs.running += 1;
             jobs.publish(id);
             let queue = self.clone();
             tokio::spawn(async move {
-                let result = queue.download(&post, file, &control).await;
+                let result = queue.download(&post, file, &control, store.as_ref()).await;
                 queue.finish(id, result);
             });
         }
@@ -270,6 +277,7 @@ impl Queue {
         post: &Post,
         saved: Option<SavedFile>,
         control: &DownloadControl,
+        store: &dyn QueueDownloadStore,
     ) -> Result<DownloadedPost, DownloadError> {
         let file = match saved {
             Some(file) => {
@@ -278,12 +286,10 @@ impl Queue {
             }
             None => {
                 let original = control.read(self.source.open(post.download_url()?)).await?;
-                self.store
-                    .save_controlled(&post.id, original, control)
-                    .await?
+                store.save_controlled(&post.id, original, control).await?
             }
         };
-        finish_download(post, self.store.as_ref(), file).await
+        finish_download(post, store, file).await
     }
 
     fn finish(self: &Arc<Self>, id: JobId, result: Result<DownloadedPost, DownloadError>) {

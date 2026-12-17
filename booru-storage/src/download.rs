@@ -46,6 +46,14 @@ impl DiskDownloadStore {
         }
     }
 
+    /// Use a different directory while sharing the same lazy metadata connection.
+    pub fn with_files(&self, files: FileStore) -> Self {
+        Self {
+            files,
+            metadata: self.metadata.clone(),
+        }
+    }
+
     pub fn new(files: FileStore, metadata: MetadataStore) -> Self {
         Self {
             files,
