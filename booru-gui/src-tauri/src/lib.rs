@@ -2,11 +2,16 @@
 mod bench;
 #[cfg(feature = "gui-bench")]
 pub use bench::run;
+#[cfg(all(feature = "packaging-spike", not(feature = "gui-bench")))]
+mod packaging;
 mod window_state;
 
 #[cfg(not(feature = "gui-bench"))]
 pub fn run() -> tauri::Result<()> {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "packaging-spike")]
+    let builder = builder.invoke_handler(tauri::generate_handler![packaging::packaging_ratings]);
+    builder
         .setup(window_state::open)
         .on_window_event(window_state::record)
         .run(tauri::generate_context!())

@@ -99,7 +99,7 @@ fn supports_position() -> bool {
 }
 
 pub fn open(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let paths = if cfg!(feature = "gui-bench") {
+    let paths = if cfg!(any(feature = "gui-bench", feature = "packaging-spike")) {
         None
     } else {
         AppPaths::discover().ok()
