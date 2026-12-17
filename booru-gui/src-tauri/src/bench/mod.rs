@@ -10,7 +10,7 @@ use assets::Store;
 use protocol::Store;
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use tauri::{Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Manager, WebviewWindow};
 
 type Storage = Mutex<Option<Store>>;
 
@@ -82,8 +82,10 @@ pub fn run() -> tauri::Result<()> {
                 let scope = app.asset_protocol_scope();
                 let dir = store.0.path();
                 scope.allow_directory(dir, false)?;
-                if scope.is_allowed(dir.join("../outside.jpg"))
-                    || scope.is_allowed(dir.with_extension("jpg"))
+                let sentinel = tempfile::NamedTempFile::new()?;
+                std::fs::write(sentinel.path(), images::samples().next().unwrap().0)?;
+                if scope.is_allowed(dir.join("..").join(sentinel.path().file_name().unwrap()))
+                    || scope.is_allowed(sentinel.path())
                 {
                     return Err("unexpected asset scope".into());
                 }
@@ -92,11 +94,11 @@ pub fn run() -> tauri::Result<()> {
             #[cfg(not(feature = "bench-assets"))]
             let store = Store::default();
             app.manage(Mutex::new(Some(store)));
-            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
-            Ok(())
+            crate::window_state::open(app)
         })
         .invoke_handler(tauri::generate_handler![settings, prepare, view, report])
         .on_window_event(|window, event| {
+            crate::window_state::record(window, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<Storage>().lock().unwrap().take();
             }

@@ -6,7 +6,7 @@ import memory from '../../src-tauri/memory.json';
 it('keeps asset access opt-in with an empty static scope', () => {
   expect(base.app.security).not.toHaveProperty('assetProtocol');
   expect(memory.app.security).not.toHaveProperty('assetProtocol');
-  expect(assets.app.security.assetProtocol).toEqual({ enable: true, scope: [] });
+  expect(assets.app.security.assetProtocol).toEqual({ scope: [] });
 });
 
 it.each(['csp', 'devCsp'] as const)('only adds the selected image source to %s', (key) => {

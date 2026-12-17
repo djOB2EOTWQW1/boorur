@@ -9,7 +9,6 @@
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' asset:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; base-uri 'none'; form-action 'none'",
       "assetProtocol": {
-        "enable": true,
         "scope": []
       }
     }

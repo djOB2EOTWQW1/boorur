@@ -16,4 +16,6 @@ tokio = { workspace = true, features = ["time"] }
 
 [features]
 gui-bench = []
+# Let only this feature enable asset handling. Setting assetProtocol.enable in
+# a CLI config would rewrite the shared tauri dependency on every bench build.
 bench-assets = ["gui-bench", "tauri/protocol-asset"]

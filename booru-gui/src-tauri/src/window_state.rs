@@ -99,7 +99,11 @@ fn supports_position() -> bool {
 }
 
 pub fn open(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let paths = AppPaths::discover().ok();
+    let paths = if cfg!(feature = "gui-bench") {
+        None
+    } else {
+        AppPaths::discover().ok()
+    };
     let config = &app.config().app.windows[0];
     let mut geometry = paths.as_ref().and_then(Geometry::load).unwrap_or(Geometry {
         width: config.width as u32,
