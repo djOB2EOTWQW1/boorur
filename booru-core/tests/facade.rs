@@ -264,10 +264,9 @@ async fn filtered_selection_preserves_page_boundaries_and_limits_media_io() {
         ))
     ));
     let (result, ()) = tokio::join!(app.download(&last.posts[0]), async {
-        requested(&mut originals, "one/original/9")
-            .await
-            .send(vec![7, 8])
-            .unwrap();
+        let finish = requested(&mut originals, "one/original/9").await;
+        app.close_site();
+        finish.send(vec![7, 8]).unwrap();
     });
     let saved = result.unwrap();
     assert_eq!(saved.id, last.posts[0].post().id);

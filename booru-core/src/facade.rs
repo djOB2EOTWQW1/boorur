@@ -120,13 +120,15 @@ impl AppFacade {
         self.site = None;
     }
 
-    pub async fn download(&self, post: &SelectedPost) -> Result<DownloadedPost, DownloadError> {
-        download_post(
-            post.post(),
-            self.original_source.as_ref(),
-            self.store.as_ref(),
-        )
-        .await
+    /// A started download owns its selection and can outlive the site session.
+    pub fn download(
+        &self,
+        post: &SelectedPost,
+    ) -> impl Future<Output = Result<DownloadedPost, DownloadError>> + Send + use<> {
+        let post = post.clone();
+        let source = self.original_source.clone();
+        let store = self.store.clone();
+        async move { download_post(post.post(), source.as_ref(), store.as_ref()).await }
     }
 
     pub fn enqueue(&self, post: &SelectedPost) -> JobId {
