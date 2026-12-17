@@ -1,4 +1,5 @@
 //! Deterministic fixtures shared by the Rust contract tests and the opt-in WebKit run.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
 use super::{
@@ -9,8 +10,8 @@ use async_trait::async_trait;
 use booru_api::fake::FakeProvider;
 use booru_core::{
     AppFacade, Original, OriginalBody, OriginalError, OriginalSource, PageRequest, Post, PostId,
-    PostPage, Provider, Rating, RatingSelection, SearchQuery, SiteId, SkipReason, SkippedPost, Tag,
-    TagSuggestion, ThumbnailError, ThumbnailSource,
+    PostPage, Provider, ProviderError, Rating, RatingSelection, SearchQuery, SiteId, SkipReason,
+    SkippedPost, Tag, TagSuggestion, ThumbnailError, ThumbnailSource,
 };
 use booru_storage::{AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache};
 
@@ -73,7 +74,105 @@ fn provider(name: &str) -> Result<Arc<dyn Provider>> {
             post_count: Some(u64::MAX),
         }]),
     );
-    Ok(Arc::new(provider))
+    Ok(Arc::new(GalleryProvider {
+        fixture: provider,
+        failed: AtomicBool::new(false),
+    }))
+}
+
+// Preserve the small bridge smoke scenario and generate long feeds on demand.
+struct GalleryProvider {
+    fixture: FakeProvider,
+    failed: AtomicBool,
+}
+
+#[async_trait]
+impl Provider for GalleryProvider {
+    fn site_id(&self) -> &SiteId {
+        self.fixture.site_id()
+    }
+
+    async fn suggest_tags(
+        &self,
+        prefix: &str,
+        limit: NonZeroU32,
+    ) -> std::result::Result<Vec<TagSuggestion>, ProviderError> {
+        if prefix == "sk" {
+            return self.fixture.suggest_tags(prefix, limit).await;
+        }
+        Ok(["sky", "skyline", "blue_sky", "clouds"]
+            .iter()
+            .filter(|name| name.starts_with(prefix))
+            .take(limit.get() as usize)
+            .map(|name| TagSuggestion {
+                name: Tag::new(name).unwrap(),
+                post_count: None,
+            })
+            .collect())
+    }
+
+    async fn search(
+        &self,
+        query: &SearchQuery,
+        page: PageRequest,
+    ) -> std::result::Result<PostPage, ProviderError> {
+        if page.size.get() != 50 {
+            return self.fixture.search(query, page).await;
+        }
+        let tag = query.tags.first().map(Tag::as_str).unwrap_or("");
+        let n = page.number.get();
+        let pages = match tag {
+            "" => 200,
+            "sky" | "skyline" | "blue_sky" | "clouds" | "retry" | "gap" => 3,
+            _ => 0,
+        };
+        if n > pages {
+            return Ok(PostPage::default());
+        }
+        if tag == "retry" && n == 2 && !self.failed.swap(true, Ordering::Relaxed) {
+            return Err(ProviderError::Transport("offline".into()));
+        }
+        let base = if self.site_id().as_str() == "danbooru" {
+            Rating::General
+        } else {
+            Rating::Safe
+        };
+        let allowed: Vec<_> = [
+            base,
+            Rating::Sensitive,
+            Rating::Questionable,
+            Rating::Explicit,
+        ]
+        .into_iter()
+        .filter(|&r| (base == Rating::General || r != Rating::Sensitive) && query.ratings.allows(r))
+        .collect();
+        if allowed.is_empty() {
+            return Ok(PostPage::default());
+        }
+        let mut result = PostPage {
+            has_next: n < pages,
+            ..Default::default()
+        };
+        if tag == "gap" && n == 2 {
+            return Ok(result);
+        }
+        for i in 1..=50 {
+            let number = u64::from(n - 1) * 49 + i;
+            let rating = allowed[number as usize % allowed.len()];
+            let id = PostId {
+                site: self.site_id().clone(),
+                number,
+            };
+            result.posts.push(Post::new(
+                id,
+                query.tags.clone(),
+                rating,
+                (number % 41 != 0).then(|| format!("fixture://gallery/{number}")),
+                None,
+            ));
+        }
+        Ok(result)
+    }
 }
 
 struct Media;
@@ -84,7 +183,21 @@ impl ThumbnailSource for Media {
         match url {
             "fixture://preview/1" => Ok(include_bytes!("../bench/images/a.jpg").to_vec()),
             "fixture://preview/18446744073709551615" => Ok(PNG.to_vec()),
-            _ => Err(ThumbnailError::Empty),
+            _ => {
+                let number = url
+                    .strip_prefix("fixture://gallery/")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .ok_or(ThumbnailError::Empty)?;
+                let samples: [&[u8]; 6] = [
+                    include_bytes!("samples/wide.webp"),
+                    include_bytes!("samples/portrait.webp"),
+                    include_bytes!("samples/landscape.webp"),
+                    include_bytes!("samples/square.webp"),
+                    include_bytes!("samples/tall.webp"),
+                    include_bytes!("samples/vertical.webp"),
+                ];
+                Ok(samples[(number + number / 7) % samples.len()].to_vec())
+            }
         }
     }
 }

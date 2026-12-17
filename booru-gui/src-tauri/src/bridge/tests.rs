@@ -355,3 +355,45 @@ async fn continuation_preserves_the_visible_page_and_expires_on_replacement() {
     assert!(matches!(c.call(more(1, 5)).await, Err(Error::Stale)));
     c.call(more(4, 6)).await.unwrap();
 }
+
+#[tokio::test]
+async fn gallery_pages_skip_boundary_duplicates_and_allow_scrolling_back() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let search = |tags: Value, revision| json!({"op":"search","context":context,"revision":revision,"tags":tags,"page":1,"size":50});
+    let first = c.call(search(json!([]), 1)).await.unwrap();
+    assert_eq!(first["posts"].as_array().unwrap().len(), 50);
+    let initial = &first["posts"][0]["selection"];
+    let old = c.ready(initial, 1).await;
+    let next = c
+        .call(json!({"op":"load_more","after":1,"revision":2,"context":context}))
+        .await
+        .unwrap();
+    assert_eq!(next["posts"].as_array().unwrap().len(), 49);
+    assert_ne!(first["posts"][49]["post"], next["posts"][0]["post"]);
+    let new = c.ready(&next["posts"][0]["selection"], 2).await;
+    assert_eq!(c.status(&old), 404);
+    assert_ne!(c.ready(initial, 3).await, old);
+    assert_eq!(c.status(&new), 404);
+    c.call(search(json!(["sky"]), 3)).await.unwrap();
+    assert!(matches!(
+        c.call(json!({"op":"visible","revision":4,"selections":[initial]}))
+            .await,
+        Err(Error::UnknownSelection)
+    ));
+}
+
+#[tokio::test]
+async fn failed_continuation_can_retry_the_same_page() {
+    let c = Client::new();
+    let context = c.open().await;
+    c.call(
+        json!({"op":"search","context":context,"revision":1,"tags":["retry"],"page":1,"size":50}),
+    )
+    .await
+    .unwrap();
+    let next = |revision| json!({"op":"load_more","after":1,"revision":revision,"context":context});
+    assert!(matches!(c.call(next(2)).await, Err(Error::Transport)));
+    let result = c.call(next(3)).await.unwrap();
+    assert_eq!(result["posts"][0]["post"]["number"], "51");
+}
