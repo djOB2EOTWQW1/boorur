@@ -29,13 +29,18 @@ pub type Previews = Arc<Mutex<Registry>>;
 #[cfg(not(feature = "bridge-offline"))]
 pub fn online(previews: Previews) -> Result<Session> {
     let paths = AppPaths::discover().map_err(|_| Error::Unavailable)?;
-    let config = AppConfig::load(&paths).map_err(|_| Error::Unavailable)?;
-    let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
+    from_paths(previews, &paths)
+}
+
+#[cfg(not(feature = "bridge-offline"))]
+pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session> {
+    let config = AppConfig::load(paths).map_err(|_| Error::Unavailable)?;
+    let cache = CacheStore::open(paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
     let facade = AppFacade::new(
         Arc::new(HttpThumbnailSource::new().map_err(|_| Error::Unavailable)?),
         Arc::new(DiskThumbnailCache::new(cache)),
         Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
-        Arc::new(DiskDownloadStore::from_paths(&paths)),
+        Arc::new(DiskDownloadStore::from_paths(paths)),
     );
     Ok(Session::new(
         facade,
@@ -189,6 +194,9 @@ impl Session {
         tags: Vec<String>,
         page: PageRequest,
     ) -> Result<impl Future<Output = Result<SearchPage>> + Send + use<>> {
+        if self.facade.site().is_none() {
+            return Err(Error::SiteRequired);
+        }
         if self.context.to_string() != context || revision <= self.search_revision {
             return Err(Error::Stale);
         }

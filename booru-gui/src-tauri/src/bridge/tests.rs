@@ -13,7 +13,11 @@ struct Client {
 impl Client {
     fn new() -> Self {
         let bridge = Bridge::default();
-        let mut session = offline::start(bridge.previews.clone()).unwrap();
+        let session = offline::start(bridge.previews.clone()).unwrap();
+        Self::connect(bridge, session)
+    }
+
+    fn connect(bridge: Bridge, mut session: Session) -> Self {
         let (tx, events) = mpsc::unbounded_channel();
         let id = session.connect(Channel::new(move |message| {
             let InvokeResponseBody::Json(body) = message else {
@@ -292,4 +296,43 @@ fn metadata_failure_exposes_the_publication_without_internal_diagnostics() {
             "code":"metadata_failed","saved_file":{"path":"test.png","bytes_written":u64::MAX.to_string()}
         })
     );
+}
+
+#[cfg(not(feature = "bridge-offline"))]
+#[tokio::test]
+async fn real_adapters_load_config_and_skip_http_for_an_empty_policy() {
+    use booru_storage::{AppConfig, AppPaths};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
+    let config = AppConfig {
+        ratings: booru_core::RatingSelection::Explicit(Default::default()),
+    };
+    config.save(&paths).unwrap();
+    let bridge = Bridge::default();
+    let session = session::from_paths(bridge.previews.clone(), &paths).unwrap();
+    let c = Client::connect(bridge, session);
+    assert_eq!(
+        c.call(json!({"op":"ratings"})).await.unwrap()["ratings"],
+        json!([])
+    );
+    assert!(matches!(
+        c.call(json!({"op":"search","context":"","revision":1,"tags":[],"page":1,"size":1}))
+            .await,
+        Err(Error::SiteRequired)
+    ));
+    for site in ["danbooru", "yande.re"] {
+        let ctx = c.call(json!({"op":"open","site":site})).await.unwrap();
+        assert_eq!(
+            c.page(&ctx["context"], 1).await,
+            json!({"posts":[],"has_next":false,"skipped":[]})
+        );
+        c.call(json!({"op":"close"})).await.unwrap();
+    }
+    c.call(json!({"op":"set_ratings","ratings":"default"}))
+        .await
+        .unwrap();
+    assert_eq!(AppConfig::load(&paths).unwrap(), config);
+    assert!(!paths.metadata_file().exists());
+    assert!(!paths.downloads_dir().exists());
 }
