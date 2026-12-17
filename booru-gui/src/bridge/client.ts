@@ -29,6 +29,7 @@ const stale = () => new BridgeFailure({ code: 'stale' });
 export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => void) {
   const previews = new PreviewBindings();
   let context = '';
+  let continuation = 0;
   let searches = 0,
     suggestions = 0,
     viewport = 0;
@@ -65,6 +66,7 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
   }
 
   function clear() {
+    continuation = 0;
     ++searches;
     ++suggestions;
     ++viewport;
@@ -92,6 +94,7 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
       return order(() => send({ op: 'suggest', prefix, limit, revision }));
     },
     async search(tags: string[], page: number, size: number) {
+      continuation = 0;
       const revision = ++searches;
       await pending;
       if (closed || revision !== searches) throw stale();
@@ -102,9 +105,28 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
         },
       );
       if (revision !== searches) throw stale();
+      continuation = result.has_next ? revision : 0;
       ++viewport;
       previews.update([]);
       return result;
+    },
+    async loadMore() {
+      if (!continuation || closed) throw stale();
+      const after = continuation;
+      continuation = 0;
+      const revision = ++searches;
+      await pending;
+      if (closed || revision !== searches) throw stale();
+      try {
+        const result = await send({ op: 'load_more', context, revision, after });
+        if (revision !== searches) throw stale();
+        continuation = result.has_next ? revision : 0;
+        return result;
+      } catch (error) {
+        if (revision !== searches) throw stale();
+        continuation = after;
+        throw error;
+      }
     },
     visible(selections: string[]) {
       const revision = ++viewport;

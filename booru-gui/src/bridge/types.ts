@@ -85,6 +85,7 @@ type Operations = {
   set_ratings: [{ ratings: Ratings }, Context];
   suggest: [{ revision: number; prefix: string; limit?: number }, null];
   search: [{ context: string; revision: number; tags: string[]; page: number; size: number }, Page];
+  load_more: [{ context: string; revision: number; after: number }, Page];
   visible: [{ revision: number; selections: string[] }, null];
   download: [{ selection: string }, { post: PostId; file: SavedFile }];
   enqueue: [{ selection: string }, { job_id: string }];

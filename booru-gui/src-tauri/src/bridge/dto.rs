@@ -29,6 +29,11 @@ pub enum Command {
         page: NonZeroU32,
         size: NonZeroU32,
     },
+    LoadMore {
+        context: String,
+        revision: u32,
+        after: u32,
+    },
     Visible {
         revision: u32,
         selections: Vec<String>,

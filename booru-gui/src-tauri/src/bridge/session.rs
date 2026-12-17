@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -14,7 +14,7 @@ use booru_api::{
     yandere::YandereProvider,
 };
 use booru_core::{
-    AppFacade, CancelResult, DownloadJob, JobId, PageRequest, Provider, RatingSelection,
+    AppFacade, CancelResult, DownloadJob, JobId, PageRequest, PostId, Provider, RatingSelection,
     SearchPage, SearchQuery, SelectedPost, SiteSession, Tag,
 };
 #[cfg(not(feature = "bridge-offline"))]
@@ -87,6 +87,13 @@ fn subscribe<T: Send + Sync + Clone + 'static>(
     }))
 }
 
+#[derive(Clone)]
+struct Cursor {
+    revision: u32,
+    query: SearchQuery,
+    page: PageRequest,
+}
+
 pub struct Session {
     facade: AppFacade,
     provider: fn(&str) -> Result<Arc<dyn Provider>>,
@@ -95,6 +102,9 @@ pub struct Session {
     client: u64,
     context: u64,
     search_revision: u32,
+    next: Option<Cursor>,
+    pending: Option<(Cursor, bool)>,
+    seen: HashSet<PostId>,
     selected: HashMap<String, SelectedPost>,
     previews: Previews,
     events: Option<Channel<Event>>,
@@ -124,6 +134,9 @@ impl Session {
             client: 0,
             context: 0,
             search_revision: 0,
+            next: None,
+            pending: None,
+            seen: HashSet::new(),
             selected: HashMap::new(),
             previews,
             events: None,
@@ -165,6 +178,9 @@ impl Session {
         self.thumbnails = None;
         self.previews.lock().unwrap().replace(std::iter::empty());
         self.selected.clear();
+        self.seen.clear();
+        self.next = None;
+        self.pending = None;
         if let Some(site) = self.facade.site() {
             site.set_visible(&[]);
         }
@@ -201,6 +217,7 @@ impl Session {
             return Err(Error::Stale);
         }
         self.search_revision = revision;
+        self.pending = None;
         let tags = tags
             .iter()
             .map(|s| Tag::new(s))
@@ -211,6 +228,36 @@ impl Session {
             ratings: self.ratings.clone(),
         };
         let request = self.site()?.search(&query, page);
+        self.pending = Some((
+            Cursor {
+                revision,
+                query,
+                page,
+            },
+            false,
+        ));
+        Ok(async move { Ok(request.await?) })
+    }
+
+    pub fn load_more(
+        &mut self,
+        context: &str,
+        revision: u32,
+        after: u32,
+    ) -> Result<impl Future<Output = Result<SearchPage>> + Send + use<>> {
+        let next = self.next.as_ref().ok_or(Error::Stale)?;
+        if self.context.to_string() != context
+            || revision <= self.search_revision
+            || self.pending.is_some()
+            || after != next.revision
+        {
+            return Err(Error::Stale);
+        }
+        let mut next = next.clone();
+        let request = self.site()?.search(&next.query, next.page);
+        self.search_revision = revision;
+        next.revision = revision;
+        self.pending = Some((next, true));
         Ok(async move { Ok(request.await?) })
     }
 
@@ -223,10 +270,25 @@ impl Session {
         if self.context.to_string() != context || revision != self.search_revision {
             return Err(Error::Stale);
         }
+        // Commit the continuation only on success. A retry still targets the same page.
+        let (mut cursor, append) = self.pending.take().ok_or(Error::Stale)?;
         let page = result?;
-        self.clear_page();
+        if !append {
+            self.clear_page();
+        }
+        self.next = if page.has_next {
+            cursor.page.number.checked_add(1).map(|number| {
+                cursor.page.number = number;
+                cursor
+            })
+        } else {
+            None
+        };
         let mut posts = Vec::with_capacity(page.posts.len());
         for (index, post) in page.posts.into_iter().enumerate() {
+            if !self.seen.insert(post.post().id.clone()) {
+                continue;
+            }
             let key = format!("{context}-{revision}-{index}");
             posts.push(dto::Post::new(key.clone(), &post));
             self.selected.insert(key, post);
@@ -234,7 +296,7 @@ impl Session {
         Ok(Reply::Page {
             posts,
             skipped: page.skipped.into_iter().map(Into::into).collect(),
-            has_next: page.has_next,
+            has_next: self.next.is_some(),
         })
     }
 
@@ -370,7 +432,7 @@ impl Session {
                 self.queue = None;
                 Ok(Reply::Done)
             }
-            Command::Search { .. } | Command::Download { .. } => {
+            Command::Search { .. } | Command::LoadMore { .. } | Command::Download { .. } => {
                 unreachable!("handled asynchronously")
             }
         }

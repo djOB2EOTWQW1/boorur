@@ -141,3 +141,32 @@ it('ignores a late failure after switching sites and recovers from rejected comm
   await expect(api.retry('missing')).rejects.toMatchObject({ detail: { code: 'unavailable' } });
   expect(await api.ratings()).toBe('default');
 });
+
+it('appends without clearing visible previews and retries from the last successful revision', async () => {
+  const api = await connect(() => {});
+  await api.open('yande.re');
+  const page = { posts: [], skipped: [], has_next: true };
+  const calls: Command[] = [];
+  handle = (cmd) => {
+    if (cmd.op === 'load_more') {
+      calls.push(cmd);
+      if (calls.length === 1) throw { code: 'transport' };
+    }
+    return page;
+  };
+  await api.search([], 1, 50);
+  const el = image();
+  api.bindPreview(el, 'a');
+  await api.visible(['a']);
+  emit({ kind: 'thumbnails', revision: 3, cards: [card] });
+  expect(el.getAttribute('src')).toBeTruthy();
+  await expect(api.loadMore()).rejects.toMatchObject({ detail: { code: 'transport' } });
+  await api.loadMore();
+  expect(calls).toMatchObject([
+    { after: 2, revision: 3 },
+    { after: 2, revision: 4 },
+  ]);
+  expect(el.getAttribute('src')).toBeTruthy();
+  await api.search(['sky'], 1, 50);
+  expect(el.getAttribute('src')).toBeNull();
+});

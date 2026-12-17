@@ -55,6 +55,16 @@ impl Bridge {
                 let result = request.await;
                 self.with_client(client, |s| s.finish(&context, revision, result))
             }
+            Command::LoadMore {
+                context,
+                revision,
+                after,
+            } => {
+                let request =
+                    self.with_client(client, |s| s.load_more(&context, revision, after))?;
+                let result = request.await;
+                self.with_client(client, |s| s.finish(&context, revision, result))
+            }
             Command::Download { selection } => {
                 let request = self.with_client(client, |s| s.download(&selection))?;
                 request.await

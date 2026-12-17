@@ -336,3 +336,22 @@ async fn real_adapters_load_config_and_skip_http_for_an_empty_policy() {
     assert!(!paths.metadata_file().exists());
     assert!(!paths.downloads_dir().exists());
 }
+
+#[tokio::test]
+async fn continuation_preserves_the_visible_page_and_expires_on_replacement() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let first = c.page(&context, 1).await;
+    let sel = &first["posts"][0]["selection"];
+    let uri = c.ready(sel, 1).await;
+    let more = |after, revision| json!({"op":"load_more","context":context,"after":after,"revision":revision});
+    let last = c.call(more(1, 2)).await.unwrap();
+    assert_eq!(last, json!({"posts":[],"skipped":[],"has_next":false}));
+    assert_eq!(c.status(&uri), 200);
+    assert_eq!(c.ready(sel, 2).await, uri);
+    assert!(matches!(c.call(more(2, 3)).await, Err(Error::Stale)));
+    c.page(&context, 4).await;
+    assert_eq!(c.status(&uri), 404);
+    assert!(matches!(c.call(more(1, 5)).await, Err(Error::Stale)));
+    c.call(more(4, 6)).await.unwrap();
+}
