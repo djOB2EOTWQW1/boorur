@@ -1,0 +1,65 @@
+import type { Client } from '../bridge/client';
+import type { SearchPost } from '../bridge/types';
+
+export type Snapshot = {
+  generation: number;
+  phase: 'loading' | 'ready' | 'paused' | 'end' | 'failed';
+  posts: SearchPost[];
+  skipped: number;
+  error?: unknown;
+};
+
+export const initial: Snapshot = { generation: 0, phase: 'loading', posts: [], skipped: 0 };
+
+export class Feed {
+  private view = initial;
+  private tags: string[] = [];
+  private first = true;
+  constructor(
+    private api: Pick<Client, 'search' | 'loadMore'>,
+    private render: (view: Snapshot) => void,
+  ) {}
+
+  private show(view: Snapshot) {
+    this.view = view;
+    this.render(view);
+  }
+
+  reset() {
+    this.first = true;
+    this.show({ ...initial, generation: this.view.generation + 1 });
+  }
+
+  start(tags: string[]) {
+    this.reset();
+    this.tags = tags;
+    return this.fetchPage();
+  }
+
+  more() {
+    if (this.view.phase === 'ready') return this.fetchPage();
+  }
+
+  resume() {
+    if (this.view.phase === 'failed' || this.view.phase === 'paused') return this.fetchPage();
+  }
+
+  private async fetchPage() {
+    const { generation, posts, skipped } = this.view;
+    this.show({ generation, posts, skipped, phase: 'loading' });
+    try {
+      const result = await (this.first ? this.api.search(this.tags, 1, 50) : this.api.loadMore());
+      if (generation !== this.view.generation) return;
+      this.first = false;
+      this.show({
+        generation,
+        posts: posts.concat(result.posts),
+        skipped: skipped + result.skipped.length,
+        phase: !result.has_next ? 'end' : result.posts.length ? 'ready' : 'paused',
+      });
+    } catch (error) {
+      if (generation === this.view.generation)
+        this.show({ generation, posts, skipped, phase: 'failed', error });
+    }
+  }
+}

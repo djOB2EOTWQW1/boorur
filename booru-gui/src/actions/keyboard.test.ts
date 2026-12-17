@@ -34,3 +34,10 @@ describe('global fullscreen binding', () => {
     expect(() => indexBindings([fullscreen, { ...fullscreen, id: 'other' }])).toThrow(/F11/);
   });
 });
+
+it('resolves suggestion actions only in the tag field', () => {
+  expect(resolveKey({ ...key, key: 'ArrowDown' }, true, 'tags')).toBe('tags.next');
+  expect(resolveKey({ ...key, key: 'ArrowDown' }, true)).toBeUndefined();
+  expect(resolveKey({ ...key, key: 'Tab', isComposing: true }, true, 'tags')).toBeUndefined();
+  expect(resolveKey({ ...key, key: 'Enter' }, true, 'tags')).toBe('tags.submit');
+});

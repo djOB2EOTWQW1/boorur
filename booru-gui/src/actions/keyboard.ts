@@ -1,5 +1,6 @@
-import { actions, indexBindings, type ActionId } from './registry';
+import { actions, tagActions, type TagAction, indexBindings, type ActionId } from './registry';
 
+const tags = indexBindings(tagActions);
 const bindings = indexBindings(actions);
 
 type Key = Pick<
@@ -14,7 +15,13 @@ type Key = Pick<
   | 'defaultPrevented'
 >;
 
-export function resolveKey(event: Key, editing: boolean): ActionId | undefined {
+export function resolveKey(event: Key, editing: boolean): ActionId | undefined;
+export function resolveKey(event: Key, editing: boolean, context: 'tags'): TagAction | undefined;
+export function resolveKey(
+  event: Key,
+  editing: boolean,
+  context?: 'tags',
+): ActionId | TagAction | undefined {
   if (event.defaultPrevented || event.isComposing || event.repeat) return;
   const chord = [
     event.ctrlKey && 'Ctrl',
@@ -25,7 +32,7 @@ export function resolveKey(event: Key, editing: boolean): ActionId | undefined {
   ]
     .filter(Boolean)
     .join('+');
-  const action = bindings.get(chord);
+  const action = (context === 'tags' ? tags : bindings).get(chord);
   if (!action || (editing && !action.allowInInput)) return;
   return action.id;
 }

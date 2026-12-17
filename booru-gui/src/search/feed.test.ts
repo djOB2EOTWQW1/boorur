@@ -1,0 +1,91 @@
+import { expect, it, vi } from 'vitest';
+import type { Page, SearchPost } from '../bridge/types';
+import { Feed, type Snapshot } from './feed';
+import { token, complete, splitTags, toggle, available } from './tags';
+
+function page(selection: string, has_next = true): Page {
+  const post: SearchPost = {
+    selection,
+    post: { site: 'yande.re', number: selection },
+    rating: 'safe',
+    tags: [],
+    has_preview: true,
+    has_original: true,
+  };
+  return { posts: selection ? [post] : [], skipped: [], has_next };
+}
+function setup() {
+  let view!: Snapshot;
+  const api = {
+    search: vi.fn(async (_tags: string[], _page: number, _size: number) => page('1')),
+    loadMore: vi.fn(async () => page('2', false)),
+  };
+  const feed = new Feed(api, (s) => (view = s));
+  return {
+    feed,
+    api,
+    get state() {
+      return view;
+    },
+  };
+}
+it('requests 50, keeps the feed after an error and retries only on demand', async () => {
+  const x = setup();
+  await x.feed.start(['sky']);
+  expect(x.api.search).toHaveBeenCalledWith(['sky'], 1, 50);
+  x.api.loadMore.mockRejectedValueOnce(new Error('offline'));
+  await Promise.all([x.feed.more(), x.feed.more()]);
+  expect(x.state.phase).toBe('failed');
+  expect(x.state.posts.map((p) => p.selection)).toEqual(['1']);
+  await x.feed.more();
+  expect(x.api.loadMore).toHaveBeenCalledTimes(1);
+  await x.feed.resume();
+  await x.feed.more();
+  expect(x.state.phase).toBe('end');
+  expect(x.state.posts.map((p) => p.selection)).toEqual(['1', '2']);
+  expect(x.api.loadMore).toHaveBeenCalledTimes(2);
+});
+it('pauses on a filtered or duplicate-only page, with explicit continuation', async () => {
+  const x = setup();
+  x.api.search.mockResolvedValueOnce(page(''));
+  await x.feed.start([]);
+  await x.feed.more();
+  expect(x.state.phase).toBe('paused');
+  expect(x.api.loadMore).not.toHaveBeenCalled();
+  await x.feed.resume();
+  expect(x.state.phase).toBe('end');
+});
+it('retries the first page with the submitted tags and ignores stale continuations', async () => {
+  const x = setup();
+  x.api.search.mockRejectedValueOnce(new Error('timeout'));
+  await x.feed.start(['sky']);
+  await x.feed.resume();
+  expect(x.api.search).toHaveBeenLastCalledWith(['sky'], 1, 50);
+  let finish!: (page: Page) => void;
+  const late = new Promise<Page>((resolve) => {
+    finish = resolve;
+  });
+  x.api.loadMore.mockReturnValueOnce(late);
+  const pending = x.feed.more();
+  x.api.search.mockResolvedValueOnce(page('3'));
+  await x.feed.start([]);
+  finish(page('4'));
+  await pending;
+  expect(x.state.posts.map((p) => p.selection)).toEqual(['3']);
+  expect(x.state.phase).toBe('ready');
+});
+it('uses only the prefix up to the caret and replaces the whole active token', () => {
+  const query = 'cloud  skxx blue';
+  expect(token(query, 9).prefix).toEqual('sk');
+  expect(complete(query, 9, 'sky')).toEqual({ value: 'cloud  sky blue', caret: 11 });
+  expect(complete('空色', 2, '空色の花')).toEqual({ value: '空色の花 ', caret: 5 });
+  expect(splitTags('  sky\u3000blue\t ')).toEqual(['sky', 'blue']);
+  expect(splitTags('  ')).toEqual([]);
+});
+it('preserves hidden ratings across sites and permits an empty choice', () => {
+  expect(available('danbooru')).toEqual(['general', 'sensitive', 'questionable', 'explicit']);
+  expect(available('yande.re')).toEqual(['safe', 'questionable', 'explicit']);
+  expect(toggle('default', 'safe')).toEqual(['general']);
+  expect(toggle(['safe'], 'safe')).toEqual([]);
+  expect(toggle([], 'explicit')).toEqual(['explicit']);
+});

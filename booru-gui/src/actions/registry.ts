@@ -3,7 +3,7 @@ import type { en } from '../text/en';
 export type Action = {
   id: string;
   labelKey: keyof typeof en;
-  context: 'global';
+  context: 'global' | 'tags';
   defaultBinding: string;
   allowInInput: boolean;
 };
@@ -16,6 +16,24 @@ export const fullscreen = {
   allowInInput: true,
 } as const satisfies Action;
 
+function tagAction<T extends keyof typeof en>(labelKey: T, defaultBinding: string) {
+  return {
+    id: `tags.${labelKey}`,
+    context: 'tags',
+    labelKey,
+    defaultBinding,
+    allowInInput: true,
+  } as const satisfies Action;
+}
+
+export const tagActions = [
+  tagAction('next', 'ArrowDown'),
+  tagAction('previous', 'ArrowUp'),
+  tagAction('accept', 'Tab'),
+  tagAction('dismiss', 'Escape'),
+  tagAction('submit', 'Enter'),
+] as const;
+export type TagAction = (typeof tagActions)[number]['id'];
 export const actions = [fullscreen] as const;
 export type ActionId = (typeof actions)[number]['id'];
 
