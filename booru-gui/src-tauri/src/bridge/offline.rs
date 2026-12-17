@@ -163,23 +163,60 @@ impl Provider for GalleryProvider {
                 site: self.site_id().clone(),
                 number,
             };
-            result.posts.push(Post::new(
-                id,
-                query.tags.clone(),
-                rating,
-                (number % 41 != 0).then(|| format!("fixture://gallery/{number}")),
-                None,
-            ));
+            result.posts.push(
+                Post::new(
+                    id,
+                    [
+                        "sky",
+                        "clouds",
+                        "landscape",
+                        "sunset",
+                        "mountains",
+                        "outdoors",
+                    ]
+                    .map(|s| Tag::new(s).unwrap())
+                    .into(),
+                    rating,
+                    (number % 41 != 0).then(|| format!("fixture://gallery/{number}")),
+                    (number % 10 != 6).then(|| format!("fixture://file/{number}")),
+                )
+                .with_sample((number % 10 != 5).then(|| format!("fixture://large/{number}"))),
+            );
         }
         Ok(result)
     }
 }
 
-struct Media;
+#[derive(Default)]
+struct Media {
+    failed: AtomicBool,
+}
+
+fn large(number: usize) -> &'static [u8] {
+    let images: [&[u8]; 6] = [
+        include_bytes!("samples/large-wide.webp"),
+        include_bytes!("samples/large-portrait.webp"),
+        include_bytes!("samples/large-landscape.webp"),
+        include_bytes!("samples/large-square.webp"),
+        include_bytes!("samples/large-tall.webp"),
+        include_bytes!("samples/large-vertical.webp"),
+    ];
+    images[(number + number / 7) % images.len()]
+}
 
 #[async_trait]
 impl ThumbnailSource for Media {
     async fn fetch(&self, url: &str) -> std::result::Result<Vec<u8>, ThumbnailError> {
+        if let Some(number) = url
+            .strip_prefix("fixture://large/")
+            .and_then(|v| v.parse::<usize>().ok())
+        {
+            tokio::time::sleep(Duration::from_millis(180)).await;
+            if number % 10 == 7 {
+                return Err(ThumbnailError::Empty);
+            }
+            return Ok(large(number).to_vec());
+        }
         match url {
             "fixture://preview/1" => Ok(include_bytes!("../bench/images/a.jpg").to_vec()),
             "fixture://preview/18446744073709551615" => Ok(PNG.to_vec()),
@@ -201,23 +238,58 @@ impl ThumbnailSource for Media {
         }
     }
 }
-struct Body(Option<Vec<u8>>);
+struct Body {
+    bytes: &'static [u8],
+    offset: usize,
+    chunk: usize,
+    known: bool,
+}
 #[async_trait]
 impl OriginalBody for Body {
     fn content_length(&self) -> Option<u64> {
-        Some(PNG.len() as u64)
+        self.known.then_some(self.bytes.len() as u64)
     }
     async fn next_chunk(&mut self) -> std::result::Result<Option<Vec<u8>>, OriginalError> {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        Ok(self.0.take())
+        if self.offset == self.bytes.len() {
+            return Ok(None);
+        }
+        let start = self.offset;
+        self.offset = (start + self.chunk).min(self.bytes.len());
+        Ok(Some(self.bytes[start..self.offset].to_vec()))
     }
 }
 #[async_trait]
 impl OriginalSource for Media {
-    async fn open(&self, _: &str) -> std::result::Result<Original, OriginalError> {
+    async fn open(&self, url: &str) -> std::result::Result<Original, OriginalError> {
+        let n = url
+            .strip_prefix("fixture://file/")
+            .and_then(|s| s.parse::<usize>().ok());
+        let (bytes, ext, steps, known) = if let Some(n) = n {
+            match n % 10 {
+                3 if !self.failed.swap(true, Ordering::Relaxed) => {
+                    return Err(OriginalError::HttpStatus(503));
+                }
+                4 => return Err(OriginalError::HttpStatus(404)),
+                _ => {}
+            }
+            (
+                large(n),
+                "webp",
+                if matches!(n % 10, 1 | 2) { 60 } else { 3 },
+                n % 10 != 2,
+            )
+        } else {
+            (PNG, "png", 1, true)
+        };
         Ok(Original {
-            extension: Some("png".into()),
-            body: Box::new(Body(Some(PNG.to_vec()))),
+            extension: Some(ext.into()),
+            body: Box::new(Body {
+                bytes,
+                offset: 0,
+                chunk: bytes.len().div_ceil(steps),
+                known,
+            }),
         })
     }
 }
@@ -230,14 +302,22 @@ pub fn start(previews: Previews) -> Result<Session> {
     let dir = root.path();
     let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
     let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
-    let media = Arc::new(Media);
+    let media = Arc::new(Media::default());
+    let store = Arc::new(DiskDownloadStore::from_paths(&paths));
     let facade = AppFacade::new(
         media.clone(),
         Arc::new(DiskThumbnailCache::new(cache)),
         media,
-        Arc::new(DiskDownloadStore::from_paths(&paths)),
+        store.clone(),
     );
-    let mut session = Session::new(facade, RatingSelection::Default, true, previews, provider);
+    let mut session = Session::new(
+        facade,
+        RatingSelection::Default,
+        store,
+        paths.downloads_dir(),
+        previews,
+        provider,
+    );
     session.offline_root = Some(root);
     Ok(session)
 }

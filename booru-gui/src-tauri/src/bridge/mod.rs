@@ -15,6 +15,7 @@ use session::online as start;
 use session::{Previews, Session};
 use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow, ipc::Channel};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::OnceCell;
 
 #[derive(Default)]
@@ -112,15 +113,57 @@ async fn bridge_call(
         return Err(Error::AccessDenied);
     }
     let command = serde_json::from_value(command).map_err(|_| Error::InvalidArguments)?;
-    state.call(&client, command).await
+    match command {
+        Command::SelectFolder {} => {
+            state.with_client(&client, |_| Ok(()))?;
+            let (send, recv) = tokio::sync::oneshot::channel();
+            window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .pick_folder(move |path| {
+                    let _ = send.send(path);
+                });
+            let choice = recv.await.map_err(|_| Error::Unavailable)?;
+            state.with_client(&client, |s| match choice {
+                Some(path) => {
+                    s.set_folder(Some(path.into_path().map_err(|_| Error::InvalidFolder)?))
+                }
+                None => Ok(s.folder()),
+            })
+        }
+        Command::CancelAndQuit => {
+            let mut jobs = state.with_client(&client, |s| Ok(s.cancel_all()))?;
+            jobs.wait_for(|v| v.iter().all(|j| !j.state.active()))
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            window.close().map_err(|_| Error::Unavailable)?;
+            Ok(Reply::Done)
+        }
+        other => state.call(&client, other).await,
+    }
 }
 
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
+        .plugin(tauri_plugin_dialog::init())
         .manage(Bridge::default())
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                window.state::<Bridge>().shutdown();
+            if window.label() != "main" {
+                return;
+            }
+            let bridge = window.state::<Bridge>();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if let Some(session) = bridge.session.get()
+                        && let Some(s) = session.lock().unwrap().as_mut()
+                        && s.prevent_close()
+                    {
+                        api.prevent_close();
+                    }
+                }
+                tauri::WindowEvent::Destroyed => bridge.shutdown(),
+                _ => {}
             }
         })
         .register_uri_scheme_protocol("booru-preview", |ctx, request| {

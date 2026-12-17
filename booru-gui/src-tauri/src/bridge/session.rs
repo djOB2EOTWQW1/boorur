@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -18,9 +19,8 @@ use booru_core::{
     SearchPage, SearchQuery, SelectedPost, SiteSession, Tag,
 };
 #[cfg(not(feature = "bridge-offline"))]
-use booru_storage::{
-    AppConfig, AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache,
-};
+use booru_storage::{AppConfig, AppPaths, CachePolicy, CacheStore, DiskThumbnailCache};
+use booru_storage::{DiskDownloadStore, FileStore};
 use tauri::ipc::Channel;
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -36,16 +36,18 @@ pub fn online(previews: Previews) -> Result<Session> {
 pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session> {
     let config = AppConfig::load(paths).map_err(|_| Error::Unavailable)?;
     let cache = CacheStore::open(paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
+    let store = Arc::new(DiskDownloadStore::from_paths(paths));
     let facade = AppFacade::new(
         Arc::new(HttpThumbnailSource::new().map_err(|_| Error::Unavailable)?),
         Arc::new(DiskThumbnailCache::new(cache)),
         Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
-        Arc::new(DiskDownloadStore::from_paths(paths)),
+        store.clone(),
     );
     Ok(Session::new(
         facade,
         config.ratings,
-        paths.downloads_dir().to_str().is_some(),
+        store,
+        paths.downloads_dir(),
         previews,
         |site| match site {
             "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
@@ -98,7 +100,11 @@ pub struct Session {
     facade: AppFacade,
     provider: fn(&str) -> Result<Arc<dyn Provider>>,
     ratings: RatingSelection,
-    utf8_path: bool,
+    default_store: Arc<DiskDownloadStore>,
+    default_folder: PathBuf,
+    folder: PathBuf,
+    quitting: bool,
+    sample: Option<Subscription>,
     client: u64,
     context: u64,
     search_revision: u32,
@@ -121,7 +127,8 @@ impl Session {
     pub fn new(
         facade: AppFacade,
         ratings: RatingSelection,
-        utf8_path: bool,
+        default_store: Arc<DiskDownloadStore>,
+        default_folder: PathBuf,
         previews: Previews,
         provider: fn(&str) -> Result<Arc<dyn Provider>>,
     ) -> Self {
@@ -130,7 +137,11 @@ impl Session {
             facade,
             provider,
             ratings,
-            utf8_path,
+            default_store,
+            folder: default_folder.clone(),
+            default_folder,
+            quitting: false,
+            sample: None,
             client: 0,
             context: 0,
             search_revision: 0,
@@ -175,6 +186,7 @@ impl Session {
     }
 
     fn clear_page(&mut self) {
+        self.sample = None;
         self.thumbnails = None;
         self.previews.lock().unwrap().replace(std::iter::empty());
         self.selected.clear();
@@ -300,8 +312,16 @@ impl Session {
         })
     }
 
-    fn visible(&mut self, revision: u32, selections: Vec<String>) -> Result<()> {
-        if selections.len() > MAX_VISIBLE {
+    fn visible(
+        &mut self,
+        revision: u32,
+        selections: Vec<String>,
+        focus: Option<String>,
+    ) -> Result<()> {
+        if focus.as_ref().is_some_and(|s| !selections.contains(s)) {
+            return Err(Error::UnknownSelection);
+        }
+        if selections.len() + usize::from(focus.is_some()) > MAX_VISIBLE {
             return Err(Error::PreviewCapacity);
         }
         let posts = selections
@@ -310,11 +330,33 @@ impl Session {
             .collect::<Result<Vec<_>>>()?;
         let events = self.events.clone().ok_or(Error::Stale)?;
         let previews = self.previews.clone();
-        let site = self.site()?;
+        self.site()?;
         let generation = previews
             .lock()
             .unwrap()
             .replace(selections.iter().zip(&posts));
+        let change = previews.lock().unwrap().select(focus.clone());
+        if let Some(version) = change {
+            self.sample = None;
+            if let Some(selection) = focus
+                && let Some(request) = self.facade.sample(&self.selected[&selection])
+            {
+                let registry = previews.clone();
+                let channel = events.clone();
+                self.sample = Some(Subscription(tokio::spawn(async move {
+                    let Ok(bytes) = request.await else { return };
+                    let uri = registry.lock().unwrap().sample(version, bytes.into());
+                    if let Some(uri) = uri {
+                        let _ = channel.send(Event::Sample {
+                            revision,
+                            selection,
+                            uri,
+                        });
+                    }
+                })));
+            }
+        }
+        let site = self.site()?;
         site.set_visible(&posts);
         self.thumbnails = Some(subscribe(site.thumbnails(), events, move |cards| {
             let cards = previews.lock().unwrap().snapshot(generation, cards)?;
@@ -325,7 +367,10 @@ impl Session {
 
     fn downloadable(&self, key: &str) -> Result<&SelectedPost> {
         let post = self.selected.get(key).ok_or(Error::UnknownSelection)?;
-        if !self.utf8_path {
+        if self.quitting {
+            return Err(Error::Stale);
+        }
+        if self.folder.to_str().is_none() {
             return Err(Error::FileFailed);
         }
         Ok(post)
@@ -352,6 +397,59 @@ impl Session {
             .and_then(|n| n.checked_sub(1))
             .and_then(|i| self.jobs.borrow().get(i).map(|job| job.id))
             .ok_or(Error::UnknownJob)
+    }
+
+    pub fn folder(&self) -> Reply {
+        Reply::Folder {
+            path: self.folder.to_str().map(str::to_owned),
+            is_default: self.folder == self.default_folder,
+        }
+    }
+
+    pub fn set_folder(&mut self, chosen: Option<PathBuf>) -> Result<Reply> {
+        let (folder, store) = match chosen {
+            Some(path) => {
+                if !path.is_absolute() || path.to_str().is_none() {
+                    return Err(Error::InvalidFolder);
+                }
+                let store = self
+                    .default_store
+                    .with_files(FileStore::in_directory(&path));
+                (path, Arc::new(store))
+            }
+            None => (self.default_folder.clone(), self.default_store.clone()),
+        };
+        self.folder = folder;
+        self.facade.set_download_store(store);
+        Ok(self.folder())
+    }
+
+    pub fn prevent_close(&mut self) -> bool {
+        if !self.jobs.borrow().iter().any(|job| job.state.active()) {
+            self.quitting = true;
+            return false;
+        }
+        if !self.quitting
+            && let Some(events) = &self.events
+        {
+            let _ = events.send(Event::ConfirmQuit);
+        }
+        true
+    }
+
+    pub fn cancel_all(&mut self) -> watch::Receiver<Vec<DownloadJob>> {
+        self.quitting = true;
+        let ids: Vec<_> = self
+            .jobs
+            .borrow()
+            .iter()
+            .filter(|j| j.state.active())
+            .map(|j| j.id)
+            .collect();
+        for id in ids {
+            self.facade.cancel(id);
+        }
+        self.jobs.clone()
     }
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
@@ -391,11 +489,15 @@ impl Session {
                 }));
                 Ok(Reply::Done)
             }
+            Command::Folder => Ok(self.folder()),
+            Command::DefaultFolder => self.set_folder(None),
+            Command::SelectFolder {} | Command::CancelAndQuit => Err(Error::InvalidArguments),
             Command::Visible {
                 revision,
                 selections,
+                focus,
             } => {
-                self.visible(revision, selections)?;
+                self.visible(revision, selections, focus)?;
                 Ok(Reply::Done)
             }
             Command::Enqueue { selection } => {
@@ -422,6 +524,9 @@ impl Session {
                 Ok(Reply::Cancel { status })
             }
             Command::Retry { job_id } => {
+                if self.quitting {
+                    return Err(Error::Stale);
+                }
                 self.facade.retry(self.job(&job_id)?)?;
                 Ok(Reply::Job { job_id })
             }

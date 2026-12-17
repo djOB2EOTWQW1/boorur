@@ -3,6 +3,8 @@ use booru_core::{PostId, SelectedPost, ThumbnailCacheError, ThumbnailCard, Thumb
 use std::{collections::HashMap, sync::Arc};
 use tauri::http::{Method, Request, Response, header};
 
+// Selection identifiers are numeric triples, so this key cannot collide.
+const SAMPLE: &str = "sample";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_VISIBLE: usize = 128;
 
@@ -15,6 +17,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Registry {
     generation: u64,
+    focus: Option<String>,
+    focus_version: u64,
     visible: HashMap<PostId, (String, Option<String>)>,
     entries: HashMap<String, Entry>,
     next_key: u64,
@@ -34,9 +38,36 @@ impl Registry {
                 .entry(post.id.clone())
                 .or_insert_with(|| (selection.clone(), post.preview_url().map(str::to_owned)));
         }
-        self.entries
-            .retain(|selection, _| self.visible.values().any(|(s, _)| s == selection));
+        if !self
+            .visible
+            .values()
+            .any(|(s, _)| Some(s) == self.focus.as_ref())
+        {
+            self.select(None);
+        }
+        self.entries.retain(|selection, _| {
+            selection == SAMPLE || self.visible.values().any(|(s, _)| s == selection)
+        });
         self.generation
+    }
+
+    pub fn select(&mut self, focus: Option<String>) -> Option<u64> {
+        if self.focus == focus {
+            return None;
+        }
+        self.focus = focus;
+        self.focus_version += 1;
+        self.entries.remove(SAMPLE);
+        Some(self.focus_version)
+    }
+
+    pub fn sample(&mut self, version: u64, bytes: Arc<[u8]>) -> Option<String> {
+        if self.focus_version != version || self.focus.is_none() {
+            return None;
+        }
+        self.register(SAMPLE, &bytes)
+            .ok()
+            .map(|key| format!("booru-preview://localhost/{key}"))
     }
 
     fn register(&mut self, selection: &str, bytes: &Arc<[u8]>) -> Result<String> {

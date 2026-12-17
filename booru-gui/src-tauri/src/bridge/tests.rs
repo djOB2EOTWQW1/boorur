@@ -397,3 +397,79 @@ async fn failed_continuation_can_retry_the_same_page() {
     let result = c.call(next(3)).await.unwrap();
     assert_eq!(result["posts"][0]["post"]["number"], "51");
 }
+
+#[tokio::test]
+async fn sample_is_scoped_to_the_focused_visible_selection() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let page = c
+        .call(json!({"op":"search","context":context,"revision":1,"tags":[],"page":1,"size":50}))
+        .await
+        .unwrap();
+    let sel = &page["posts"][0]["selection"];
+    assert!(matches!(
+        c.call(json!({"op":"visible","selections":[],"focus":sel,"revision":1}))
+            .await,
+        Err(Error::UnknownSelection)
+    ));
+    c.call(json!({"op":"visible","selections":[sel],"focus":sel,"revision":2}))
+        .await
+        .unwrap();
+    let sample = c.event(|e| e["kind"] == "sample").await;
+    let uri = sample["uri"].as_str().unwrap();
+    assert_eq!(c.status(uri), 200);
+    c.call(json!({"op":"visible","selections":[sel],"focus":sel,"revision":3}))
+        .await
+        .unwrap();
+    assert_eq!(c.status(uri), 200);
+    let thumb = c.ready(sel, 4).await;
+    assert_ne!(thumb, uri);
+    assert_eq!(c.status(uri), 404);
+    c.call(json!({"op":"visible","selections":[sel],"focus":sel,"revision":5}))
+        .await
+        .unwrap();
+    let replacement = c.event(|e| e["kind"] == "sample").await;
+    c.call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert_eq!(c.status(replacement["uri"].as_str().unwrap()), 404);
+}
+
+#[tokio::test]
+async fn directory_and_quit_are_managed_by_rust() {
+    let mut c = Client::new();
+    let default = c.call(json!({"op":"folder"})).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        c.call(json!({"op":"select_folder","path":dir.path()}))
+            .await
+            .is_err()
+    );
+    c.bridge
+        .with_client(&c.id, |s| s.set_folder(Some(dir.path().into())))
+        .unwrap();
+    let selection = c.page(&c.open().await, 1).await["posts"][0]["selection"].clone();
+    let add = json!({"op":"enqueue","selection":selection});
+    c.call(add.clone()).await.unwrap();
+    assert_eq!(
+        c.call(json!({"op":"default_folder"})).await.unwrap(),
+        default
+    );
+    let done = c
+        .event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    assert!(
+        std::path::Path::new(done["jobs"][0]["saved_file"]["path"].as_str().unwrap())
+            .starts_with(dir.path())
+    );
+    c.call(add.clone()).await.unwrap();
+    let mut jobs = c.bridge.with_client(&c.id, |s| Ok(s.cancel_all())).unwrap();
+    jobs.wait_for(|jobs| jobs.iter().all(|j| !j.state.active()))
+        .await
+        .unwrap();
+    assert!(matches!(c.call(add).await, Err(Error::Stale)));
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"][1]["state"]["status"],
+        "cancelled"
+    );
+}

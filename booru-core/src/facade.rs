@@ -120,6 +120,16 @@ impl AppFacade {
         self.site = None;
     }
 
+    /// Optional larger display image. Never substitute the download or pollute the thumbnail cache.
+    pub fn sample(
+        &self,
+        selected: &SelectedPost,
+    ) -> Option<impl Future<Output = Result<Vec<u8>, crate::ThumbnailError>> + Send + use<>> {
+        let url = selected.post().sample_url()?.to_owned();
+        let source = self.thumbnail_source.clone();
+        Some(async move { source.fetch(&url).await })
+    }
+
     /// A started download owns its selection and can outlive the site session.
     pub fn download(
         &self,

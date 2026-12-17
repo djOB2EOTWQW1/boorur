@@ -37,6 +37,7 @@ pub enum Command {
     Visible {
         revision: u32,
         selections: Vec<String>,
+        focus: Option<String>,
     },
     Download {
         selection: String,
@@ -44,6 +45,10 @@ pub enum Command {
     Enqueue {
         selection: String,
     },
+    Folder,
+    SelectFolder {},
+    DefaultFolder,
+    CancelAndQuit,
     Jobs,
     Cancel {
         job_id: String,
@@ -57,6 +62,10 @@ pub enum Command {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Folder {
+        path: Option<String>,
+        is_default: bool,
+    },
     Context {
         context: String,
         ratings: Ratings,
@@ -85,9 +94,23 @@ pub enum Reply {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
-    Suggestions { revision: u32, state: Suggestions },
-    Thumbnails { revision: u32, cards: Vec<Card> },
-    Queue { jobs: Vec<Job> },
+    Sample {
+        revision: u32,
+        selection: String,
+        uri: String,
+    },
+    ConfirmQuit,
+    Suggestions {
+        revision: u32,
+        state: Suggestions,
+    },
+    Thumbnails {
+        revision: u32,
+        cards: Vec<Card>,
+    },
+    Queue {
+        jobs: Vec<Job>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -110,6 +133,7 @@ pub enum Error {
     MissingOriginalUrl,
     OriginalFailed,
     FileFailed,
+    InvalidFolder,
     MetadataFailed { saved_file: File },
     Cancelled,
     DownloadFailed,

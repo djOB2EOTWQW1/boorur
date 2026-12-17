@@ -28,7 +28,7 @@ pub enum DownloadState {
 }
 
 impl DownloadState {
-    fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         !matches!(self, Self::Cancelled | Self::Failed(_) | Self::Succeeded)
     }
 }
