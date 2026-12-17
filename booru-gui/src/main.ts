@@ -1,4 +1,10 @@
 import { mount } from 'svelte';
-import App from './App.svelte';
+import './styles/tokens.css';
+import './styles/base.css';
 
-mount(App, { target: document.getElementById('app')! });
+const target = document.getElementById('app')!;
+if (import.meta.env.MODE === 'assets' || import.meta.env.MODE === 'memory') {
+  void import('./bench/Bench.svelte').then(({ default: Bench }) => mount(Bench, { target }));
+} else {
+  void import('./App.svelte').then(({ default: App }) => mount(App, { target }));
+}

@@ -1,6 +1,4 @@
 <script lang="ts">
-  import './styles/tokens.css';
-  import './styles/base.css';
   import Shell from './app/Shell.svelte';
   import { handleKey } from './actions/keyboard';
   import type { ActionId } from './actions/registry';

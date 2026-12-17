@@ -7,10 +7,12 @@ export function columnsFor(width: number) {
   return Math.max(1, Math.floor((width + gap) / (180 + gap)));
 }
 
-export function reflow(top: number, oldColumns: number, columns: number) {
+export function reflow(top: number, oldColumns: number, columns: number, previous = -1) {
   const offset = Math.max(0, top);
-  const anchor = Math.floor(offset / step) * oldColumns;
-  return Math.floor(anchor / columns) * step + (offset % step);
+  const row = Math.floor(offset / step);
+  // Retain the same card throughout a drag, even when it is no longer first.
+  const anchor = Math.floor(previous / oldColumns) === row ? previous : row * oldColumns;
+  return { anchor, top: Math.floor(anchor / columns) * step + (offset % step) };
 }
 
 export function maxCards(height: number, columns: number) {
