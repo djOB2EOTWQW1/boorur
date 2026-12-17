@@ -11,7 +11,10 @@ it('keeps asset access opt-in with an empty static scope', () => {
 });
 
 it.each(['csp', 'devCsp'] as const)('only adds the selected image source to %s', (key) => {
-  const original = base.app.security[key].replace("img-src 'self' booru-preview:", "img-src 'self'");
+  const original = base.app.security[key].replace(
+    "img-src 'self' booru-preview:",
+    "img-src 'self'",
+  );
   expect(packaging.app.security[key]).toBe(original);
   for (const [config, source] of [
     [assets, 'asset:'],

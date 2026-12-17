@@ -1,0 +1,133 @@
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { bridgeErrors } from '../text/bridge';
+import { PreviewBindings } from './previews';
+import type { BridgeError, Command, Context, Op, Ratings, Reply, Site, Update } from './types';
+
+export class BridgeFailure extends Error {
+  constructor(readonly detail: BridgeError) {
+    super(bridgeErrors[detail.code]);
+  }
+}
+
+function failure(raw: unknown) {
+  if (
+    typeof raw === 'object' &&
+    raw &&
+    'code' in raw &&
+    typeof raw.code === 'string' &&
+    Object.hasOwn(bridgeErrors, raw.code)
+  ) {
+    return new BridgeFailure(raw as BridgeError);
+  }
+  return new BridgeFailure({ code: 'unavailable' });
+}
+
+const stale = () => new BridgeFailure({ code: 'stale' });
+
+// Serialize short mutations in call order. Searches and downloads only wait
+// for prior mutations, so an in-flight HTTP request never blocks the controls.
+export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => void) {
+  const previews = new PreviewBindings();
+  let context = '';
+  let searches = 0,
+    suggestions = 0,
+    viewport = 0;
+  let closed = false;
+  let pending = Promise.resolve();
+
+  const events = new Channel<Update>();
+  events.onmessage = (event) => {
+    if (closed) return;
+    if (event.kind === 'suggestions' && event.revision !== suggestions) return;
+    if (event.kind === 'thumbnails') {
+      if (event.revision !== viewport) return;
+      previews.update(event.cards);
+    }
+    onUpdate(event);
+  };
+  const client = await invoke<string>('bridge_connect', { events }).catch((e) => {
+    throw failure(e);
+  });
+  function send<K extends Op>(command: Command<K>): Promise<Reply<K>> {
+    return invoke<Reply<K>>('bridge_call', { client, command }).catch((e) => {
+      throw failure(e);
+    });
+  }
+
+  function order<T>(action: () => Promise<T>) {
+    if (closed) return Promise.reject(stale());
+    const result = pending.then(action);
+    pending = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  function clear() {
+    ++searches;
+    ++suggestions;
+    ++viewport;
+    previews.update([]);
+    onUpdate({ kind: 'reset' });
+  }
+
+  function change(command: Command<'open' | 'set_ratings' | 'close'>) {
+    clear();
+    return order(async () => {
+      const result: Context = await send(command);
+      context = result.context;
+      return result.ratings;
+    });
+  }
+
+  return {
+    bindPreview: previews.bind.bind(previews),
+    open: (site: Site) => change({ op: 'open', site }),
+    close: () => change({ op: 'close' }),
+    setRatings: (ratings: Ratings) => change({ op: 'set_ratings', ratings }),
+    ratings: () => order(async () => (await send({ op: 'ratings' })).ratings),
+    suggest(prefix: string, limit?: number) {
+      const revision = ++suggestions;
+      return order(() => send({ op: 'suggest', prefix, limit, revision }));
+    },
+    async search(tags: string[], page: number, size: number) {
+      const revision = ++searches;
+      await pending;
+      if (closed || revision !== searches) throw stale();
+      const result = await send({ op: 'search', context, revision, tags, page, size }).catch(
+        (error) => {
+          if (revision !== searches) throw stale();
+          throw error;
+        },
+      );
+      if (revision !== searches) throw stale();
+      ++viewport;
+      previews.update([]);
+      return result;
+    },
+    visible(selections: string[]) {
+      const revision = ++viewport;
+      previews.retain(new Set(selections));
+      return order(() => send({ op: 'visible', revision, selections }));
+    },
+    async download(selection: string) {
+      await pending;
+      if (closed) throw stale();
+      return send({ op: 'download', selection });
+    },
+    enqueue: (selection: string) => order(() => send({ op: 'enqueue', selection })),
+    jobs: () => order(async () => (await send({ op: 'jobs' })).jobs),
+    cancel: (job_id: string) => order(() => send({ op: 'cancel', job_id })),
+    retry: (job_id: string) => order(() => send({ op: 'retry', job_id })),
+    async disconnect() {
+      if (closed) return;
+      closed = true;
+      clear();
+      await pending;
+      await send({ op: 'disconnect' });
+    },
+  };
+}
+
+export type Client = Awaited<ReturnType<typeof connect>>;

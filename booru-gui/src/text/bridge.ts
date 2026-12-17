@@ -1,0 +1,27 @@
+import type { BridgeError } from '../bridge/types';
+
+export const bridgeErrors = {
+  invalid_arguments: 'Check the request parameters.',
+  unavailable: 'Could not start the application service.',
+  unknown_site: 'This site is not supported.',
+  site_required: 'Choose a site first.',
+  stale: 'This request is out of date.',
+  unknown_selection: 'This post is no longer on the current page.',
+  unknown_job: 'This download no longer exists.',
+  invalid_job_state: 'This download cannot be retried now.',
+  post_active: 'This post is already downloading.',
+  limit_exceeded: 'The request exceeds a site limit.',
+  rate_limited: 'The site asked us to wait before trying again.',
+  access_denied: 'Access denied.',
+  transport: 'Could not reach the site.',
+  provider_failed: 'The site could not complete the request.',
+  missing_original_url: 'No original file is available.',
+  original_failed: 'Could not retrieve the original file.',
+  file_failed: 'Could not save the file.',
+  metadata_failed: 'The file was saved, but its metadata could not be recorded.',
+  cancelled: 'Download cancelled.',
+  download_failed: 'The download failed.',
+  thumbnail_failed: 'Could not load the preview.',
+  unsupported_image: 'Unsupported preview format.',
+  preview_capacity: 'The preview memory or item limit was reached.',
+} satisfies Record<BridgeError['code'], string>;

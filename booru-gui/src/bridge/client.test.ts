@@ -1,0 +1,143 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { connect } from './client';
+import type { Command, Update, Card } from './types';
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: class {} }));
+let emit: (event: Update) => void;
+let handle: (cmd: Command) => unknown;
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockImplementation(async (name, { events, command, client }) => {
+    if (name === 'bridge_connect') {
+      emit = (e) => events.onmessage(e);
+      return 'connection';
+    }
+    expect(name).toBe('bridge_call');
+    expect(client).toBe('connection');
+    return handle(command);
+  });
+  handle = (cmd) => (cmd.op === 'open' ? { context: 'A', ratings: 'default' } : null);
+});
+
+function image() {
+  const attrs = new Map<string, string>();
+  return {
+    getAttribute: (key: string) => attrs.get(key) ?? null,
+    setAttribute: (key: string, value: string) => attrs.set(key, value),
+    removeAttribute: (key: string) => attrs.delete(key),
+  } as unknown as HTMLImageElement;
+}
+
+const card: Card = {
+  selection: 'a',
+  post: { site: 'danbooru', number: '9' },
+  cache_errors: [],
+  state: { status: 'ready', uri: 'booru-preview://localhost/test' },
+};
+
+it('removes decoded images synchronously and ignores late channel events', async () => {
+  const receive = vi.fn();
+  const api = await connect(receive);
+  const el = image();
+  const release = api.bindPreview(el, 'a');
+  await api.visible(['a']);
+  const event: Update = { kind: 'thumbnails', revision: 1, cards: [card] };
+  emit(event);
+  expect(el.getAttribute('src')).toBe('booru-preview://localhost/test');
+  await api.suggest('ab');
+  handle = () => ({ context: 'B', ratings: [] });
+  const changed = api.setRatings([]);
+  expect(el.getAttribute('src')).toBeNull();
+  receive.mockClear();
+  emit(event);
+  emit({ kind: 'suggestions', revision: 1, state: { status: 'ready', items: [] } });
+  expect(el.getAttribute('src')).toBeNull();
+  expect(receive).not.toHaveBeenCalled();
+  emit({ kind: 'queue', jobs: [] });
+  expect(receive).toHaveBeenCalledOnce();
+  await changed;
+  release();
+  await api.disconnect();
+  receive.mockClear();
+  emit({ kind: 'queue', jobs: [] });
+  expect(receive).not.toHaveBeenCalled();
+  await expect(api.jobs()).rejects.toMatchObject({ detail: { code: 'stale' } });
+});
+
+it('does not reattach expired sources to recycled image nodes', async () => {
+  const api = await connect(() => {});
+  const el = image();
+  await api.visible(['a']);
+  emit({ kind: 'thumbnails', revision: 1, cards: [card] });
+  const first = api.bindPreview(el, 'a');
+  expect(el.getAttribute('src')).toBeTruthy();
+  api.bindPreview(el, 'b');
+  expect(el.getAttribute('src')).toBeNull();
+  await api.visible(['b']);
+  emit({ kind: 'thumbnails', revision: 2, cards: [{ ...card, selection: 'b' }] });
+  first();
+  expect(el.getAttribute('src')).toBeTruthy();
+  await api.visible([]);
+  expect(el.getAttribute('src')).toBeNull();
+});
+
+it('orders context changes while letting new searches supersede slow ones', async () => {
+  const api = await connect(() => {});
+  let finish!: (page: unknown) => void;
+  const slow = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const page = { posts: [], skipped: [], has_next: true };
+  const calls: Command[] = [];
+  handle = (cmd) => {
+    calls.push(cmd);
+    if (cmd.op === 'open') return { context: 'B', ratings: 'default' };
+    if (cmd.op === 'search') return cmd.page === 1 ? slow : page;
+    throw Error('unexpected command');
+  };
+  const open = api.open('danbooru');
+  const first = api.search([], 1, 10);
+  await open;
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).toMatchObject({ op: 'search', context: 'B' });
+  await expect(api.search([], 2, 10)).resolves.toEqual(page);
+  finish(page);
+  await expect(first).rejects.toMatchObject({ detail: { code: 'stale' } });
+});
+
+it('keeps queue controls available during a single download and preserves partial success', async () => {
+  const api = await connect(() => {});
+  let fail!: (error: unknown) => void;
+  const slow = new Promise((_, reject) => {
+    fail = reject;
+  });
+  handle = (cmd) => (cmd.op === 'download' ? slow : { status: 'requested' });
+  const single = api.download('selected');
+  expect(await api.cancel('2')).toEqual({ status: 'requested' });
+  const detail = { code: 'metadata_failed', saved_file: { path: '/tmp/test', bytes_written: '9' } };
+  fail(detail);
+  await expect(single).rejects.toMatchObject({ detail });
+});
+
+it('ignores a late failure after switching sites and recovers from rejected commands', async () => {
+  const api = await connect(() => {});
+  await api.open('danbooru');
+  let reject!: (reason: unknown) => void;
+  const slow = new Promise((_, fail) => {
+    reject = fail;
+  });
+  handle = (cmd) => {
+    if (cmd.op === 'search') return slow;
+    if (cmd.op === 'retry') throw 'internal error';
+    return { context: 'C', ratings: 'default' };
+  };
+  const page = api.search([], 1, 10);
+  await Promise.resolve();
+  await api.open('yande.re');
+  reject({ code: 'transport' });
+  await expect(page).rejects.toMatchObject({ detail: { code: 'stale' } });
+  await expect(api.retry('missing')).rejects.toMatchObject({ detail: { code: 'unavailable' } });
+  expect(await api.ratings()).toBe('default');
+});
