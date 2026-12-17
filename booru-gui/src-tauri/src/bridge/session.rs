@@ -8,6 +8,7 @@ use super::{
     dto::{self, Command, Error, Event, Reply, Result},
     preview::{MAX_VISIBLE, Registry},
 };
+#[cfg(not(feature = "bridge-offline"))]
 use booru_api::{
     danbooru::DanbooruProvider, download::HttpOriginalSource, thumbnails::HttpThumbnailSource,
     yandere::YandereProvider,
@@ -16,6 +17,7 @@ use booru_core::{
     AppFacade, CancelResult, DownloadJob, JobId, PageRequest, Provider, RatingSelection,
     SearchPage, SearchQuery, SelectedPost, SiteSession, Tag,
 };
+#[cfg(not(feature = "bridge-offline"))]
 use booru_storage::{
     AppConfig, AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache,
 };
@@ -24,6 +26,7 @@ use tokio::{sync::watch, task::JoinHandle};
 
 pub type Previews = Arc<Mutex<Registry>>;
 
+#[cfg(not(feature = "bridge-offline"))]
 pub fn online(previews: Previews) -> Result<Session> {
     let paths = AppPaths::discover().map_err(|_| Error::Unavailable)?;
     let config = AppConfig::load(&paths).map_err(|_| Error::Unavailable)?;

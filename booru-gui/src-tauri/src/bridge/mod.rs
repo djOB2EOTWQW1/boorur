@@ -1,9 +1,17 @@
 mod dto;
+#[cfg(any(test, feature = "bridge-offline"))]
+mod offline;
 mod preview;
 mod session;
+#[cfg(test)]
+mod tests;
 
 use booru_core::PageRequest;
 use dto::{Command, Error, Event, Reply, Result};
+#[cfg(feature = "bridge-offline")]
+use offline::start;
+#[cfg(not(feature = "bridge-offline"))]
+use session::online as start;
 use session::{Previews, Session};
 use std::sync::{Mutex, MutexGuard};
 use tauri::{Manager, WebviewWindow, ipc::Channel};
@@ -62,7 +70,7 @@ async fn bridge_connect(
         .session
         .get_or_try_init(|| async {
             let previews = state.previews.clone();
-            let session = tokio::task::spawn_blocking(move || session::online(previews))
+            let session = tokio::task::spawn_blocking(move || start(previews))
                 .await
                 .map_err(|_| Error::Unavailable)??;
             Ok::<_, Error>(Mutex::new(session))

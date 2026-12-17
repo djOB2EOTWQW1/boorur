@@ -7,6 +7,7 @@ edition.workspace = true
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+async-trait = { workspace = true, optional = true }
 tauri = { version = "2.13.1", features = [] }
 booru-core = { path = "../../booru-core" }
 booru-api = { path = "../../booru-api" }
@@ -19,6 +20,7 @@ tempfile = "3.27"
 tokio = { workspace = true, features = ["time", "sync", "rt"] }
 
 [features]
+bridge-offline = ["booru-api/fake", "dep:async-trait"]
 packaging-spike = []
 gui-bench = []
 # Let only this feature enable asset handling. Setting assetProtocol.enable in

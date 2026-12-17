@@ -1,0 +1,263 @@
+use super::*;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tauri::{http::Request, ipc::InvokeResponseBody};
+use tokio::sync::mpsc;
+
+struct Client {
+    bridge: Bridge,
+    events: mpsc::UnboundedReceiver<Value>,
+    id: String,
+}
+
+impl Client {
+    fn new() -> Self {
+        let bridge = Bridge::default();
+        let mut session = offline::start(bridge.previews.clone()).unwrap();
+        let (tx, events) = mpsc::unbounded_channel();
+        let id = session.connect(Channel::new(move |message| {
+            let InvokeResponseBody::Json(body) = message else {
+                panic!("binary event")
+            };
+            let _ = tx.send(serde_json::from_str(&body).unwrap());
+            Ok(())
+        }));
+        assert!(bridge.session.set(Mutex::new(session)).is_ok());
+        Self { bridge, events, id }
+    }
+    async fn call(&self, cmd: Value) -> Result<Value> {
+        let cmd = serde_json::from_value(cmd).map_err(|_| Error::InvalidArguments)?;
+        let reply = self.bridge.call(&self.id, cmd).await?;
+        Ok(serde_json::to_value(reply).unwrap())
+    }
+    async fn event(&mut self, ready: impl Fn(&Value) -> bool) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let event = self.events.recv().await.unwrap();
+                assert!(!event.to_string().contains("fixture://"));
+                if ready(&event) {
+                    return event;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+    fn status(&self, url: &str) -> u16 {
+        self.bridge
+            .previews
+            .lock()
+            .unwrap()
+            .response("main", &Request::get(url).body(vec![]).unwrap())
+            .status()
+            .as_u16()
+    }
+    async fn open(&self) -> Value {
+        self.call(json!({"op":"open","site":"danbooru"}))
+            .await
+            .unwrap()["context"]
+            .clone()
+    }
+    async fn page(&self, context: &Value, revision: u32) -> Value {
+        self.call(json!({"op":"search","tags":[],"page":1,"size":10,"context":context,"revision":revision})).await.unwrap()
+    }
+    async fn ready(&mut self, selection: &Value, revision: u32) -> String {
+        self.call(json!({"op":"visible","selections":[selection],"revision":revision}))
+            .await
+            .unwrap();
+        let e = self
+            .event(|e| {
+                e["kind"] == "thumbnails"
+                    && e["revision"] == revision
+                    && e["cards"][0]["state"]["status"] == "ready"
+            })
+            .await;
+        assert_eq!(&e["cards"][0]["selection"], selection);
+        e["cards"][0]["state"]["uri"].as_str().unwrap().into()
+    }
+}
+
+#[tokio::test]
+async fn filtered_selections_revoke_on_exit_replacement_and_policy_change() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    assert_eq!(page["posts"].as_array().unwrap().len(), 2);
+    assert_eq!(page["posts"][0]["post"]["number"], u64::MAX.to_string());
+    assert_eq!(page["posts"][1]["has_preview"], false);
+    assert_eq!(page["skipped"][0]["rating_code"], "?");
+    assert_eq!(page["has_next"], true);
+    assert!(!page.to_string().contains("fixture://"));
+    let sel = &page["posts"][0]["selection"];
+    let uri = c.ready(sel, 1).await;
+    assert_eq!(c.status(&uri), 200);
+    assert_eq!(c.ready(sel, 2).await, uri);
+    c.call(json!({"op":"visible","selections":[],"revision":3}))
+        .await
+        .unwrap();
+    assert_eq!(c.status(&uri), 404);
+    let next = c.ready(sel, 4).await;
+    assert_ne!(uri, next);
+    let current = c.page(&context, 2).await;
+    assert_eq!(c.status(&next), 404);
+    assert!(matches!(
+        c.call(json!({"op":"visible","selections":[sel],"revision":5}))
+            .await,
+        Err(Error::UnknownSelection)
+    ));
+    let last = c.ready(&current["posts"][0]["selection"], 6).await;
+    let explicit = c
+        .call(json!({"op":"set_ratings","ratings":["explicit"]}))
+        .await
+        .unwrap();
+    assert_eq!(c.status(&last), 404);
+    let current = c.page(&explicit["context"], 3).await;
+    assert_eq!(current["posts"].as_array().unwrap().len(), 1);
+    let sel = &current["posts"][0]["selection"];
+    let private = c.ready(sel, 7).await;
+    let empty = c
+        .call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert_eq!(c.status(&private), 404);
+    assert_eq!(c.page(&empty["context"], 4).await["posts"], json!([]));
+    for op in ["download", "enqueue"] {
+        assert!(matches!(
+            c.call(json!({"op":op,"selection":sel})).await,
+            Err(Error::UnknownSelection)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn stale_search_success_and_failure_cannot_replace_the_latest_page() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let ctx = context.as_str().unwrap();
+    let request = PageRequest {
+        number: 1.try_into().unwrap(),
+        size: 10.try_into().unwrap(),
+    };
+    let pending = c
+        .bridge
+        .current(&c.id)
+        .unwrap()
+        .search(ctx, 1, vec![], request)
+        .unwrap();
+    let latest = c.page(&context, 2).await;
+    let result = pending.await;
+    assert!(matches!(
+        c.bridge.current(&c.id).unwrap().finish(ctx, 1, result),
+        Err(Error::Stale)
+    ));
+    let uri = c.ready(&latest["posts"][0]["selection"], 1).await;
+    let pending = c
+        .bridge
+        .current(&c.id)
+        .unwrap()
+        .search(ctx, 3, vec![], request)
+        .unwrap();
+    c.open().await;
+    drop(pending);
+    assert!(matches!(
+        c.bridge
+            .current(&c.id)
+            .unwrap()
+            .finish(ctx, 3, Err(Error::Transport)),
+        Err(Error::Stale)
+    ));
+    assert_eq!(c.status(&uri), 404);
+    c.call(json!({"op":"disconnect"})).await.unwrap();
+    assert!(matches!(
+        c.call(json!({"op":"ratings"})).await,
+        Err(Error::Stale)
+    ));
+}
+
+#[tokio::test]
+async fn suggestions_retain_counts_and_invalid_payloads_fail_closed() {
+    let mut c = Client::new();
+    assert!(matches!(
+        c.call(json!({"op":"suggest","prefix":"sk","revision":1}))
+            .await,
+        Err(Error::SiteRequired)
+    ));
+    c.open().await;
+    for command in [
+        json!({"op":"set_ratings","ratings":["other"]}),
+        json!({"op":"suggest","revision":1,"prefix":"sk","limit":0}),
+        json!({"op":"download","selection":"1","url":"file:///x"}),
+        json!({"op":"visible","selections":[1],"revision":1}),
+    ] {
+        assert!(matches!(
+            c.call(command).await,
+            Err(Error::InvalidArguments)
+        ));
+    }
+    c.call(json!({"op":"suggest","prefix":"sk","revision":2}))
+        .await
+        .unwrap();
+    let ready = c
+        .event(|e| e["kind"] == "suggestions" && e["state"]["status"] == "ready")
+        .await;
+    assert_eq!(ready["revision"], 2);
+    assert_eq!(
+        ready["state"]["items"][0]["post_count"],
+        u64::MAX.to_string()
+    );
+}
+
+#[tokio::test]
+async fn queue_survives_site_switch_and_retry_keeps_the_job_id() {
+    let mut c = Client::new();
+    let page = c.page(&c.open().await, 1).await;
+    let sel = &page["posts"][0]["selection"];
+    let add = json!({"op":"enqueue","selection":sel});
+    let job = c.call(add.clone()).await.unwrap();
+    assert_eq!(job, c.call(add).await.unwrap());
+    let id = &job["job_id"];
+    c.call(json!({"op":"open","site":"yande.re"}))
+        .await
+        .unwrap();
+    let cancel = c.call(json!({"op":"cancel","job_id":id})).await.unwrap();
+    assert_eq!(cancel["status"], "requested");
+    c.event(|e| e["jobs"][0]["state"]["status"] == "cancelled")
+        .await;
+    assert_eq!(
+        job,
+        c.call(json!({"op":"retry","job_id":id})).await.unwrap()
+    );
+    c.event(|e| e["jobs"][0]["state"]["status"] == "running")
+        .await;
+    let done = c
+        .event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    assert_eq!(done["jobs"][0]["post"]["site"], "danbooru");
+    assert_eq!(done["jobs"][0]["job_id"], *id);
+    assert_eq!(
+        done["jobs"],
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"]
+    );
+    assert!(matches!(
+        c.call(json!({"op":"retry","job_id":id})).await,
+        Err(Error::InvalidJobState)
+    ));
+}
+
+#[tokio::test]
+async fn single_download_reports_the_published_file_and_handles_missing_links() {
+    let c = Client::new();
+    let page = c.page(&c.open().await, 1).await;
+    assert!(matches!(
+        c.call(json!({"op":"download","selection":page["posts"][1]["selection"]}))
+            .await,
+        Err(Error::MissingOriginalUrl)
+    ));
+    let reply = c
+        .call(json!({"op":"download","selection":page["posts"][0]["selection"]}))
+        .await
+        .unwrap();
+    let bytes = std::fs::read(reply["file"]["path"].as_str().unwrap()).unwrap();
+    assert_eq!(bytes, include_bytes!("../../icons/icon.png"));
+    assert_eq!(reply["file"]["bytes_written"], bytes.len().to_string());
+}
