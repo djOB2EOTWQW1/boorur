@@ -18,11 +18,13 @@ it.each(['csp', 'devCsp'] as const)('limits %s to local resources and IPC', (nam
   const directives = app.security[name].split(';').map((rule) => rule.trim());
   expect(directives).toContain("default-src 'none'");
   expect(directives).toContain("script-src 'self'");
+  expect(directives).toContain("img-src 'self' booru-preview:");
   for (const directive of directives) {
     const [kind, ...values] = directive.split(/\s+/);
     for (const value of values) {
       if (name === 'devCsp' && kind === 'style-src' && value === "'unsafe-inline'") continue;
       if (name === 'devCsp' && kind === 'connect-src' && value === 'ws://127.0.0.1:1420') continue;
+      if (kind === 'img-src' && value === 'booru-preview:') continue;
       expect(sources.has(value), directive).toBe(true);
     }
   }

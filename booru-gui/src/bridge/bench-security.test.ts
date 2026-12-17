@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import base from '../../src-tauri/tauri.conf.json';
+import packaging from '../../src-tauri/packaging.json';
 import assets from '../../src-tauri/assets.json';
 import memory from '../../src-tauri/memory.json';
 
@@ -10,12 +11,14 @@ it('keeps asset access opt-in with an empty static scope', () => {
 });
 
 it.each(['csp', 'devCsp'] as const)('only adds the selected image source to %s', (key) => {
+  const original = base.app.security[key].replace("img-src 'self' booru-preview:", "img-src 'self'");
+  expect(packaging.app.security[key]).toBe(original);
   for (const [config, source] of [
     [assets, 'asset:'],
     [memory, 'booru-preview:'],
   ] as const) {
     expect(config.app.security[key]).toBe(
-      base.app.security[key].replace("img-src 'self'", "img-src 'self' " + source),
+      original.replace("img-src 'self'", "img-src 'self' " + source),
     );
     expect(config.app.security).not.toHaveProperty('capabilities');
   }

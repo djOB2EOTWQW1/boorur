@@ -1,0 +1,362 @@
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use super::{
+    dto::{self, Command, Error, Event, Reply, Result},
+    preview::{MAX_VISIBLE, Registry},
+};
+use booru_api::{
+    danbooru::DanbooruProvider, download::HttpOriginalSource, thumbnails::HttpThumbnailSource,
+    yandere::YandereProvider,
+};
+use booru_core::{
+    AppFacade, CancelResult, DownloadJob, JobId, PageRequest, Provider, RatingSelection,
+    SearchPage, SearchQuery, SelectedPost, SiteSession, Tag,
+};
+use booru_storage::{
+    AppConfig, AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache,
+};
+use tauri::ipc::Channel;
+use tokio::{sync::watch, task::JoinHandle};
+
+pub type Previews = Arc<Mutex<Registry>>;
+
+pub fn online(previews: Previews) -> Result<Session> {
+    let paths = AppPaths::discover().map_err(|_| Error::Unavailable)?;
+    let config = AppConfig::load(&paths).map_err(|_| Error::Unavailable)?;
+    let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
+    let facade = AppFacade::new(
+        Arc::new(HttpThumbnailSource::new().map_err(|_| Error::Unavailable)?),
+        Arc::new(DiskThumbnailCache::new(cache)),
+        Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
+        Arc::new(DiskDownloadStore::from_paths(&paths)),
+    );
+    Ok(Session::new(
+        facade,
+        config.ratings,
+        paths.downloads_dir().to_str().is_some(),
+        previews,
+        |site| match site {
+            "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
+            "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
+            _ => Err(Error::UnknownSite),
+        },
+    ))
+}
+
+// Replacing a subscription closes its old channel producer, including on reload.
+struct Subscription(JoinHandle<()>);
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn subscribe<T: Send + Sync + Clone + 'static>(
+    mut rx: watch::Receiver<T>,
+    channel: Channel<Event>,
+    map: impl Fn(T) -> Option<Event> + Send + 'static,
+) -> Subscription {
+    Subscription(tokio::spawn(async move {
+        loop {
+            let snapshot = rx.borrow_and_update().clone();
+            let Some(event) = map(snapshot) else { break };
+            let queue = matches!(event, Event::Queue { .. });
+            if channel.send(event).is_err() {
+                break;
+            }
+            // Coalesce per-chunk updates. The final state is retained by watch.
+            if queue {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
+    }))
+}
+
+pub struct Session {
+    facade: AppFacade,
+    provider: fn(&str) -> Result<Arc<dyn Provider>>,
+    ratings: RatingSelection,
+    utf8_path: bool,
+    client: u64,
+    context: u64,
+    search_revision: u32,
+    selected: HashMap<String, SelectedPost>,
+    previews: Previews,
+    events: Option<Channel<Event>>,
+    queue: Option<Subscription>,
+    suggestions: Option<Subscription>,
+    thumbnails: Option<Subscription>,
+    jobs: watch::Receiver<Vec<DownloadJob>>,
+}
+
+impl Session {
+    pub fn new(
+        facade: AppFacade,
+        ratings: RatingSelection,
+        utf8_path: bool,
+        previews: Previews,
+        provider: fn(&str) -> Result<Arc<dyn Provider>>,
+    ) -> Self {
+        let jobs = facade.downloads();
+        Self {
+            facade,
+            provider,
+            ratings,
+            utf8_path,
+            client: 0,
+            context: 0,
+            search_revision: 0,
+            selected: HashMap::new(),
+            previews,
+            events: None,
+            queue: None,
+            suggestions: None,
+            thumbnails: None,
+            jobs,
+        }
+    }
+
+    pub fn connect(&mut self, events: Channel<Event>) -> String {
+        self.reset();
+        self.facade.close_site();
+        self.client += 1;
+        self.queue = Some(subscribe(self.jobs.clone(), events.clone(), |jobs| {
+            Some(Event::Queue {
+                jobs: dto::jobs(&jobs),
+            })
+        }));
+        self.events = Some(events);
+        self.client.to_string()
+    }
+
+    pub fn check_client(&self, client: &str) -> Result<()> {
+        if self.events.is_some() && self.client.to_string() == client {
+            Ok(())
+        } else {
+            Err(Error::Stale)
+        }
+    }
+
+    fn site(&mut self) -> Result<&mut SiteSession> {
+        self.facade.site().ok_or(Error::SiteRequired)
+    }
+
+    fn clear_page(&mut self) {
+        self.thumbnails = None;
+        self.previews.lock().unwrap().replace(std::iter::empty());
+        self.selected.clear();
+        if let Some(site) = self.facade.site() {
+            site.set_visible(&[]);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.clear_page();
+        self.suggestions = None;
+        if let Some(site) = self.facade.site() {
+            site.set_input("", None);
+        }
+        self.context += 1;
+        self.search_revision = 0;
+    }
+
+    fn context(&self) -> Reply {
+        Reply::Context {
+            context: self.context.to_string(),
+            ratings: (&self.ratings).into(),
+        }
+    }
+
+    pub fn search(
+        &mut self,
+        context: &str,
+        revision: u32,
+        tags: Vec<String>,
+        page: PageRequest,
+    ) -> Result<impl Future<Output = Result<SearchPage>> + Send + use<>> {
+        if self.context.to_string() != context || revision <= self.search_revision {
+            return Err(Error::Stale);
+        }
+        self.search_revision = revision;
+        let tags = tags
+            .iter()
+            .map(|s| Tag::new(s))
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|_| Error::InvalidArguments)?;
+        let query = SearchQuery {
+            tags,
+            ratings: self.ratings.clone(),
+        };
+        let request = self.site()?.search(&query, page);
+        Ok(async move { Ok(request.await?) })
+    }
+
+    pub fn finish(
+        &mut self,
+        context: &str,
+        revision: u32,
+        result: Result<SearchPage>,
+    ) -> Result<Reply> {
+        if self.context.to_string() != context || revision != self.search_revision {
+            return Err(Error::Stale);
+        }
+        let page = result?;
+        self.clear_page();
+        let mut posts = Vec::with_capacity(page.posts.len());
+        for (index, post) in page.posts.into_iter().enumerate() {
+            let key = format!("{context}-{revision}-{index}");
+            posts.push(dto::Post::new(key.clone(), &post));
+            self.selected.insert(key, post);
+        }
+        Ok(Reply::Page {
+            posts,
+            skipped: page.skipped.into_iter().map(Into::into).collect(),
+            has_next: page.has_next,
+        })
+    }
+
+    fn visible(&mut self, revision: u32, selections: Vec<String>) -> Result<()> {
+        if selections.len() > MAX_VISIBLE {
+            return Err(Error::PreviewCapacity);
+        }
+        let posts = selections
+            .iter()
+            .map(|s| self.selected.get(s).cloned().ok_or(Error::UnknownSelection))
+            .collect::<Result<Vec<_>>>()?;
+        let events = self.events.clone().ok_or(Error::Stale)?;
+        let previews = self.previews.clone();
+        let site = self.site()?;
+        let generation = previews
+            .lock()
+            .unwrap()
+            .replace(selections.iter().zip(&posts));
+        site.set_visible(&posts);
+        self.thumbnails = Some(subscribe(site.thumbnails(), events, move |cards| {
+            let cards = previews.lock().unwrap().snapshot(generation, cards)?;
+            Some(Event::Thumbnails { revision, cards })
+        }));
+        Ok(())
+    }
+
+    fn downloadable(&self, key: &str) -> Result<&SelectedPost> {
+        let post = self.selected.get(key).ok_or(Error::UnknownSelection)?;
+        if !self.utf8_path {
+            return Err(Error::FileFailed);
+        }
+        Ok(post)
+    }
+
+    pub fn download(
+        &self,
+        key: &str,
+    ) -> Result<impl Future<Output = Result<Reply>> + Send + use<>> {
+        let request = self.facade.download(self.downloadable(key)?);
+        Ok(async move {
+            let saved = request.await.map_err(|e| Error::from(&e))?;
+            Ok(Reply::Downloaded {
+                post: (&saved.id).into(),
+                file: (&saved.file).into(),
+            })
+        })
+    }
+
+    fn job(&self, id: &str) -> Result<JobId> {
+        id.parse::<usize>()
+            .ok()
+            .filter(|n| n.to_string() == id)
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| self.jobs.borrow().get(i).map(|job| job.id))
+            .ok_or(Error::UnknownJob)
+    }
+
+    pub fn execute(&mut self, command: Command) -> Result<Reply> {
+        match command {
+            Command::Open { site } => {
+                let provider = (self.provider)(&site)?;
+                self.reset();
+                self.facade.open_site(provider);
+                Ok(self.context())
+            }
+            Command::Close => {
+                self.reset();
+                self.facade.close_site();
+                Ok(self.context())
+            }
+            Command::Ratings => Ok(self.context()),
+            Command::SetRatings { ratings } => {
+                let ratings = ratings.try_into()?;
+                self.reset();
+                self.ratings = ratings;
+                Ok(self.context())
+            }
+            Command::Suggest {
+                revision,
+                prefix,
+                limit,
+            } => {
+                let events = self.events.clone().ok_or(Error::Stale)?;
+                self.suggestions = None;
+                let site = self.site()?;
+                site.set_input(&prefix, limit);
+                self.suggestions = Some(subscribe(site.suggestions(), events, move |state| {
+                    Some(Event::Suggestions {
+                        revision,
+                        state: state.into(),
+                    })
+                }));
+                Ok(Reply::Done)
+            }
+            Command::Visible {
+                revision,
+                selections,
+            } => {
+                self.visible(revision, selections)?;
+                Ok(Reply::Done)
+            }
+            Command::Enqueue { selection } => {
+                let id = self.facade.enqueue(self.downloadable(&selection)?);
+                let index = self
+                    .jobs
+                    .borrow()
+                    .iter()
+                    .position(|j| j.id == id)
+                    .ok_or(Error::UnknownJob)?;
+                Ok(Reply::Job {
+                    job_id: (index + 1).to_string(),
+                })
+            }
+            Command::Jobs => Ok(Reply::Jobs {
+                jobs: dto::jobs(&self.jobs.borrow()),
+            }),
+            Command::Cancel { job_id } => {
+                let status = match self.facade.cancel(self.job(&job_id)?) {
+                    CancelResult::Requested => "requested",
+                    CancelResult::TooLate => "too_late",
+                    CancelResult::UnknownJob => return Err(Error::UnknownJob),
+                };
+                Ok(Reply::Cancel { status })
+            }
+            Command::Retry { job_id } => {
+                self.facade.retry(self.job(&job_id)?)?;
+                Ok(Reply::Job { job_id })
+            }
+            Command::Disconnect => {
+                self.reset();
+                self.facade.close_site();
+                self.events = None;
+                self.queue = None;
+                Ok(Reply::Done)
+            }
+            Command::Search { .. } | Command::Download { .. } => {
+                unreachable!("handled asynchronously")
+            }
+        }
+    }
+}
