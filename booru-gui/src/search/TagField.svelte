@@ -1,0 +1,203 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { resolveKey } from '../actions/keyboard';
+  import type { Suggestions } from '../bridge/types';
+  import { text } from '../text/search';
+  import { en } from '../text/en';
+  import { bridgeErrors } from '../text/bridge';
+  import { token, complete, splitTags } from './tags';
+
+  let {
+    disabled,
+    suggestions,
+    suggest,
+    submit,
+  }: {
+    disabled: boolean;
+    suggestions?: Suggestions;
+    suggest: (prefix: string) => void;
+    submit: (tags: string[]) => void;
+  } = $props();
+  let input: HTMLInputElement;
+  let value = $state('');
+  let active = $state(-1);
+  let prefix = $state('');
+  let items = $derived(prefix && suggestions?.status === 'ready' ? suggestions.items : []);
+
+  function sync() {
+    const next = token(input.value, input.selectionStart ?? 0).prefix;
+    if (next === prefix) return;
+    prefix = next;
+    active = -1;
+    suggest(next);
+  }
+  function dismiss() {
+    if (prefix) suggest('');
+    prefix = '';
+    active = -1;
+  }
+  function search() {
+    dismiss();
+    submit(splitTags(value));
+  }
+  async function accept(index: number) {
+    const item = items[index];
+    if (!item) return;
+    const result = complete(value, input.selectionStart ?? 0, item.name);
+    value = result.value;
+    dismiss();
+    await tick();
+    input.focus();
+    input.setSelectionRange(result.caret, result.caret);
+  }
+  function key(event: KeyboardEvent) {
+    const action = resolveKey(event, true, 'tags');
+    if (!action) return;
+    if (action === 'tags.submit') {
+      event.preventDefault();
+      if (active >= 0 && items[active]) void accept(active);
+      else search();
+      return;
+    }
+    if (!items.length) return;
+    event.preventDefault();
+    if (action === 'tags.dismiss') dismiss();
+    else if (action === 'tags.accept') void accept(Math.max(0, active));
+    else {
+      const next = action === 'tags.next';
+      active =
+        active < 0
+          ? next
+            ? 0
+            : items.length - 1
+          : (active + (next ? 1 : -1) + items.length) % items.length;
+      void tick().then(() =>
+        document.getElementById('tag-' + active)?.scrollIntoView({ block: 'nearest' }),
+      );
+    }
+  }
+</script>
+
+<div class="field">
+  <label for="query">{text.tags}</label>
+  <div class="entry">
+    <input
+      id="query"
+      type="text"
+      bind:this={input}
+      bind:value
+      {disabled}
+      autocomplete="off"
+      spellcheck="false"
+      placeholder={text.placeholder}
+      role="combobox"
+      aria-controls="suggestions"
+      aria-expanded={items.length > 0}
+      aria-autocomplete="list"
+      aria-activedescendant={active >= 0 ? 'tag-' + active : undefined}
+      oninput={sync}
+      onclick={sync}
+      onkeyup={(event) => {
+        if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) sync();
+      }}
+      onkeydown={key}
+      onblur={dismiss}
+    />
+    {#if items.length}
+      <div id="suggestions" role="listbox" aria-label={text.suggestions}>
+        {#each items as item, index}
+          <button
+            type="button"
+            id={'tag-' + index}
+            role="option"
+            aria-selected={active === index}
+            tabindex="-1"
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => accept(index)}
+          >
+            <span>{item.name}</span>
+            {#if item.post_count !== null}<small>{item.post_count}</small>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+  {#if prefix && suggestions?.status === 'failed'}
+    <small role="alert">{bridgeErrors[suggestions.error.code]}</small>
+  {:else}<small>{text.hint}</small>{/if}
+  <button class="primary" {disabled} onclick={search}>
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      aria-hidden="true"
+    >
+      <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+    </svg>
+    {en.submit}
+  </button>
+</div>
+
+<style>
+  .field {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+  .entry {
+    position: relative;
+  }
+  [role='listbox'] {
+    position: absolute;
+    inset: calc(100% + 4px) 0 auto;
+    z-index: 2;
+    max-height: min(38vh, 320px);
+    overflow: auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  button[role='option'] {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 8px;
+    gap: 8px;
+    justify-content: space-between;
+    border: 0;
+    text-align: left;
+    border-radius: 0;
+    background: var(--surface);
+  }
+  button[aria-selected='true'],
+  button[role='option']:hover {
+    background: var(--surface-active);
+  }
+  span {
+    overflow-wrap: anywhere;
+  }
+  small {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  small[role='alert'] {
+    color: var(--error);
+  }
+  .primary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 4px;
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--canvas);
+    font-weight: 600;
+  }
+  .primary:hover {
+    filter: brightness(1.09);
+  }
+</style>
