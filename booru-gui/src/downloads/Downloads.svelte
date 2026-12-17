@@ -62,7 +62,7 @@
           <JobStatus {api} {job} blocked={!active(job) && pending.has(key(job))} />
         </li>
       {:else}
-        <li>{labels.empty}</li>
+        <li class="empty">{labels.empty}</li>
       {/each}
     </ul>
   </div>
@@ -119,6 +119,10 @@
     list-style: none;
     padding: 0;
     margin: 0;
+  }
+  li.empty {
+    display: block;
+    color: var(--muted);
   }
   li {
     border-top: 1px solid var(--border);

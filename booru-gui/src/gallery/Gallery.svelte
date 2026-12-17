@@ -188,7 +188,7 @@
     display: grid;
     place-items: center;
   }
-  article .tile {
+  .viewport article button.tile {
     display: grid;
     place-items: center;
     position: absolute;

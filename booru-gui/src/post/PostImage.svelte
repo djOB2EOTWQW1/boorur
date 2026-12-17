@@ -14,7 +14,8 @@
     message,
     sample,
   }: { api: Client; post: SearchPost; message?: string; sample?: string } = $props();
-  let loaded = $state(false);
+  let decoded = $state<string>();
+  const loaded = $derived(!!sample && sample === decoded);
 </script>
 
 <div class="art">
@@ -26,9 +27,10 @@
       class="sample"
       class:hidden={!loaded}
       src={sample}
+      draggable="false"
       alt=""
-      onload={() => (loaded = true)}
-      onerror={() => (loaded = false)}
+      onload={(event) => (decoded = event.currentTarget.getAttribute('src') ?? undefined)}
+      onerror={() => (decoded = undefined)}
       use:revoke
     />
   {/if}

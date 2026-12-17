@@ -331,11 +331,13 @@ impl Session {
         let events = self.events.clone().ok_or(Error::Stale)?;
         let previews = self.previews.clone();
         self.site()?;
-        let generation = previews
-            .lock()
-            .unwrap()
-            .replace(selections.iter().zip(&posts));
-        let change = previews.lock().unwrap().select(focus.clone());
+        // Change focus before replacing visibility. Otherwise eviction can clear
+        // the old key before we notice that its in-flight request needs aborting.
+        let (generation, change) = {
+            let mut registry = previews.lock().unwrap();
+            let change = registry.select(focus.clone());
+            (registry.replace(selections.iter().zip(&posts)), change)
+        };
         if let Some(version) = change {
             self.sample = None;
             if let Some(selection) = focus
@@ -541,5 +543,43 @@ impl Session {
                 unreachable!("handled asynchronously")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::offline;
+
+    #[tokio::test]
+    async fn leaving_the_viewport_releases_the_sample_task() {
+        let mut s = offline::start(Previews::default()).unwrap();
+        s.connect(Channel::new(|_| Ok(())));
+        s.execute(Command::Open {
+            site: "yande.re".into(),
+        })
+        .unwrap();
+        let context = s.context.to_string();
+        let page = s
+            .search(
+                &context,
+                1,
+                vec![],
+                PageRequest {
+                    number: 1.try_into().unwrap(),
+                    size: 50.try_into().unwrap(),
+                },
+            )
+            .unwrap()
+            .await;
+        let Reply::Page { posts, .. } = s.finish(&context, 1, page).unwrap() else {
+            panic!()
+        };
+        let key = posts[0].selection.clone();
+        s.visible(1, vec![key.clone()], Some(key)).unwrap();
+        let task = s.sample.as_ref().unwrap().0.abort_handle();
+        s.visible(2, vec![], None).unwrap();
+        tokio::task::yield_now().await;
+        assert!(task.is_finished());
     }
 }

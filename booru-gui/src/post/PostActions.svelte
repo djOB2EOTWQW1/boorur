@@ -4,7 +4,7 @@
   import { labels } from '../text/downloads';
   import { bridgeErrors } from '../text/bridge';
   import { describe } from '../text/search';
-  import { forPost } from '../downloads/jobs';
+  import { active, forPost } from '../downloads/jobs';
   import JobStatus from '../downloads/JobStatus.svelte';
   let { api, post, jobs }: { api: Client; post: SearchPost; jobs: Job[] } = $props();
   const job = $derived(forPost(jobs, post.post));
@@ -28,7 +28,7 @@
 <div class="actions">
   {#if !post.has_original}
     <small>{bridgeErrors.missing_original_url}</small>
-  {:else if !job || job.state.status === 'succeeded'}
+  {:else if !job || job.state.status === 'succeeded' || (!active(job) && !job.saved_file)}
     <button
       class="primary"
       disabled={busy || (!!submitted && !jobs.some((j) => j.job_id === submitted))}
@@ -45,7 +45,7 @@
       >
         <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
       </svg>
-      {job ? labels.again : labels.download}
+      {job?.state.status === 'succeeded' ? labels.again : labels.download}
     </button>
   {/if}
   {#if job}{#key job.job_id}<JobStatus {api} {job} />{/key}{/if}

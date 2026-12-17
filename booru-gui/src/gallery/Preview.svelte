@@ -22,6 +22,7 @@
   <span>{message ?? text.broken}</span>
 {:else}
   <img
+    draggable="false"
     use:bind
     alt={text.post(post.post.number, post.rating)}
     onload={(event) => {
