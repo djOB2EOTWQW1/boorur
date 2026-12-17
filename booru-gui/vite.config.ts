@@ -17,6 +17,9 @@ export default defineConfig(({ mode }) => {
       headers: { 'Content-Security-Policy': config.app.security.devCsp },
       watch: { ignored: ['**/src-tauri/**'] },
     },
-    build: { target: 'safari16.4', outDir: bench ? 'dist-' + mode : 'dist' },
+    build: {
+      target: 'safari16.4',
+      outDir: bench || mode === 'packaging' ? 'dist-' + mode : 'dist',
+    },
   };
 });

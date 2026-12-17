@@ -10,13 +10,19 @@
 </svelte:head>
 
 <main>
-  <h1>
-    <svg viewBox="0 0 44 44" aria-hidden="true">
-      <path fill="currentColor" d="M0 0h18v18H0zM26 0h18v18H26zM0 26h18v18H0z" />
-      <circle cx="35" cy="35" r="9" fill="var(--text)" />
-    </svg>
-    {en.title}
-  </h1>
+  {#if import.meta.env.MODE === 'packaging'}
+    {#await import('./Packaging.svelte') then { default: Packaging }}
+      <Packaging />
+    {/await}
+  {:else}
+    <h1>
+      <svg viewBox="0 0 44 44" aria-hidden="true">
+        <path fill="currentColor" d="M0 0h18v18H0zM26 0h18v18H26zM0 26h18v18H0z" />
+        <circle cx="35" cy="35" r="9" fill="var(--text)" />
+      </svg>
+      {en.title}
+    </h1>
+  {/if}
   <footer>
     {#if error}<span role="alert">{error}</span>{/if}
     <kbd>{fullscreen.defaultBinding}</kbd>
