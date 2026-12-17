@@ -24,6 +24,7 @@ export type BridgeError =
         | 'provider_failed'
         | 'missing_original_url'
         | 'original_failed'
+        | 'invalid_folder'
         | 'file_failed'
         | 'cancelled'
         | 'download_failed'
@@ -72,7 +73,10 @@ export type Job = {
     | { status: 'waiting_retry'; retry_after_ms: number };
 };
 
+export type Folder = { path: string | null; is_default: boolean };
 export type Update =
+  | { kind: 'sample'; revision: number; selection: string; uri: string }
+  | { kind: 'confirm_quit' }
   | { kind: 'queue'; jobs: Job[] }
   | { kind: 'suggestions'; revision: number; state: Suggestions }
   | { kind: 'thumbnails'; revision: number; cards: Card[] };
@@ -86,7 +90,11 @@ type Operations = {
   suggest: [{ revision: number; prefix: string; limit?: number }, null];
   search: [{ context: string; revision: number; tags: string[]; page: number; size: number }, Page];
   load_more: [{ context: string; revision: number; after: number }, Page];
-  visible: [{ revision: number; selections: string[] }, null];
+  visible: [{ revision: number; selections: string[]; focus?: string }, null];
+  folder: [{}, Folder];
+  select_folder: [{}, Folder];
+  default_folder: [{}, Folder];
+  cancel_and_quit: [{}, null];
   download: [{ selection: string }, { post: PostId; file: SavedFile }];
   enqueue: [{ selection: string }, { job_id: string }];
   jobs: [{}, { jobs: Job[] }];

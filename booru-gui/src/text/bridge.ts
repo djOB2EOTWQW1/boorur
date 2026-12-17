@@ -17,6 +17,7 @@ export const bridgeErrors = {
   provider_failed: 'The site could not complete the request.',
   missing_original_url: 'No original file is available.',
   original_failed: 'Could not retrieve the original file.',
+  invalid_folder: 'Choose a local folder with a valid UTF-8 path.',
   file_failed: 'Could not save the file.',
   metadata_failed: 'The file was saved, but its metadata could not be recorded.',
   cancelled: 'Download cancelled.',

@@ -1,8 +1,8 @@
 export const gap = 12;
 
-const capacity = 128;
+export const galleryCapacity = (focused: boolean) => (focused ? 126 : 128);
 
-export function geometry(container: number, viewportHeight = 0) {
+export function geometry(container: number, viewportHeight = 0, capacity = 128) {
   // Reserve one partially visible card per lane. On large displays prefer
   // wider columns so even 16:9 thumbnails normally fill their entire slot.
   let columns = Math.min(capacity / 2, Math.max(1, Math.floor((container + gap) / (180 + gap))));
@@ -20,7 +20,7 @@ export function geometry(container: number, viewportHeight = 0) {
 
 type Bounds = { start: number; end: number };
 type Item = Bounds & { index: number };
-export function visible<T extends Item>(items: T[], top: number, height: number) {
+export function visible<T extends Item>(items: T[], top: number, height: number, capacity = 128) {
   return items.filter((item) => item.end > top && item.start < top + height).slice(0, capacity);
 }
 

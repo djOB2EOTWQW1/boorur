@@ -33,12 +33,19 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
   let searches = 0,
     suggestions = 0,
     viewport = 0;
+  let focused: string | undefined;
+  let focusRevision = 0;
   let closed = false;
   let pending = Promise.resolve();
 
   const events = new Channel<Update>();
   events.onmessage = (event) => {
     if (closed) return;
+    if (
+      event.kind === 'sample' &&
+      (event.selection !== focused || event.revision !== focusRevision)
+    )
+      return;
     if (event.kind === 'suggestions' && event.revision !== suggestions) return;
     if (event.kind === 'thumbnails') {
       if (event.revision !== viewport) return;
@@ -70,6 +77,7 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     ++searches;
     ++suggestions;
     ++viewport;
+    focused = undefined;
     previews.update([]);
     onUpdate({ kind: 'reset' });
   }
@@ -107,6 +115,7 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
       if (revision !== searches) throw stale();
       continuation = result.has_next ? revision : 0;
       ++viewport;
+      focused = undefined;
       previews.update([]);
       return result;
     },
@@ -128,10 +137,14 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
         throw error;
       }
     },
-    visible(selections: string[]) {
+    visible(selections: string[], focus?: string) {
       const revision = ++viewport;
+      if (focused !== focus) {
+        focused = focus;
+        focusRevision = revision;
+      }
       previews.retain(new Set(selections));
-      return order(() => send({ op: 'visible', revision, selections }));
+      return order(() => send({ op: 'visible', revision, selections, focus }));
     },
     async download(selection: string) {
       await pending;
@@ -139,6 +152,10 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
       return send({ op: 'download', selection });
     },
     enqueue: (selection: string) => order(() => send({ op: 'enqueue', selection })),
+    folder: () => order(() => send({ op: 'folder' })),
+    selectFolder: () => order(() => send({ op: 'select_folder' })),
+    defaultFolder: () => order(() => send({ op: 'default_folder' })),
+    cancelAndQuit: () => order(() => send({ op: 'cancel_and_quit' })),
     jobs: () => order(async () => (await send({ op: 'jobs' })).jobs),
     cancel: (job_id: string) => order(() => send({ op: 'cancel', job_id })),
     retry: (job_id: string) => order(() => send({ op: 'retry', job_id })),

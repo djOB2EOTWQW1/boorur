@@ -170,3 +170,25 @@ it('appends without clearing visible previews and retries from the last successf
   await api.search(['sky'], 1, 50);
   expect(el.getAttribute('src')).toBeNull();
 });
+
+it('accepts samples across scroll, never after closing and reopening a post', async () => {
+  const receive = vi.fn();
+  const api = await connect(receive);
+  await api.visible(['a'], 'a');
+  await api.visible(['b', 'a'], 'a');
+  const sample: Update = {
+    kind: 'sample',
+    revision: 1,
+    selection: 'a',
+    uri: 'booru-preview://localhost/one',
+  };
+  emit(sample);
+  expect(receive).toHaveBeenCalledWith(sample);
+  await api.visible(['a']);
+  await api.visible(['a'], 'a');
+  receive.mockClear();
+  emit(sample);
+  expect(receive).not.toHaveBeenCalled();
+  emit({ ...sample, revision: 4 });
+  expect(receive).toHaveBeenCalledOnce();
+});

@@ -61,3 +61,9 @@ it.each([
     ).toBeLessThanOrEqual(128);
   },
 );
+
+it('allows space for a pinned preview and a sample for very wide images', () => {
+  const layout = geometry(380, 1000, 126);
+  const height = layout.height(200, 1);
+  expect(layout.columns * (Math.ceil(1000 / (height + 12)) + 1)).toBeLessThanOrEqual(126);
+});
