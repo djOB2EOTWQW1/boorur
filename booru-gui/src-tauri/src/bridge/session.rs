@@ -97,6 +97,9 @@ pub struct Session {
     suggestions: Option<Subscription>,
     thumbnails: Option<Subscription>,
     jobs: watch::Receiver<Vec<DownloadJob>>,
+    // The session owns cleanup, independently of any tasks that still hold media adapters.
+    #[cfg(any(test, feature = "bridge-offline"))]
+    pub(super) offline_root: Option<tempfile::TempDir>,
 }
 
 impl Session {
@@ -123,6 +126,8 @@ impl Session {
             suggestions: None,
             thumbnails: None,
             jobs,
+            #[cfg(any(test, feature = "bridge-offline"))]
+            offline_root: None,
         }
     }
 

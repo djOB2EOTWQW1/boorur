@@ -13,21 +13,31 @@ use offline::start;
 #[cfg(not(feature = "bridge-offline"))]
 use session::online as start;
 use session::{Previews, Session};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow, ipc::Channel};
 use tokio::sync::OnceCell;
 
 #[derive(Default)]
 struct Bridge {
-    session: OnceCell<Mutex<Session>>,
+    session: OnceCell<Mutex<Option<Session>>>,
     previews: Previews,
 }
 
 impl Bridge {
-    fn current(&self, client: &str) -> Result<MutexGuard<'_, Session>> {
-        let session = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+    // Restrict the lock to synchronous state transitions, even for long requests.
+    fn with_client<T>(&self, client: &str, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+        let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+        let session = guard.as_mut().ok_or(Error::Stale)?;
         session.check_client(client)?;
-        Ok(session)
+        f(session)
+    }
+
+    fn shutdown(&self) {
+        if let Some(session) = self.session.get() {
+            let retired = session.lock().unwrap().take();
+            drop(retired);
+        }
+        self.previews.lock().unwrap().replace(std::iter::empty());
     }
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
@@ -39,20 +49,17 @@ impl Bridge {
                 page,
                 size,
             } => {
-                let request = self.current(client)?.search(
-                    &context,
-                    revision,
-                    tags,
-                    PageRequest { number: page, size },
-                )?;
+                let request = self.with_client(client, |s| {
+                    s.search(&context, revision, tags, PageRequest { number: page, size })
+                })?;
                 let result = request.await;
-                self.current(client)?.finish(&context, revision, result)
+                self.with_client(client, |s| s.finish(&context, revision, result))
             }
             Command::Download { selection } => {
-                let request = self.current(client)?.download(&selection)?;
+                let request = self.with_client(client, |s| s.download(&selection))?;
                 request.await
             }
-            other => self.current(client)?.execute(other),
+            other => self.with_client(client, |s| s.execute(other)),
         }
     }
 }
@@ -73,10 +80,15 @@ async fn bridge_connect(
             let session = tokio::task::spawn_blocking(move || start(previews))
                 .await
                 .map_err(|_| Error::Unavailable)??;
-            Ok::<_, Error>(Mutex::new(session))
+            Ok::<_, Error>(Mutex::new(Some(session)))
         })
         .await?;
-    Ok(session.lock().unwrap().connect(events))
+    Ok(session
+        .lock()
+        .unwrap()
+        .as_mut()
+        .ok_or(Error::Stale)?
+        .connect(events))
 }
 
 #[tauri::command]
@@ -96,6 +108,11 @@ async fn bridge_call(
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .manage(Bridge::default())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<Bridge>().shutdown();
+            }
+        })
         .register_uri_scheme_protocol("booru-preview", |ctx, request| {
             let bridge = ctx.app_handle().state::<Bridge>();
             bridge

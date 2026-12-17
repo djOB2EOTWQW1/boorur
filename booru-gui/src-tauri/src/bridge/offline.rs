@@ -76,9 +76,7 @@ fn provider(name: &str) -> Result<Arc<dyn Provider>> {
     Ok(Arc::new(provider))
 }
 
-struct Media {
-    _root: tempfile::TempDir,
-}
+struct Media;
 
 #[async_trait]
 impl ThumbnailSource for Media {
@@ -112,22 +110,21 @@ impl OriginalSource for Media {
 }
 
 pub fn start(previews: Previews) -> Result<Session> {
-    let root = tempfile::tempdir().map_err(|_| Error::Unavailable)?;
+    let root = tempfile::Builder::new()
+        .prefix("boorur-bridge-")
+        .tempdir()
+        .map_err(|_| Error::Unavailable)?;
     let dir = root.path();
     let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
     let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
-    let media = Arc::new(Media { _root: root });
+    let media = Arc::new(Media);
     let facade = AppFacade::new(
         media.clone(),
         Arc::new(DiskThumbnailCache::new(cache)),
         media,
         Arc::new(DiskDownloadStore::from_paths(&paths)),
     );
-    Ok(Session::new(
-        facade,
-        RatingSelection::Default,
-        true,
-        previews,
-        provider,
-    ))
+    let mut session = Session::new(facade, RatingSelection::Default, true, previews, provider);
+    session.offline_root = Some(root);
+    Ok(session)
 }

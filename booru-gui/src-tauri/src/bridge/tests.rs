@@ -22,7 +22,7 @@ impl Client {
             let _ = tx.send(serde_json::from_str(&body).unwrap());
             Ok(())
         }));
-        assert!(bridge.session.set(Mutex::new(session)).is_ok());
+        assert!(bridge.session.set(Mutex::new(Some(session))).is_ok());
         Self { bridge, events, id }
     }
     async fn call(&self, cmd: Value) -> Result<Value> {
@@ -140,30 +140,24 @@ async fn stale_search_success_and_failure_cannot_replace_the_latest_page() {
     };
     let pending = c
         .bridge
-        .current(&c.id)
-        .unwrap()
-        .search(ctx, 1, vec![], request)
+        .with_client(&c.id, |s| s.search(ctx, 1, vec![], request))
         .unwrap();
     let latest = c.page(&context, 2).await;
     let result = pending.await;
     assert!(matches!(
-        c.bridge.current(&c.id).unwrap().finish(ctx, 1, result),
+        c.bridge.with_client(&c.id, |s| s.finish(ctx, 1, result)),
         Err(Error::Stale)
     ));
     let uri = c.ready(&latest["posts"][0]["selection"], 1).await;
     let pending = c
         .bridge
-        .current(&c.id)
-        .unwrap()
-        .search(ctx, 3, vec![], request)
+        .with_client(&c.id, |s| s.search(ctx, 3, vec![], request))
         .unwrap();
     c.open().await;
     drop(pending);
     assert!(matches!(
         c.bridge
-            .current(&c.id)
-            .unwrap()
-            .finish(ctx, 3, Err(Error::Transport)),
+            .with_client(&c.id, |s| s.finish(ctx, 3, Err(Error::Transport))),
         Err(Error::Stale)
     ));
     assert_eq!(c.status(&uri), 404);
@@ -260,4 +254,42 @@ async fn single_download_reports_the_published_file_and_handles_missing_links() 
     let bytes = std::fs::read(reply["file"]["path"].as_str().unwrap()).unwrap();
     assert_eq!(bytes, include_bytes!("../../icons/icon.png"));
     assert_eq!(reply["file"]["bytes_written"], bytes.len().to_string());
+}
+
+#[tokio::test]
+async fn closing_main_releases_the_offline_store_and_revokes_the_last_uri() {
+    let mut c = Client::new();
+    let page = c.page(&c.open().await, 1).await;
+    let selection = &page["posts"][0]["selection"];
+    let uri = c.ready(selection, 1).await;
+    let saved = c
+        .call(json!({"op":"download","selection":selection}))
+        .await
+        .unwrap();
+    let file = std::path::Path::new(saved["file"]["path"].as_str().unwrap());
+    assert!(file.is_file());
+    c.bridge.shutdown();
+    assert!(!file.exists());
+    assert_eq!(c.status(&uri), 404);
+    assert!(matches!(
+        c.call(json!({"op":"jobs"})).await,
+        Err(Error::Stale)
+    ));
+}
+
+#[test]
+fn metadata_failure_exposes_the_publication_without_internal_diagnostics() {
+    let error = booru_core::DownloadError::Metadata {
+        file: booru_core::SavedFile {
+            path: "test.png".into(),
+            bytes_written: u64::MAX,
+        },
+        source: "backend detail".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(Error::from(&error)).unwrap(),
+        json!({
+            "code":"metadata_failed","saved_file":{"path":"test.png","bytes_written":u64::MAX.to_string()}
+        })
+    );
 }
