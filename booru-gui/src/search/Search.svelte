@@ -1,15 +1,64 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { connect, type Client } from '../bridge/client';
-  import type { Ratings, Site, Suggestions } from '../bridge/types';
-  import { fullscreen } from '../actions/registry';
+  import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
+  import { fullscreen, panelActions } from '../actions/registry';
   import { en } from '../text/en';
   import { bridgeErrors } from '../text/bridge';
   import { describe, labels, sites, text } from '../text/search';
   import { Feed, initial, type Snapshot } from './feed';
-  import { available, selected, toggle } from './tags';
+  import { available, selected as selectedRatings, toggle } from './tags';
   import TagField from './TagField.svelte';
   import Gallery from '../gallery/Gallery.svelte';
+
+  import { labels as dl } from '../text/downloads';
+  import { active } from '../downloads/jobs';
+  import Downloads from '../downloads/Downloads.svelte';
+  import PostPanel from '../post/PostPanel.svelte';
+
+  let jobs = $state.raw<Job[]>([]);
+  let selected = $state.raw<SearchPost>();
+  let sample = $state<string>();
+  let downloads = $state(false);
+  let preferred = $state(380);
+  let space = $state(0);
+  let quit: HTMLDialogElement;
+  let quitError = $state('');
+  let quitting = $state(false);
+  let nav: HTMLButtonElement;
+  const count = $derived(jobs.filter(active).length);
+
+  function choose(index?: number) {
+    const target = index === undefined ? undefined : view.posts[index];
+    if (target?.selection !== selected?.selection) sample = undefined;
+    selected = target;
+  }
+
+  function showQueue(show: boolean) {
+    downloads = show;
+    sample = undefined;
+    if (!show) void tick().then(() => nav.focus());
+  }
+  function dismiss(event: KeyboardEvent) {
+    if (
+      event.key !== panelActions.dismiss ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      quit?.open
+    )
+      return;
+    if (downloads) showQueue(false);
+    else choose();
+  }
+  async function stop() {
+    quitting = true;
+    try {
+      await api?.cancelAndQuit();
+    } catch (e) {
+      quitting = false;
+      quitError = describe(e);
+    }
+  }
 
   let api = $state.raw<Client>();
   let feed = $state.raw<Feed>();
@@ -27,6 +76,7 @@
   const choices = $derived(available(site));
 
   function search(query: string[]) {
+    choose();
     tags = query;
     messages = new Map();
     cacheWarning = false;
@@ -42,7 +92,13 @@
       if (!api) {
         const client = await connect((event) => {
           if (disposed) return;
-          if (event.kind === 'reset') {
+          if (event.kind === 'queue') jobs = event.jobs;
+          else if (event.kind === 'sample') {
+            if (!downloads && event.selection === selected?.selection) sample = event.uri;
+          } else if (event.kind === 'confirm_quit') {
+            if (!quit.open) quit.showModal();
+          } else if (event.kind === 'reset') {
+            choose();
             feed?.reset();
             suggestions = undefined;
             messages = new Map();
@@ -90,7 +146,8 @@
   });
 </script>
 
-<main class="search">
+<svelte:window onkeydown={dismiss} />
+<main class="search" class:covered={downloads} inert={downloads}>
   <aside>
     <h1>
       <svg viewBox="0 0 44 44" aria-hidden="true">
@@ -124,13 +181,32 @@
         <label class="rating">
           <input
             type="checkbox"
-            checked={selected(policy).includes(rating)}
+            checked={selectedRatings(policy).includes(rating)}
             onchange={() => configure(site, toggle(policy, rating))}
           />
           {labels[rating]}
         </label>
       {/each}
     </fieldset>
+    <button
+      class="download-nav"
+      data-downloads
+      bind:this={nav}
+      disabled={!api}
+      onclick={() => showQueue(true)}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
+      </svg>
+      {dl.downloads}
+      {#if count}<span>{count}</span>{/if}
+    </button>
     <footer>
       <div>
         {text.count(view.posts.length)}
@@ -141,24 +217,97 @@
       <div><kbd>{fullscreen.defaultBinding}</kbd> {text.fullscreen}</div>
     </footer>
   </aside>
-  <section>
-    {#if error}
-      <div class="notice" role="alert">{error}<button onclick={retry}>{text.retry}</button></div>
-    {:else if api && feed}
-      {#key view.generation}
-        <Gallery
-          {api}
-          {feed}
-          {view}
-          {messages}
-          empty={choices.some((r) => selected(policy).includes(r)) ? text.empty : text.none}
-        />
-      {/key}
-    {:else}<div class="notice">{text.loading}</div>{/if}
-  </section>
+  <div class="workspace" bind:clientWidth={space}>
+    <section>
+      {#if error}
+        <div class="notice" role="alert">{error}<button onclick={retry}>{text.retry}</button></div>
+      {:else if api && feed}
+        {#key view.generation}
+          <Gallery
+            {api}
+            {feed}
+            {view}
+            {messages}
+            focus={selected?.selection}
+            {choose}
+            paused={downloads}
+            empty={choices.some((r) => selectedRatings(policy).includes(r))
+              ? text.empty
+              : text.none}
+          />
+        {/key}
+      {:else}<div class="notice">{text.loading}</div>{/if}
+    </section>
+    {#if api && selected}
+      <PostPanel
+        {api}
+        post={selected}
+        {jobs}
+        {space}
+        bind:preferred
+        message={messages.get(selected.selection)}
+        sample={downloads ? undefined : sample}
+        close={() => choose()}
+      />
+    {/if}
+  </div>
 </main>
+{#if downloads && api}
+  <Downloads {api} {jobs} back={() => showQueue(false)} />
+{/if}
+<dialog
+  bind:this={quit}
+  aria-labelledby="confirm"
+  oncancel={(e) => {
+    if (quitting) e.preventDefault();
+  }}
+>
+  <h2 id="confirm">{dl.confirm}</h2>
+  <p>{dl.prompt}</p>
+  <button disabled={quitting} onclick={() => quit.close()}>{dl.keep}</button>
+  <button disabled={quitting} onclick={stop}>{quitting ? dl.finishing : dl.quit}</button>
+  {#if quitError}<div role="alert">{quitError}</div>{/if}
+</dialog>
 
 <style>
+  .covered {
+    visibility: hidden;
+  }
+  .workspace {
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .search .download-nav {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    background: var(--surface-active);
+  }
+  .download-nav svg {
+    width: 18px;
+  }
+  .download-nav span {
+    margin-left: auto;
+    color: var(--accent);
+  }
+  dialog {
+    max-width: 430px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    background: var(--surface);
+    padding: 24px;
+  }
+  dialog h2 {
+    margin: 0;
+  }
+  dialog::backdrop {
+    background: #0009;
+  }
   .search {
     height: 100vh;
     display: grid;
@@ -197,7 +346,9 @@
   }
   .search :global(input[type='text']),
   select,
-  .search :global(button) {
+  .search :global(button),
+  dialog button,
+  :global(.downloads button) {
     color: var(--text);
     background: var(--canvas);
     border: 1px solid var(--border);
@@ -215,14 +366,20 @@
     color: var(--muted);
   }
   .search :global(button),
+  dialog button,
+  :global(.downloads button),
   select,
   input {
     cursor: pointer;
   }
-  .search :global(button:hover:not(:disabled)) {
+  .search :global(button:hover:not(:disabled)),
+  dialog button:hover,
+  :global(.downloads button:hover:not(:disabled)) {
     border-color: var(--accent);
   }
-  .search :global(:disabled) {
+  .search :global(:disabled),
+  dialog button:disabled,
+  :global(.downloads button:disabled) {
     opacity: 0.6;
     cursor: default;
   }
@@ -262,7 +419,6 @@
     height: 16px;
   }
   footer {
-    margin-top: auto;
     border-top: 1px solid var(--border);
     padding-top: 16px;
     display: grid;

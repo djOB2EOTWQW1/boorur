@@ -4,7 +4,7 @@
   import type { Client } from '../bridge/client';
   import type { Feed, Snapshot } from '../search/feed';
   import { describe, text } from '../text/search';
-  import { anchorAt, geometry, gap, nearEnd, position, visible } from './layout';
+  import { galleryCapacity, anchorAt, geometry, gap, nearEnd, position, visible } from './layout';
   import Preview from './Preview.svelte';
 
   let {
@@ -13,13 +13,25 @@
     view,
     messages,
     empty,
-  }: { api: Client; feed: Feed; view: Snapshot; messages: Map<string, string>; empty: string } =
-    $props();
+    focus,
+    choose,
+    paused,
+  }: {
+    api: Client;
+    feed: Feed;
+    view: Snapshot;
+    messages: Map<string, string>;
+    empty: string;
+    focus?: string;
+    choose: (index: number) => void;
+    paused: boolean;
+  } = $props();
   let container: HTMLDivElement;
   let width = $state(0),
     height = $state(0),
     top = $state(0);
-  let layout = $derived(geometry(width, height));
+  const capacity = $derived(galleryCapacity(!!focus));
+  let layout = $derived(geometry(width, height, capacity));
   const dimensions = new Map<number, [number, number]>();
   const grid = createVirtualizer<HTMLDivElement, HTMLElement>({
     count: 0,
@@ -31,7 +43,9 @@
   });
   let items = $derived($grid.getVirtualItems());
   let total = $derived($grid.getTotalSize());
-  let showing = $derived(visible(items, top, height).filter((i) => i.index < view.posts.length));
+  let showing = $derived(
+    visible(items, top, height, capacity).filter((i) => i.index < view.posts.length),
+  );
   let anchor: ReturnType<typeof anchorAt>;
   let restored = 0;
   let frame = 0;
@@ -61,7 +75,7 @@
   }
   const count = $derived(view.posts.length);
   $effect(() => {
-    if (width && height && count) untrack(reflow);
+    if (width && height && capacity && count) untrack(reflow);
   });
   function measured(index: number, w: number, h: number) {
     if (dimensions.has(index)) return;
@@ -78,21 +92,23 @@
   }
   let last = '';
   let visibilityError = $state('');
-  function update(keys: string[]) {
-    const key = keys.join(',');
+  function update(keys: string[], selected?: string) {
+    const key = (selected ?? '') + '|' + keys.join(',');
     if (key === last) return;
     last = key;
     visibilityError = '';
-    void api.visible(keys).catch((error) => {
+    void api.visible(keys, selected).catch((error) => {
       if (last === key) visibilityError = describe(error);
     });
   }
   $effect(() => {
-    const keys = showing.map((i) => view.posts[i.index]!.selection);
-    untrack(() => update(keys));
+    const selected = paused ? undefined : focus;
+    const keys = paused ? [] : showing.map((i) => view.posts[i.index]!.selection);
+    if (selected && !keys.includes(selected)) keys.push(selected);
+    untrack(() => update(keys, selected));
   });
   $effect(() => {
-    if (view.phase === 'ready' && total > 0 && nearEnd(top, height, total))
+    if (!paused && view.phase === 'ready' && total > 0 && nearEnd(top, height, total))
       untrack(() => feed.more());
   });
   onDestroy(() => {
@@ -124,12 +140,19 @@
           item.start +
           'px)'}
       >
-        <Preview
-          {api}
-          {post}
-          message={messages.get(post.selection)}
-          measure={(w, h) => measured(item.index, w, h)}
-        />
+        <button
+          class="tile"
+          aria-label={text.post(post.post.number, post.rating)}
+          aria-pressed={post.selection === focus}
+          onclick={() => choose(item.index)}
+        >
+          <Preview
+            {api}
+            {post}
+            message={messages.get(post.selection)}
+            measure={(w, h) => measured(item.index, w, h)}
+          />
+        </button>
       </article>
     {/each}
   </div>
@@ -164,6 +187,28 @@
     overflow: hidden;
     display: grid;
     place-items: center;
+  }
+  article .tile {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    min-height: 0;
+    background: transparent;
+    border: 0;
+    overflow: hidden;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .tile[aria-pressed='true']::after,
+  .tile:focus-visible::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 3px solid var(--accent);
+    border-radius: var(--radius-md);
   }
   .status {
     color: var(--muted);

@@ -47,3 +47,9 @@ export function indexBindings<T extends Action>(entries: readonly T[]): Readonly
   }
   return bindings;
 }
+
+export const panelActions = {
+  dismiss: 'Escape',
+  wider: 'ArrowLeft',
+  narrower: 'ArrowRight',
+} as const;
