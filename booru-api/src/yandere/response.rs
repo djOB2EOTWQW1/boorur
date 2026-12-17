@@ -9,6 +9,7 @@ struct PostRow {
     id: u64,
     tags: String,
     preview_url: Option<String>,
+    sample_url: Option<String>,
     file_url: Option<String>,
 }
 
@@ -23,6 +24,7 @@ pub(super) fn posts(
             id: row.id,
             tags: row.tags,
             preview_url: row.preview_url,
+            sample_url: row.sample_url,
             file_url: row.file_url,
         })
     })

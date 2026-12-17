@@ -521,3 +521,19 @@ async fn facade_exposes_danbooru_fixture_as_selectable_posts() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn separate_large_file_is_available_for_display() {
+    let mut rows: serde_json::Value =
+        serde_json::from_slice(include_bytes!("fixtures/danbooru/posts.json")).unwrap();
+    rows[0]["large_file_url"] = "https://example.test/large.jpg".into();
+    let result = adapter([ok(SEARCH, &rows.to_string())])
+        .search(&query(&["landscape"]), page(1, 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.posts[0].sample_url(),
+        Some("https://example.test/large.jpg")
+    );
+    assert_eq!(result.posts[1].sample_url(), None);
+}

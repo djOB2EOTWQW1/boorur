@@ -50,6 +50,7 @@ pub(crate) struct PostFields {
     pub id: u64,
     pub tags: String,
     pub preview_url: Option<String>,
+    pub sample_url: Option<String>,
     pub file_url: Option<String>,
 }
 
@@ -99,13 +100,10 @@ pub(crate) fn posts(
             site: site.clone(),
             number: fields.id,
         };
-        page.posts.push(Post::new(
-            id,
-            tags,
-            rating,
-            fields.preview_url,
-            fields.file_url,
-        ));
+        page.posts.push(
+            Post::new(id, tags, rating, fields.preview_url, fields.file_url)
+                .with_sample(fields.sample_url),
+        );
     }
     Ok(page)
 }

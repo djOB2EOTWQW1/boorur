@@ -399,3 +399,18 @@ async fn facade_exposes_yandere_fixture_as_selectable_posts() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn separate_sample_is_available_for_display() {
+    let mut rows: Value = serde_json::from_slice(POSTS).unwrap();
+    rows[0]["sample_url"] = "https://example.test/sample.jpg".into();
+    let result = replay(POST_URL, rows.to_string().into_bytes())
+        .search(&search(), page(1, 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.posts[0].sample_url(),
+        Some("https://example.test/sample.jpg")
+    );
+    assert_eq!(result.posts[1].sample_url(), None);
+}

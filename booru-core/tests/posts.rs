@@ -51,3 +51,21 @@ fn blank_media_links_are_unavailable() {
         Err(DownloadUnavailable::MissingOriginalUrl)
     );
 }
+
+#[test]
+fn sample_must_be_separate_from_preview_and_original() {
+    let p = Post::new(
+        id("test"),
+        vec![],
+        Rating::General,
+        Some("small".into()),
+        Some("full".into()),
+    );
+    for url in ["small", "full", " ", " full "] {
+        assert_eq!(p.clone().with_sample(Some(url.into())).sample_url(), None);
+    }
+    assert_eq!(
+        p.with_sample(Some("large".into())).sample_url(),
+        Some("large")
+    );
+}
