@@ -186,7 +186,7 @@
   small[role='alert'] {
     color: var(--error);
   }
-  .primary {
+  .field .primary {
     display: flex;
     align-items: center;
     justify-content: center;
