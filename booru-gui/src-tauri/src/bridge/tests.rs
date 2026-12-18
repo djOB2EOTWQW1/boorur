@@ -473,3 +473,79 @@ async fn directory_and_quit_are_managed_by_rust() {
         "cancelled"
     );
 }
+
+#[tokio::test]
+async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
+    use booru_core::{PostId, Rating, SiteId};
+    use booru_storage::{AppPaths, MetadataStore};
+
+    let mut c = Client::new();
+    let root = c
+        .bridge
+        .with_client(&c.id, |s| {
+            Ok(s.offline_root.as_ref().unwrap().path().to_owned())
+        })
+        .unwrap();
+    let paths = AppPaths::new(root.join("config"), root.join("data"), root.join("cache"));
+    let sites = [("yande.re", Rating::Safe), ("danbooru", Rating::General)];
+    for (site, _) in sites {
+        let open = c.call(json!({"op":"open","site":site})).await.unwrap();
+        let context = &open["context"];
+        c.call(json!({
+            "op":"search","context":context,"revision":1,"tags":["sky"],"page":1,"size":50
+        }))
+        .await
+        .unwrap();
+        let more = c
+            .call(json!({
+                "op":"load_more","context":context,"after":1,"revision":2
+            }))
+            .await
+            .unwrap();
+        // The second page overlaps at #50. #55 has an original but no sample.
+        let post = &more["posts"][4];
+        assert_eq!(post["post"], json!({"site":site,"number":"55"}));
+        c.call(json!({"op":"enqueue","selection":post["selection"]}))
+            .await
+            .unwrap();
+    }
+
+    let done = c
+        .event(|e| {
+            e["jobs"].as_array().is_some_and(|jobs| {
+                jobs.len() == 2 && jobs.iter().all(|j| j["state"]["status"] == "succeeded")
+            })
+        })
+        .await;
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let expected = include_bytes!("samples/large-landscape.webp");
+    for (site, rating) in sites {
+        let jobs = done["jobs"].as_array().unwrap();
+        let job = jobs.iter().find(|j| j["post"]["site"] == site).unwrap();
+        assert_eq!(job["post"]["number"], "55");
+        let file = paths.downloads_dir().join(format!("post-{site}-55.webp"));
+        assert_eq!(job["saved_file"]["path"], json!(file));
+        assert_eq!(
+            job["saved_file"]["bytes_written"],
+            expected.len().to_string()
+        );
+        assert_eq!(std::fs::read(file).unwrap(), expected);
+        let id = PostId {
+            site: SiteId::new(site).unwrap(),
+            number: 55,
+        };
+        let saved = store.get_post(&id).unwrap().unwrap();
+        assert_eq!(saved.rating, rating);
+        assert_eq!(
+            saved.tags.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+            [
+                "sky",
+                "clouds",
+                "landscape",
+                "sunset",
+                "mountains",
+                "outdoors"
+            ]
+        );
+    }
+}
