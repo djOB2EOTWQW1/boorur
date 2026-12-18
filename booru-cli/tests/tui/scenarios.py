@@ -132,6 +132,8 @@ def search(root):
         term.resize(24)
         term.send(SITE)
         term.expect("Search | gelbooru")
+        term.send(RATINGS + b"0\r")
+        term.expect("Default (Safe, General)")
         suggest_and_search(term, "gelbooru")
         term.expect("> gelbooru #101 | General | Preview: ready")
         term.send(SITE)
