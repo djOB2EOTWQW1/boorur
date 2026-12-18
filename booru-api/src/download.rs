@@ -68,7 +68,10 @@ impl OriginalSource for HttpOriginalSource {
             .and_then(|name| name.rsplit_once('.'))
             .filter(|(stem, _)| !stem.is_empty())
             .map(|(_, ext)| ext.to_owned());
-        let response = self.client.get(url).send().await.map_err(transport_error)?;
+        let response = crate::media::get(&self.client, url)
+            .send()
+            .await
+            .map_err(transport_error)?;
         if response.status() != StatusCode::OK {
             let status = response.status().as_u16();
             return Err(match crate::response::retry_after(&response) {
@@ -78,6 +81,11 @@ impl OriginalSource for HttpOriginalSource {
                 },
                 None => OriginalError::HttpStatus(status),
             });
+        }
+        if crate::media::is_html(&response) {
+            return Err(OriginalError::Request(
+                "received HTML instead of media".into(),
+            ));
         }
         Ok(Original {
             extension,

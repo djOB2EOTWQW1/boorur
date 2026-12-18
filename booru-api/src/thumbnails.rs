@@ -34,10 +34,18 @@ impl ThumbnailSource for HttpThumbnailSource {
                 "credentials in preview URL".into(),
             ));
         }
-        let mut response = self.client.get(url).send().await.map_err(transport_error)?;
+        let mut response = crate::media::get(&self.client, url)
+            .send()
+            .await
+            .map_err(transport_error)?;
         let status = response.status();
         if !status.is_success() || status == StatusCode::PARTIAL_CONTENT {
             return Err(ThumbnailError::HttpStatus(status.as_u16()));
+        }
+        if crate::media::is_html(&response) {
+            return Err(ThumbnailError::Transport(
+                "received HTML instead of media".into(),
+            ));
         }
         if response
             .content_length()

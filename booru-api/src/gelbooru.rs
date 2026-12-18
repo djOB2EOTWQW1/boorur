@@ -1,0 +1,146 @@
+//! Authenticated Gelbooru DAPI. Media use the separate anonymous sources.
+mod request;
+mod response;
+
+use std::{num::NonZeroU32, time::Duration};
+
+use async_trait::async_trait;
+use booru_core::{
+    PageRequest, PostPage, Provider, ProviderError, Rating, SearchQuery, SiteId, TagSuggestion,
+};
+use reqwest::{Client, Response, Url};
+
+use crate::RatingMappingError;
+
+pub const SITE: &str = "gelbooru";
+const RATINGS: [(Rating, &str); 4] = [
+    (Rating::General, "general"),
+    (Rating::Sensitive, "sensitive"),
+    (Rating::Questionable, "questionable"),
+    (Rating::Explicit, "explicit"),
+];
+
+pub fn map_rating(code: &str) -> Result<Rating, RatingMappingError> {
+    RATINGS
+        .iter()
+        .find(|(_, name)| *name == code)
+        .map(|(r, _)| *r)
+        .ok_or_else(|| RatingMappingError {
+            site: SITE,
+            code: code.to_owned(),
+        })
+}
+
+#[async_trait]
+pub trait GelbooruTransport: Send + Sync {
+    /// The replay boundary only sees public parameters.
+    async fn get_response(&self, url: Url) -> Result<Response, ProviderError>;
+}
+
+pub struct GelbooruSession {
+    client: Client,
+    user_id: String,
+    api_key: String,
+}
+
+fn transport(_: reqwest::Error) -> ProviderError {
+    ProviderError::Transport("Gelbooru request failed".into())
+}
+
+#[async_trait]
+impl GelbooruTransport for GelbooruSession {
+    async fn get_response(&self, mut url: Url) -> Result<Response, ProviderError> {
+        if url.origin() != request::endpoint().origin() || url.path() != "/index.php" {
+            return Err(ProviderError::AccessDenied);
+        }
+        url.query_pairs_mut()
+            .append_pair("user_id", &self.user_id)
+            .append_pair("api_key", &self.api_key);
+        self.client.get(url).send().await.map_err(transport)
+    }
+}
+
+pub struct GelbooruProvider<T = GelbooruSession> {
+    site: SiteId,
+    transport: T,
+}
+
+impl GelbooruProvider {
+    pub fn new(user_id: &str, api_key: &str) -> Result<Self, ProviderError> {
+        let user_id = user_id.trim();
+        let api_key = api_key.trim();
+        if !user_id.bytes().all(|b| b.is_ascii_digit())
+            || user_id.parse::<std::num::NonZeroU64>().is_err()
+            || api_key.is_empty()
+            || !api_key.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return Err(ProviderError::AccessDenied);
+        }
+        let client = Client::builder()
+            .user_agent(concat!("boorur/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .build()
+            .map_err(transport)?;
+        Ok(Self::with_transport(GelbooruSession {
+            client,
+            user_id: user_id.into(),
+            api_key: api_key.into(),
+        }))
+    }
+}
+
+impl<T: GelbooruTransport> GelbooruProvider<T> {
+    pub fn with_transport(transport: T) -> Self {
+        Self {
+            site: SiteId::new(SITE).unwrap(),
+            transport,
+        }
+    }
+    async fn body(&self, url: Url) -> Result<Vec<u8>, ProviderError> {
+        let bytes = crate::response::body(self.transport.get_response(url).await?).await?;
+        // DAPI may return a plain-text authentication failure with HTTP 200.
+        if let Ok(reason) = std::str::from_utf8(&bytes)
+            && !reason.trim_start().starts_with('{')
+            && [
+                "authentication",
+                "access denied",
+                "invalid api key",
+                "unauthorized",
+            ]
+            .iter()
+            .any(|s| reason.to_ascii_lowercase().contains(s))
+        {
+            return Err(ProviderError::AccessDenied);
+        }
+        Ok(bytes)
+    }
+}
+
+#[async_trait]
+impl<T: GelbooruTransport> Provider for GelbooruProvider<T> {
+    fn site_id(&self) -> &SiteId {
+        &self.site
+    }
+
+    async fn search(
+        &self,
+        query: &SearchQuery,
+        page: PageRequest,
+    ) -> Result<PostPage, ProviderError> {
+        let Some(url) = request::search(query, page) else {
+            return Ok(PostPage::default());
+        };
+        response::posts(&self.site, &self.body(url).await?, page)
+    }
+
+    async fn suggest_tags(
+        &self,
+        prefix: &str,
+        limit: NonZeroU32,
+    ) -> Result<Vec<TagSuggestion>, ProviderError> {
+        let url = request::suggestions(prefix, limit);
+        response::suggestions(&self.body(url).await?, prefix, limit)
+    }
+}

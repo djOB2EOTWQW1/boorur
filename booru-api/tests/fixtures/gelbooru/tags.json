@@ -1,0 +1,21 @@
+{
+  "@attributes": {
+    "limit": 3,
+    "offset": 0,
+    "count": 6
+  },
+  "tag": [
+    {
+      "name": "landscape",
+      "count": 10992
+    },
+    {
+      "name": "landscape_ngw",
+      "count": 2
+    },
+    {
+      "name": "landschaft",
+      "count": 2
+    }
+  ]
+}

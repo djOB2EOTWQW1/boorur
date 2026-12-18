@@ -5,6 +5,8 @@ pub mod download;
 mod error;
 #[cfg(feature = "fake")]
 pub mod fake;
+pub mod gelbooru;
+mod media;
 mod response;
 pub mod yandere;
 

@@ -1,0 +1,179 @@
+mod common;
+use async_trait::async_trait;
+use booru_api::gelbooru::{GelbooruProvider, GelbooruTransport, map_rating};
+use booru_core::{
+    PageRequest, PostPage, Provider, ProviderError, Rating, RatingSelection, SearchQuery, Tag,
+    TagSuggestion, search_posts,
+};
+use reqwest::{Response, Url};
+use std::{num::NonZeroU32, time::Duration};
+
+const POSTS: &str = include_str!("fixtures/gelbooru/posts.json");
+const TAGS: &str = include_str!("fixtures/gelbooru/tags.json");
+const EMPTY: &str = include_str!("fixtures/gelbooru/empty.json");
+const SEARCH: &str = "s=post&limit=2&pid=0&tags=landscape+rating%3Ageneral";
+const SUGGEST: &str = "s=tag&limit=3&name_pattern=landsc%25&orderby=count&order=DESC";
+
+struct Replay(&'static str, String, u16);
+#[async_trait]
+impl GelbooruTransport for Replay {
+    async fn get_response(&self, url: Url) -> Result<Response, ProviderError> {
+        assert_eq!(
+            url.as_str(),
+            format!(
+                "https://gelbooru.com/index.php?page=dapi&q=index&json=1&{}",
+                self.0
+            )
+        );
+        Ok(http::Response::builder()
+            .status(self.2)
+            .header("Retry-After", "20")
+            .body(self.1.clone())
+            .unwrap()
+            .into())
+    }
+}
+fn replay(target: &'static str, body: &str) -> GelbooruProvider<Replay> {
+    GelbooruProvider::with_transport(Replay(target, body.into(), 200))
+}
+fn n(i: u32) -> NonZeroU32 {
+    NonZeroU32::new(i).unwrap()
+}
+fn page() -> PageRequest {
+    PageRequest {
+        number: n(1),
+        size: n(2),
+    }
+}
+fn query() -> SearchQuery {
+    SearchQuery::new(vec![Tag::new("landscape").unwrap()])
+}
+
+#[tokio::test]
+async fn authenticated_search_and_media() {
+    let provider = replay(SEARCH, POSTS);
+    let result = search_posts(&provider, &query(), page()).await.unwrap();
+    let first = &result.posts[0];
+    assert_eq!(first.rating, Rating::General);
+    assert!(first.preview_url().unwrap().contains("/thumbnails/"));
+    assert!(first.sample_url().unwrap().contains("/samples/"));
+    assert!(first.download_url().unwrap().contains("/images/"));
+    common::facade::check_page(provider, &query(), page(), &[15501789, 15501774]).await;
+    common::check_search(
+        &replay(SEARCH, EMPTY),
+        &query(),
+        page(),
+        Ok(PostPage::default()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ranked_prefix_and_session_cache() {
+    let expected = [
+        ("landscape", 10992),
+        ("landscape_ngw", 2),
+        ("landschaft", 2),
+    ]
+    .into_iter()
+    .map(|(name, count)| TagSuggestion {
+        name: Tag::new(name).unwrap(),
+        post_count: Some(count),
+    })
+    .collect::<Vec<_>>();
+    common::check_suggestions(&replay(SUGGEST, TAGS), "landsc", n(3), Ok(expected.clone())).await;
+    common::check_autocomplete(replay(SUGGEST, TAGS), expected).await;
+    common::check_suggestions(
+        &replay(
+            "s=tag&limit=3&name_pattern=blue%5C_s%5C%25%25&orderby=count&order=DESC",
+            EMPTY,
+        ),
+        "blue_s%",
+        n(3),
+        Ok(vec![]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ratings_and_paging_preserve_source_boundaries() {
+    assert_eq!(map_rating("sensitive"), Ok(Rating::Sensitive));
+    assert_eq!(map_rating("questionable"), Ok(Rating::Questionable));
+    assert_eq!(map_rating("explicit"), Ok(Rating::Explicit));
+    assert!(map_rating("safe").is_err());
+    let mut body: serde_json::Value = serde_json::from_str(POSTS).unwrap();
+    body["@attributes"]["offset"] = 2.into();
+    body["@attributes"]["count"] = 4.into();
+    body["post"][0]["rating"] = "explicit".into();
+    body["post"][1]["rating"] = "unknown".into();
+    let mut q = query();
+    q.ratings = RatingSelection::Explicit([Rating::General, Rating::Sensitive].into());
+    let provider = replay(
+        "s=post&limit=2&pid=1&tags=landscape+-rating%3Aquestionable+-rating%3Aexplicit",
+        &body.to_string(),
+    );
+    let result = search_posts(
+        &provider,
+        &q,
+        PageRequest {
+            number: n(2),
+            ..page()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(result.posts.is_empty());
+    assert_eq!(result.skipped[0].id, Some(15501774));
+    assert!(!result.has_next);
+    q.ratings = RatingSelection::Explicit([Rating::Safe].into());
+    assert_eq!(
+        provider.search(&q, page()).await.unwrap(),
+        PostPage::default()
+    );
+}
+
+#[tokio::test]
+async fn credentials_and_failures_are_scoped() {
+    for (account, key) in [
+        ("0", "key"),
+        ("a", "key"),
+        ("1", ""),
+        ("1", "key&user_id=2"),
+    ] {
+        assert!(matches!(
+            GelbooruProvider::new(account, key),
+            Err(ProviderError::AccessDenied)
+        ));
+    }
+    for (status, expected) in [
+        (401, ProviderError::AccessDenied),
+        (403, ProviderError::AccessDenied),
+        (
+            429,
+            ProviderError::RateLimited {
+                retry_after: Some(Duration::from_secs(20)),
+            },
+        ),
+    ] {
+        let provider = GelbooruProvider::with_transport(Replay(SEARCH, String::new(), status));
+        common::check_search(&provider, &query(), page(), Err(expected)).await;
+    }
+    let body = POSTS
+        .replace("/images/", "/images/?api_key=bad&")
+        .replace("/samples/", "/samples/?user_id=1&");
+    let result = replay(SEARCH, &body)
+        .search(&query(), page())
+        .await
+        .unwrap();
+    assert!(
+        result
+            .posts
+            .iter()
+            .all(|p| p.sample_url().is_none() && p.download_url().is_err())
+    );
+    let error = replay(SEARCH, "authentication required")
+        .search(&query(), page())
+        .await
+        .unwrap_err();
+    assert_eq!(error, ProviderError::AccessDenied);
+}

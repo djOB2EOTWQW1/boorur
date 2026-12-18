@@ -66,6 +66,16 @@ pub(crate) fn posts(
     decode: impl Fn(Value) -> serde_json::Result<PostFields>,
 ) -> Result<PostPage, ProviderError> {
     let rows: Vec<Value> = serde_json::from_slice(bytes).map_err(invalid)?;
+    post_rows(site, rows, size, map_rating, decode)
+}
+
+pub(crate) fn post_rows(
+    site: &SiteId,
+    rows: Vec<Value>,
+    size: NonZeroU32,
+    map_rating: fn(&str) -> Result<Rating, RatingMappingError>,
+    decode: impl Fn(Value) -> serde_json::Result<PostFields>,
+) -> Result<PostPage, ProviderError> {
     let max = size.get() as usize;
     if rows.len() > max {
         return Err(invalid("received more posts than requested"));
