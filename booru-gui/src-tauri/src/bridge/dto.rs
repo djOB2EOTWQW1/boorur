@@ -97,7 +97,7 @@ pub enum Event {
     Sample {
         revision: u32,
         selection: String,
-        uri: String,
+        uri: Option<String>,
     },
     ConfirmQuit,
     Suggestions {

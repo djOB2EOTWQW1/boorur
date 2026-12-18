@@ -549,3 +549,27 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
         );
     }
 }
+
+#[tokio::test]
+async fn missing_and_failed_samples_finish_with_a_preview_fallback() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let page = c
+        .call(json!({"op":"search","context":context,"revision":1,"tags":[],"page":1,"size":50}))
+        .await
+        .unwrap();
+    // #5 has no sample URL and #7 simulates a failed request.
+    for (revision, index) in [(1, 4), (2, 6)] {
+        let selection = &page["posts"][index]["selection"];
+        c.call(json!({
+            "op":"visible", "revision":revision, "selections":[selection], "focus":selection
+        }))
+        .await
+        .unwrap();
+        let event = c.event(|e| e["kind"] == "sample").await;
+        assert_eq!(
+            event,
+            json!({"kind":"sample","revision":revision,"selection":selection,"uri":null})
+        );
+    }
+}

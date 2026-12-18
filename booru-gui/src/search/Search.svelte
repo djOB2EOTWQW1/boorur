@@ -18,7 +18,7 @@
 
   let jobs = $state.raw<Job[]>([]);
   let selected = $state.raw<SearchPost>();
-  let sample = $state<string>();
+  let sample = $state<string | null>();
   let downloads = $state(false);
   let preferred = $state(380);
   let space = $state(0);

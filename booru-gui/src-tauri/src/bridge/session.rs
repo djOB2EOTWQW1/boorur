@@ -340,21 +340,23 @@ impl Session {
         };
         if let Some(version) = change {
             self.sample = None;
-            if let Some(selection) = focus
-                && let Some(request) = self.facade.sample(&self.selected[&selection])
-            {
+            if let Some(selection) = focus {
+                let request = self.facade.sample(&self.selected[&selection]);
                 let registry = previews.clone();
                 let channel = events.clone();
                 self.sample = Some(Subscription(tokio::spawn(async move {
-                    let Ok(bytes) = request.await else { return };
-                    let uri = registry.lock().unwrap().sample(version, bytes.into());
-                    if let Some(uri) = uri {
-                        let _ = channel.send(Event::Sample {
-                            revision,
-                            selection,
-                            uri,
-                        });
-                    }
+                    // A missing URL, fetch failure or rejected image ends the loading state too.
+                    let uri = match request {
+                        Some(request) => request.await.ok().and_then(|bytes| {
+                            registry.lock().unwrap().sample(version, bytes.into())
+                        }),
+                        None => None,
+                    };
+                    let _ = channel.send(Event::Sample {
+                        revision,
+                        selection,
+                        uri,
+                    });
                 })));
             }
         }

@@ -24,7 +24,7 @@
     space: number;
     preferred: number;
     message?: string;
-    sample?: string;
+    sample?: string | null;
     close: () => void;
   } = $props();
   const width = $derived(panelWidth(preferred, space));

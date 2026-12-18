@@ -188,7 +188,8 @@ it('accepts samples across scroll, never after closing and reopening a post', as
   await api.visible(['a'], 'a');
   receive.mockClear();
   emit(sample);
+  emit({ ...sample, uri: null });
   expect(receive).not.toHaveBeenCalled();
-  emit({ ...sample, revision: 4 });
+  emit({ ...sample, revision: 4, uri: null });
   expect(receive).toHaveBeenCalledOnce();
 });

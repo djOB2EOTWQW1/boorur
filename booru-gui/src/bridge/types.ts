@@ -75,7 +75,7 @@ export type Job = {
 
 export type Folder = { path: string | null; is_default: boolean };
 export type Update =
-  | { kind: 'sample'; revision: number; selection: string; uri: string }
+  | { kind: 'sample'; revision: number; selection: string; uri: string | null }
   | { kind: 'confirm_quit' }
   | { kind: 'queue'; jobs: Job[] }
   | { kind: 'suggestions'; revision: number; state: Suggestions }
