@@ -3,6 +3,9 @@ import type { BridgeError } from '../bridge/types';
 export const bridgeErrors = {
   invalid_arguments: 'Check the request parameters.',
   unavailable: 'Could not start the application service.',
+  credentials_required: 'Set up your Gelbooru account to search.',
+  invalid_credentials: 'Check the Gelbooru user ID and API key.',
+  credential_store: 'Could not access the system keyring. Unlock it and try again.',
   unknown_site: 'This site is not supported.',
   site_required: 'Choose a site first.',
   stale: 'This request is out of date.',

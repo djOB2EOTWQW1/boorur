@@ -1,4 +1,4 @@
-export type Site = 'danbooru' | 'yande.re';
+export type Site = 'gelbooru' | 'danbooru' | 'yande.re';
 export type Rating = 'safe' | 'general' | 'sensitive' | 'questionable' | 'explicit';
 export type Ratings = 'default' | readonly Rating[];
 export type PostId = { site: Site; number: string };
@@ -13,6 +13,9 @@ export type BridgeError =
         | 'invalid_arguments'
         | 'unavailable'
         | 'unknown_site'
+        | 'credentials_required'
+        | 'invalid_credentials'
+        | 'credential_store'
         | 'site_required'
         | 'stale'
         | 'unknown_selection'
@@ -84,6 +87,7 @@ export type Update =
 export type Context = { context: string; ratings: Ratings };
 type Operations = {
   open: [{ site: Site }, Context];
+  save_gelbooru: [{ user_id: string; api_key: string }, null];
   close: [{}, Context];
   ratings: [{}, Context];
   set_ratings: [{ ratings: Ratings }, Context];

@@ -193,3 +193,20 @@ it('accepts samples across scroll, never after closing and reopening a post', as
   emit({ ...sample, revision: 4, uri: null });
   expect(receive).toHaveBeenCalledOnce();
 });
+
+it('only sends credentials to the dedicated write command and opens by site ID', async () => {
+  const receive = vi.fn();
+  const api = await connect(receive);
+  const commands: Command[] = [];
+  handle = (cmd) => {
+    commands.push(cmd);
+    return cmd.op === 'open' ? { context: 'G', ratings: 'default' } : null;
+  };
+  await api.saveGelbooru('12', 'example');
+  await api.open('gelbooru');
+  expect(commands).toEqual([
+    { op: 'save_gelbooru', user_id: '12', api_key: 'example' },
+    { op: 'open', site: 'gelbooru' },
+  ]);
+  expect(receive.mock.calls).toEqual([[{ kind: 'reset' }]]);
+});

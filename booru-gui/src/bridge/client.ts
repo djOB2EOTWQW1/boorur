@@ -94,6 +94,8 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
   return {
     bindPreview: previews.bind.bind(previews),
     open: (site: Site) => change({ op: 'open', site }),
+    saveGelbooru: (user_id: string, api_key: string) =>
+      order(() => send({ op: 'save_gelbooru', user_id, api_key })),
     close: () => change({ op: 'close' }),
     setRatings: (ratings: Ratings) => change({ op: 'set_ratings', ratings }),
     ratings: () => order(async () => (await send({ op: 'ratings' })).ratings),

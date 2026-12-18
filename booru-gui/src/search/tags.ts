@@ -25,7 +25,7 @@ export function splitTags(value: string) {
 }
 
 export function available(site: Site): Rating[] {
-  return site === 'danbooru'
+  return site !== 'yande.re'
     ? ['general', 'sensitive', 'questionable', 'explicit']
     : ['safe', 'questionable', 'explicit'];
 }

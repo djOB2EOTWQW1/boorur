@@ -83,6 +83,7 @@ it('uses only the prefix up to the caret and replaces the whole active token', (
   expect(splitTags('  ')).toEqual([]);
 });
 it('preserves hidden ratings across sites and permits an empty choice', () => {
+  expect(available('gelbooru')).toEqual(['general', 'sensitive', 'questionable', 'explicit']);
   expect(available('danbooru')).toEqual(['general', 'sensitive', 'questionable', 'explicit']);
   expect(available('yande.re')).toEqual(['safe', 'questionable', 'explicit']);
   expect(toggle('default', 'safe')).toEqual(['general']);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { connect, type Client } from '../bridge/client';
+  import { BridgeFailure, connect, type Client } from '../bridge/client';
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
   import { fullscreen, panelActions } from '../actions/registry';
   import { en } from '../text/en';
@@ -22,6 +22,11 @@
   let downloads = $state(false);
   let preferred = $state(380);
   let space = $state(0);
+  let account: HTMLDialogElement;
+  let accountError = $state('');
+  let saving = $state(false);
+  let userId = $state('');
+  let apiKey = $state('');
   let quit: HTMLDialogElement;
   let quitError = $state('');
   let quitting = $state(false);
@@ -44,6 +49,7 @@
       event.key !== panelActions.dismiss ||
       event.defaultPrevented ||
       event.isComposing ||
+      account?.open ||
       quit?.open
     )
       return;
@@ -127,8 +133,29 @@
       search(tags);
     } catch (e) {
       error = describe(e);
+      if (target === 'gelbooru' && ratings === undefined) {
+        site = target;
+        if (e instanceof BridgeFailure && e.detail.code === 'credentials_required')
+          account.showModal();
+      }
     } finally {
       busy = false;
+    }
+  }
+
+  async function saveAccount(event: SubmitEvent) {
+    event.preventDefault();
+    if (!api || saving) return;
+    saving = true;
+    accountError = '';
+    try {
+      await api.saveGelbooru(userId.trim(), apiKey.trim());
+      account.close();
+      await configure('gelbooru');
+    } catch (e) {
+      accountError = describe(e);
+    } finally {
+      saving = false;
     }
   }
 
@@ -161,11 +188,14 @@
       <select
         id="site"
         value={site}
-        disabled={busy || !!error}
+        disabled={busy || !api}
         onchange={(event) => configure(event.currentTarget.value as Site)}
       >
         {#each Object.entries(sites) as [key, label]}<option value={key}>{label}</option>{/each}
       </select>
+      {#if site === 'gelbooru'}
+        <button disabled={busy} onclick={() => account.showModal()}>{text.account}</button>
+      {/if}
     </div>
     <TagField disabled={busy || !!error} {suggestions} {suggest} submit={search} />
     <fieldset disabled={busy || !!error}>
@@ -256,6 +286,49 @@
   <Downloads {api} {jobs} back={() => showQueue(false)} />
 {/if}
 <dialog
+  bind:this={account}
+  aria-labelledby="account-title"
+  oncancel={(event) => {
+    if (saving) event.preventDefault();
+  }}
+  onclose={() => {
+    userId = '';
+    apiKey = '';
+    accountError = '';
+  }}
+>
+  <form onsubmit={saveAccount} autocomplete="off">
+    <h2 id="account-title">{text.account}</h2>
+    <p>{text.accountHint}</p>
+    <label>
+      {text.userId}<input
+        type="text"
+        inputmode="numeric"
+        pattern="[0-9]+"
+        required
+        bind:value={userId}
+        disabled={saving}
+      />
+    </label>
+    <label>
+      {text.apiKey}<input
+        type="password"
+        autocomplete="new-password"
+        required
+        bind:value={apiKey}
+        disabled={saving}
+      />
+    </label>
+    {#if accountError}<div role="alert">{accountError}</div>{/if}
+    <div class="account-actions">
+      <button type="button" disabled={saving} onclick={() => account.close()}>{text.cancel}</button>
+      <button type="submit" disabled={saving || !userId.trim() || !apiKey.trim()}>
+        {saving ? text.verifying : text.saveAccount}
+      </button>
+    </div>
+  </form>
+</dialog>
+<dialog
   bind:this={quit}
   aria-labelledby="confirm"
   oncancel={(e) => {
@@ -301,6 +374,42 @@
     color: var(--text);
     background: var(--surface);
     padding: 24px;
+  }
+  form,
+  form label {
+    display: grid;
+    gap: 12px;
+  }
+  form label {
+    gap: 6px;
+    font-weight: 600;
+  }
+  form p {
+    margin: 0;
+    color: var(--muted);
+    line-height: var(--leading);
+  }
+  form input {
+    min-width: 0;
+    background: var(--canvas);
+    color: var(--text);
+    font: inherit;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 9px;
+    cursor: text;
+  }
+  form [role='alert'] {
+    color: var(--error);
+  }
+  .account-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 6px;
+  }
+  .account-actions button[type='submit'] {
+    color: var(--accent);
   }
   dialog h2 {
     margin: 0;

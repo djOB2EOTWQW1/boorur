@@ -2,7 +2,11 @@ import { BridgeFailure } from '../bridge/client';
 import type { Rating, Site } from '../bridge/types';
 import { bridgeErrors } from './bridge';
 
-export const sites: Record<Site, string> = { 'yande.re': 'yande.re', danbooru: 'Danbooru' };
+export const sites: Record<Site, string> = {
+  'yande.re': 'yande.re',
+  danbooru: 'Danbooru',
+  gelbooru: 'Gelbooru',
+};
 export const labels: Record<Rating, string> = {
   safe: 'Safe',
   general: 'General',
@@ -12,6 +16,14 @@ export const labels: Record<Rating, string> = {
 };
 export const text = {
   site: 'Site',
+  account: 'Gelbooru account',
+  userId: 'User ID',
+  apiKey: 'API key',
+  accountHint:
+    'Find both values in Gelbooru’s Account Options under API Access Credentials. They will be checked with Gelbooru and saved in your system keyring.',
+  saveAccount: 'Verify and save',
+  verifying: 'Verifying…',
+  cancel: 'Cancel',
   ratings: 'Ratings',
   defaults: 'Reset',
   tags: 'Tags',
