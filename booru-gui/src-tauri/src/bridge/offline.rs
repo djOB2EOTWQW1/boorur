@@ -18,7 +18,7 @@ use booru_storage::{AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskTh
 const PNG: &[u8] = include_bytes!("../../icons/icon.png");
 
 fn provider(name: &str) -> Result<Arc<dyn Provider>> {
-    if !matches!(name, "danbooru" | "yande.re") {
+    if !matches!(name, "danbooru" | "yande.re" | "gelbooru") {
         return Err(Error::UnknownSite);
     }
     let site = SiteId::new(name).unwrap();
@@ -132,7 +132,7 @@ impl Provider for GalleryProvider {
         if tag == "retry" && n == 2 && !self.failed.swap(true, Ordering::Relaxed) {
             return Err(ProviderError::Transport("offline".into()));
         }
-        let base = if self.site_id().as_str() == "danbooru" {
+        let base = if self.site_id().as_str() != "yande.re" {
             Rating::General
         } else {
             Rating::Safe

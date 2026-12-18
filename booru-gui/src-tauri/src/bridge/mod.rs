@@ -43,6 +43,46 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
+            Command::Open { site } => {
+                let create = self.with_client(client, |s| Ok(s.provider))?;
+                let provider = tokio::task::spawn_blocking(move || create(&site))
+                    .await
+                    .map_err(|_| Error::Unavailable)??;
+                self.with_client(client, |s| Ok(s.open(provider)))
+            }
+            Command::SaveGelbooru { user_id, api_key } => {
+                self.with_client(client, |_| Ok(()))?;
+                #[cfg(feature = "bridge-offline")]
+                {
+                    drop((user_id, api_key));
+                    Err(Error::Unavailable)
+                }
+                #[cfg(not(feature = "bridge-offline"))]
+                {
+                    use booru_api::gelbooru::GelbooruProvider;
+                    use booru_core::Provider;
+                    use booru_storage::SiteCredentials;
+                    let provider = GelbooruProvider::new(&user_id, &api_key)
+                        .map_err(|_| Error::InvalidCredentials)?;
+                    // Validate before replacing a working account. Never return credentials over IPC.
+                    provider
+                        .suggest_tags("landsc", std::num::NonZeroU32::MIN)
+                        .await
+                        .map_err(|e| match e {
+                            booru_core::ProviderError::AccessDenied => Error::InvalidCredentials,
+                            other => other.into(),
+                        })?;
+                    self.with_client(client, |_| Ok(()))?;
+                    let credentials = SiteCredentials {
+                        account: user_id.trim().into(),
+                        api_key: api_key.trim().into(),
+                    };
+                    tokio::task::spawn_blocking(move || credentials.save(provider.site_id()))
+                        .await
+                        .map_err(|_| Error::CredentialStore)??;
+                    Ok(Reply::Done)
+                }
+            }
             Command::Search {
                 context,
                 revision,

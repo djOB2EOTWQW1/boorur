@@ -50,6 +50,14 @@ pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session
         paths.downloads_dir(),
         previews,
         |site| match site {
+            booru_api::gelbooru::SITE => {
+                let credentials =
+                    booru_storage::SiteCredentials::load(&booru_core::SiteId::new(site).unwrap())?;
+                Ok(Arc::new(booru_api::gelbooru::GelbooruProvider::new(
+                    &credentials.account,
+                    &credentials.api_key,
+                )?))
+            }
             "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
             "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
             _ => Err(Error::UnknownSite),
@@ -98,7 +106,7 @@ struct Cursor {
 
 pub struct Session {
     facade: AppFacade,
-    provider: fn(&str) -> Result<Arc<dyn Provider>>,
+    pub(super) provider: fn(&str) -> Result<Arc<dyn Provider>>,
     ratings: RatingSelection,
     default_store: Arc<DiskDownloadStore>,
     default_folder: PathBuf,
@@ -456,13 +464,16 @@ impl Session {
         self.jobs.clone()
     }
 
+    pub(super) fn open(&mut self, provider: Arc<dyn Provider>) -> Reply {
+        self.reset();
+        self.facade.open_site(provider);
+        self.context()
+    }
+
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
-            Command::Open { site } => {
-                let provider = (self.provider)(&site)?;
-                self.reset();
-                self.facade.open_site(provider);
-                Ok(self.context())
+            Command::Open { .. } | Command::SaveGelbooru { .. } => {
+                unreachable!("handled asynchronously")
             }
             Command::Close => {
                 self.reset();
@@ -557,10 +568,7 @@ mod tests {
     async fn leaving_the_viewport_releases_the_sample_task() {
         let mut s = offline::start(Previews::default()).unwrap();
         s.connect(Channel::new(|_| Ok(())));
-        s.execute(Command::Open {
-            site: "yande.re".into(),
-        })
-        .unwrap();
+        s.open((s.provider)("yande.re").unwrap());
         let context = s.context.to_string();
         let page = s
             .search(

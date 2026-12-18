@@ -573,3 +573,27 @@ async fn missing_and_failed_samples_finish_with_a_preview_fallback() {
         );
     }
 }
+
+#[tokio::test]
+async fn gelbooru_offline_uses_general_and_rejects_malformed_credentials() {
+    let client = Client::new();
+    let result = client
+        .call(json!({"op":"save_gelbooru","user_id":"bad","api_key":"dummy"}))
+        .await;
+    assert!(matches!(
+        result,
+        Err(Error::InvalidCredentials | Error::Unavailable)
+    ));
+    let opened = client
+        .call(json!({"op":"open","site":"gelbooru"}))
+        .await
+        .unwrap();
+    let page=client.call(json!({"op":"search","context":opened["context"],"revision":1,"tags":["sky"],"page":1,"size":50})).await.unwrap();
+    let posts = page["posts"].as_array().unwrap();
+    assert!(!posts.is_empty());
+    assert!(
+        posts
+            .iter()
+            .all(|p| p["post"]["site"] == "gelbooru" && p["rating"] == "general")
+    );
+}

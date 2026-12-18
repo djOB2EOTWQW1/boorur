@@ -6,11 +6,15 @@ use booru_core::{
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Open {
         site: String,
+    },
+    SaveGelbooru {
+        user_id: String,
+        api_key: String,
     },
     Close,
     Ratings,
@@ -119,6 +123,9 @@ pub enum Error {
     InvalidArguments,
     Unavailable,
     UnknownSite,
+    CredentialsRequired,
+    CredentialStore,
+    InvalidCredentials,
     SiteRequired,
     Stale,
     UnknownSelection,
@@ -401,4 +408,15 @@ pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
             },
         })
         .collect()
+}
+
+impl From<booru_storage::CredentialError> for Error {
+    fn from(error: booru_storage::CredentialError) -> Self {
+        use booru_storage::CredentialError;
+        match error {
+            CredentialError::Missing => Self::CredentialsRequired,
+            CredentialError::Invalid => Self::InvalidCredentials,
+            CredentialError::Unavailable => Self::CredentialStore,
+        }
+    }
 }
