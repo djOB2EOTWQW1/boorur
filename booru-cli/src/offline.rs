@@ -51,8 +51,14 @@ fn open(site: &str) -> Result<Arc<dyn Provider>, Error> {
             danbooru::capabilities(danbooru::AccountAccess::Anonymous),
             Rating::General,
         ),
+        "gelbooru" => (SiteCapabilities::default(), Rating::General),
         "yande.re" => (yandere::capabilities(), Rating::Safe),
-        _ => return Err(Error::new("unknown_site", "expected yande.re or danbooru")),
+        _ => {
+            return Err(Error::new(
+                "unknown_site",
+                "expected yande.re, danbooru or gelbooru",
+            ));
+        }
     };
     let site = SiteId::new(site).unwrap();
     let sky = Tag::new("sky").unwrap();

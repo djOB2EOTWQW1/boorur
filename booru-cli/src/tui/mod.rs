@@ -13,7 +13,7 @@ use queue::Queue;
 use search::Search;
 use terminal::Terminal;
 
-const SITES: [&str; 2] = ["yande.re", "danbooru"];
+const SITES: [&str; 3] = ["yande.re", "danbooru", "gelbooru"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
@@ -85,9 +85,20 @@ impl Ui {
     }
 
     fn switch_site(&mut self) {
-        let next = (self.site + 1) % SITES.len();
-        match (self.app.open)(SITES[next]) {
+        let mut next = (self.site + 1) % SITES.len();
+        // Keep cycling possible when Gelbooru has no usable account.
+        let mut skipped = None;
+        let mut provider = (self.app.open)(SITES[next]);
+        if SITES[next] == "gelbooru"
+            && let Err(error) = &provider
+        {
+            skipped = Some(error.to_string());
+            next = 0;
+            provider = (self.app.open)(SITES[next]);
+        }
+        match provider {
             Ok(provider) => {
+                self.notice = skipped.unwrap_or_default();
                 self.site = next;
                 self.screen = Screen::Search;
                 self.search = Search::new(self.app.facade.open_site(provider));

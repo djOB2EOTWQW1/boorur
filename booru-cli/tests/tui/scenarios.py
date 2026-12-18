@@ -130,6 +130,14 @@ def search(root):
         term.send(UP)
         term.expect("> danbooru #101 | General")
         term.resize(24)
+        term.send(SITE)
+        term.expect("Search | gelbooru")
+        suggest_and_search(term, "gelbooru")
+        term.expect("> gelbooru #101 | General | Preview: ready")
+        term.send(SITE)
+        term.expect("Search | yande.re")
+        term.send(SITE)
+        term.expect("Search | danbooru")
         term.send(RATINGS + b"012\r\r")
         term.expect("Search | danbooru | Ratings: None")
         term.expect("No matching posts")
@@ -138,7 +146,7 @@ def search(root):
         term.finish()
     with closing(sqlite3.connect(root / "cache/boorur/offline/cache.sqlite3")) as cache:
         assert cache.execute("select namespace, entry_key from cache_entries order by namespace, entry_key").fetchall() == [
-            ("danbooru", "101"), ("danbooru", "102"), ("yande.re", "101")]
+            ("danbooru", "101"), ("danbooru", "102"), ("gelbooru", "101"), ("yande.re", "101")]
 
 
 def queue(root):

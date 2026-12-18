@@ -14,8 +14,9 @@ use std::{
 
 const HELP: &str = r#"booru-cli --help | --version | session [--online] | tui [--online]
 Interactive search and downloads: tui --online, or tui with --features offline.
-Search yande.re or Danbooru anonymously: cargo run --locked -p booru-cli -- session --online
+Search yande.re, Danbooru or Gelbooru: cargo run --locked -p booru-cli -- session --online
 Run locally: cargo run -p booru-cli --features offline -- session
+Configure gelbooru in the desktop app first. Other sites are anonymous.
 Online sessions save originals under downloads/ and metadata in metadata.sqlite3
 in the application's data directory.
 Read one JSON object per input line. Replies have version 1, id and result or
@@ -39,7 +40,7 @@ Use queue.retry with job_id after the cancelled or failed snapshot.
 Pass selections:[] to clear visibility. Use selection handles from the latest
 successful search. Changing site or ratings also invalidates handles.
 Ratings accept "default" or an array of lowercase rating names (including []).
-The local sky catalogue supports yande.re and danbooru. Offline media and
+The local sky catalogue supports yande.re, danbooru and gelbooru. Offline media and
 metadata use the offline subdirectories of the application's data and cache.
 "#;
 
