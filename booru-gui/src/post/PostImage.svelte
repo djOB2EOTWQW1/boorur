@@ -47,11 +47,16 @@
   .sample {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    object-fit: contain;
     width: 100%;
     height: 100%;
+  }
+  .preview {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: center;
+  }
+  .sample {
+    object-fit: contain;
   }
   .hidden {
     visibility: hidden;
