@@ -114,6 +114,7 @@ fn tags() -> Vec<TagSuggestion> {
     [("land_second", None), ("land_first", Some(0))]
         .into_iter()
         .map(|(name, post_count)| TagSuggestion {
+            category: Some(booru_core::TagCategory::Artist),
             name: Tag::new(name).unwrap(),
             post_count,
         })

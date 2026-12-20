@@ -27,3 +27,28 @@ impl Tag {
         &self.0
     }
 }
+
+/// None at the call site means the category was not supplied.
+/// Other preserves a site-specific value, including codes such as "0".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagCategory {
+    Artist,
+    Character,
+    Copyright,
+    General,
+    Meta,
+    Other(String),
+}
+
+/// Categories belong to individual occurrences, never to search keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostTag {
+    pub name: Tag,
+    pub category: Option<TagCategory>,
+}
+
+impl PostTag {
+    pub fn as_str(&self) -> &str {
+        self.name.as_str()
+    }
+}

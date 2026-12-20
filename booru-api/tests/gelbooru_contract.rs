@@ -77,6 +77,7 @@ async fn ranked_prefix_and_session_cache() {
     ]
     .into_iter()
     .map(|(name, count)| TagSuggestion {
+        category: None,
         name: Tag::new(name).unwrap(),
         post_count: Some(count),
     })

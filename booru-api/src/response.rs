@@ -132,6 +132,7 @@ pub(crate) fn suggestions(
         .take(limit.get() as usize)
         .map(|row| {
             Ok(TagSuggestion {
+                category: None,
                 name: Tag::new(&row.name).map_err(invalid)?,
                 post_count: row.count,
             })

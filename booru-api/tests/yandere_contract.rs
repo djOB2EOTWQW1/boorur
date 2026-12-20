@@ -150,6 +150,7 @@ async fn application_autocomplete_reuses_recorded_suggestions() {
     common::check_autocomplete(
         replay(TAG_URL, TAGS.into()),
         vec![TagSuggestion {
+            category: None,
             name: tag("landscape"),
             post_count: Some(6786),
         }],
@@ -165,6 +166,7 @@ async fn recorded_suggestions_map_names_and_counts() {
         "landsc",
         3.try_into().unwrap(),
         Ok(vec![TagSuggestion {
+            category: None,
             name: tag("landscape"),
             post_count: Some(6786),
         }]),
@@ -287,10 +289,12 @@ async fn prefix_limit_order_and_optional_count_are_preserved() {
         2.try_into().unwrap(),
         Ok(vec![
             TagSuggestion {
+                category: None,
                 name: tag("a&b2"),
                 post_count: Some(0),
             },
             TagSuggestion {
+                category: None,
                 name: tag("a&b1"),
                 post_count: None,
             },
@@ -378,7 +382,7 @@ async fn live_yandere_contract() {
     for post in result.posts {
         assert_eq!(&post.id.site, adapter.site_id());
         assert_eq!(post.rating, Rating::Safe);
-        assert!(post.tags.contains(&tag("landscape")));
+        assert!(post.tags.iter().any(|t| t.name == tag("landscape")));
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
     let tags = adapter

@@ -70,6 +70,7 @@ fn provider(name: &str) -> Result<Arc<dyn Provider>> {
         "sk",
         NonZeroU32::new(10).unwrap(),
         Ok(vec![TagSuggestion {
+            category: None,
             name: Tag::new("sky").unwrap(),
             post_count: Some(u64::MAX),
         }]),
@@ -105,6 +106,7 @@ impl Provider for GalleryProvider {
             .filter(|name| name.starts_with(prefix))
             .take(limit.get() as usize)
             .map(|name| TagSuggestion {
+                category: None,
                 name: Tag::new(name).unwrap(),
                 post_count: None,
             })

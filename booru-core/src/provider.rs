@@ -37,6 +37,7 @@ pub struct PostPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagSuggestion {
     pub name: Tag,
+    pub category: Option<crate::TagCategory>,
     /// None means the site did not supply a count. Zero is a known count.
     pub post_count: Option<u64>,
 }

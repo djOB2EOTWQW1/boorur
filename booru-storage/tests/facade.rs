@@ -58,7 +58,8 @@ impl Provider for Catalog {
     ) -> Result<Vec<TagSuggestion>, ProviderError> {
         assert_eq!(prefix, "sky");
         Ok(vec![TagSuggestion {
-            name: self.0.tags[0].clone(),
+            category: None,
+            name: self.0.tags[0].name.clone(),
             post_count: Some(5),
         }])
     }
@@ -67,7 +68,7 @@ impl Provider for Catalog {
         query: &SearchQuery,
         page: PageRequest,
     ) -> Result<PostPage, ProviderError> {
-        assert_eq!(query.tags, self.0.tags[..1]);
+        assert_eq!(query.tags, std::slice::from_ref(&self.0.tags[0].name));
         assert_eq!(page.number.get(), 1);
         Ok(PostPage {
             posts: vec![self.0.clone()],
@@ -315,7 +316,11 @@ async fn destination_is_pinned_through_cancel_duplicate_and_retry() {
     let cache = DiskThumbnailCache::new(CacheStore::open(&paths, CachePolicy::default()).unwrap());
     let store = Arc::new(DiskDownloadStore::from_paths(&paths));
     let mut facade = AppFacade::new(media.clone(), Arc::new(cache), media.clone(), store.clone());
-    let post = select(facade.open_site(catalog.clone()), catalog.0.tags[0].clone()).await;
+    let post = select(
+        facade.open_site(catalog.clone()),
+        catalog.0.tags[0].name.clone(),
+    )
+    .await;
     let mut jobs = facade.downloads();
     let other = root.path().join("выбор");
     facade.set_download_store(Arc::new(store.with_files(FileStore::in_directory(&other))));

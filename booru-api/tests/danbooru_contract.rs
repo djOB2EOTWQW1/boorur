@@ -451,6 +451,7 @@ async fn application_autocomplete_reuses_recorded_suggestions() {
     let expected = [("landscape", 10707), ("landscape_ngw", 2), ("landsc", 0)]
         .into_iter()
         .map(|(name, count)| TagSuggestion {
+            category: None,
             name: Tag::new(name).unwrap(),
             post_count: Some(count),
         })
@@ -463,6 +464,7 @@ async fn recorded_suggestions_keep_prefix_order_and_counts() {
     let expected = [("landscape", 10707), ("landscape_ngw", 2), ("landsc", 0)]
         .into_iter()
         .map(|(name, count)| TagSuggestion {
+            category: None,
             name: Tag::new(name).unwrap(),
             post_count: Some(count),
         })
@@ -484,6 +486,7 @@ async fn suggestions_enforce_the_prefix_and_limit_and_allow_missing_counts() {
         "landsc",
         n(1),
         Ok(vec![TagSuggestion {
+            category: None,
             name: Tag::new("landscape").unwrap(),
             post_count: None,
         }]),
@@ -502,7 +505,7 @@ async fn live_danbooru_contract() {
     assert!(!result.posts.is_empty());
     assert!(
         result.posts.iter().all(
-            |p| p.rating == Rating::General && p.tags.contains(&Tag::new("landscape").unwrap())
+            |p| p.rating == Rating::General && p.tags.iter().any(|t| t.as_str() == "landscape")
         )
     );
     tokio::time::sleep(Duration::from_secs(2)).await;

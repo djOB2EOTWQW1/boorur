@@ -148,7 +148,7 @@ impl Session {
                     let post = selection.post();
                     posts.push(json!({"selection":handle,"post":protocol::post_id(&post.id),
                         "rating":protocol::rating_name(post.rating),
-                        "tags":post.tags.iter().map(Tag::as_str).collect::<Vec<_>>(),
+                        "tags":post.tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>(),
                         "has_preview":post.preview_url().is_some(),"has_original":post.download_url().is_ok()}));
                     self.selected.insert(handle, selection);
                 }

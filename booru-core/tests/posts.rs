@@ -69,3 +69,27 @@ fn sample_must_be_separate_from_preview_and_original() {
         Some("large")
     );
 }
+
+#[test]
+fn post_metadata_belongs_to_the_original_and_each_tag_occurrence() {
+    use booru_core::{MediaKind, MediaMetadata, TagCategory};
+    let name = Tag::new("sky").unwrap();
+    let mut post = Post::new(
+        id("test"),
+        vec![name.clone(), name.clone()],
+        Rating::General,
+        None,
+        Some("file.gif".into()),
+    );
+    assert_eq!(post.media, MediaMetadata::default());
+    assert!(post.tags.iter().all(|t| t.category.is_none()));
+    post.tags[1].category = Some(TagCategory::General);
+    post.media.kind = Some(MediaKind::Animation);
+    post.media.size_bytes = Some(0);
+    let post = post.with_sample(Some("display.jpg".into()));
+    assert_eq!(post.tags[0].category, None);
+    assert_eq!(post.tags[1].name, name);
+    assert_eq!(post.media.size_bytes, Some(0));
+    assert_eq!(post.media.kind, Some(MediaKind::Animation));
+    assert_eq!(post.media.format, None);
+}

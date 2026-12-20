@@ -18,14 +18,14 @@ pub use download::{
     OriginalBody, OriginalError, OriginalSource, QueueDownloadStore, SavedFile, download_post,
 };
 pub use facade::{AppFacade, SearchPage, SelectedPost, SiteSession};
-pub use post::{DownloadUnavailable, Post, PostId};
+pub use post::{DownloadUnavailable, MediaFormat, MediaKind, MediaMetadata, Post, PostId};
 pub use provider::{
     PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,
 };
 pub use rating::{Rating, RatingSelection};
 pub use search::{SearchQuery, search_posts};
 pub use site::{InvalidSiteId, SiteId};
-pub use tag::{Tag, TagError};
+pub use tag::{PostTag, Tag, TagCategory, TagError};
 
 mod thumbnails;
 pub use thumbnails::{

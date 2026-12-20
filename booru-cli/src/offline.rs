@@ -70,6 +70,7 @@ fn open(site: &str) -> Result<Arc<dyn Provider>, Error> {
                 prefix,
                 limit,
                 Ok(vec![TagSuggestion {
+                    category: None,
                     name: sky.clone(),
                     post_count: Some(3),
                 }]),

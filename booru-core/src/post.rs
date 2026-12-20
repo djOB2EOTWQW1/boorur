@@ -1,4 +1,4 @@
-use crate::{Rating, SiteId, Tag};
+use crate::{PostTag, Rating, SiteId, Tag};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PostId {
@@ -15,7 +15,8 @@ pub enum DownloadUnavailable {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Post {
     pub id: PostId,
-    pub tags: Vec<Tag>,
+    pub tags: Vec<PostTag>,
+    pub media: MediaMetadata,
     pub rating: Rating,
     preview_url: Option<String>,
     sample_url: Option<String>,
@@ -32,7 +33,14 @@ impl Post {
     ) -> Self {
         Self {
             id,
-            tags,
+            tags: tags
+                .into_iter()
+                .map(|name| PostTag {
+                    name,
+                    category: None,
+                })
+                .collect(),
+            media: MediaMetadata::default(),
             rating,
             preview_url: preview_url.filter(|url| !url.trim().is_empty()),
             sample_url: None,
@@ -66,4 +74,32 @@ impl Post {
             .as_deref()
             .ok_or(DownloadUnavailable::MissingOriginalUrl)
     }
+}
+
+/// Confirmed properties of the original. Never inferred from a URL or a preview.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaMetadata {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub size_bytes: Option<u64>,
+    pub format: Option<MediaFormat>,
+    pub kind: Option<MediaKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaFormat {
+    Jpeg,
+    Png,
+    Gif,
+    WebP,
+    WebM,
+    Mp4,
+    Other(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    Image,
+    Animation,
+    Video,
 }

@@ -126,10 +126,12 @@ async fn suggestions_preserve_prefix_limit_order_and_optional_count() {
     let one = NonZeroU32::MIN;
     let two = NonZeroU32::new(2).unwrap();
     let known = TagSuggestion {
+        category: None,
         name: tag("blue_hair"),
         post_count: Some(0),
     };
     let unknown = TagSuggestion {
+        category: None,
         name: tag("blue_sky"),
         post_count: None,
     };

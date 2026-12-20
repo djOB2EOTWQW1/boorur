@@ -306,6 +306,7 @@ async fn switching_site_retires_pending_views_and_retains_original_jobs() {
     assert!(new.thumbnails().borrow().is_empty());
     new.set_input("sky", None);
     let reply = vec![TagSuggestion {
+        category: None,
         name: Tag::new("skyline").unwrap(),
         post_count: None,
     }];
