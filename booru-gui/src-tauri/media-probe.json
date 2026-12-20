@@ -1,0 +1,14 @@
+{
+  "productName": "boorur media probe",
+  "identifier": "io.github.djob2eotwqw1.boorur.media-probe",
+  "build": {
+    "beforeBuildCommand": "vite build --mode media-probe",
+    "frontendDist": "../dist-media-probe"
+  },
+  "app": {
+    "security": {
+      "capabilities": ["main"],
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src booru-probe:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  }
+}

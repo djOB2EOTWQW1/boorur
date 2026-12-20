@@ -8,5 +8,6 @@
 /booru-gui/src-tauri/gen/
 
 /booru-gui/dist-memory/
+/booru-gui/dist-media-probe/
 /booru-gui/dist-assets/
 /booru-gui/dist-packaging/

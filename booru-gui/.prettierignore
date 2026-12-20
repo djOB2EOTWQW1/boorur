@@ -4,5 +4,6 @@ src-tauri
 package-lock.json
 
 dist-memory
+dist-media-probe
 dist-assets
 dist-packaging

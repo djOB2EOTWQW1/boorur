@@ -1,11 +1,22 @@
-#[cfg(feature = "gui-bench")]
+#[cfg(all(
+    feature = "gui-bench",
+    not(all(feature = "media-probe", target_os = "linux"))
+))]
 mod bench;
 #[cfg(not(any(feature = "gui-bench", feature = "packaging-spike")))]
 mod bridge;
-#[cfg(feature = "gui-bench")]
+#[cfg(all(
+    feature = "gui-bench",
+    not(all(feature = "media-probe", target_os = "linux"))
+))]
 pub use bench::run;
+#[cfg(all(feature = "media-probe", target_os = "linux"))]
+mod media_probe;
 #[cfg(all(feature = "packaging-spike", not(feature = "gui-bench")))]
 mod packaging;
+#[cfg(all(feature = "media-probe", target_os = "linux"))]
+pub use media_probe::run;
+#[cfg(not(all(feature = "media-probe", target_os = "linux")))]
 mod window_state;
 
 #[cfg(not(feature = "gui-bench"))]

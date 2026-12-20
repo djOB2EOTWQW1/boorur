@@ -13,6 +13,7 @@
     "format:check": "prettier --check .",
     "tauri": "tauri",
     "build:packaging": "tauri build --features packaging-spike --config src-tauri/packaging.json -- --locked",
+    "bench:media": "tauri build --no-bundle --features media-probe --config src-tauri/media-probe.json -- --offline --locked",
     "bench:memory": "tauri build --no-bundle --features gui-bench --config src-tauri/memory.json",
     "dev:memory": "tauri dev --features gui-bench --config src-tauri/memory.json",
     "bench:assets": "tauri build --no-bundle --features bench-assets --config src-tauri/assets.json",

@@ -376,6 +376,7 @@ dependencies = [
  "booru-core",
  "booru-storage",
  "getrandom 0.4.4",
+ "gtk",
  "infer",
  "serde",
  "serde_json",
