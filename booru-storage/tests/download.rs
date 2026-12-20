@@ -826,3 +826,74 @@ async fn absent_system_directory_returns_a_request_to_choose_a_directory() {
     );
     assert!(!missing.exists());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn retry_does_not_follow_a_replaced_download_root() {
+    use booru_core::{
+        DownloadOptions, DownloadQuality, DownloadRoot, DownloadTemplate, Original, OriginalBody,
+        OriginalSource,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Media(AtomicUsize);
+    struct Body(Option<Vec<u8>>);
+
+    #[async_trait::async_trait]
+    impl OriginalSource for Media {
+        async fn open(&self, _: &str) -> Result<Original, OriginalError> {
+            if self.0.fetch_add(1, Ordering::Relaxed) == 0 {
+                Err(OriginalError::HttpStatus(503))
+            } else {
+                Ok(Original {
+                    extension: Some("png".into()),
+                    body: Box::new(Body(Some(b"file".to_vec()))),
+                })
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OriginalBody for Body {
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError> {
+            Ok(self.0.take())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let chosen = root.path().join("chosen");
+    let other = root.path().join("other");
+    fs::create_dir(&chosen).unwrap();
+    fs::create_dir(&other).unwrap();
+    let media = Arc::new(Media(AtomicUsize::new(0)));
+    let queue = DownloadQueue::new(
+        media.clone(),
+        Arc::new(DiskDownloadStore::from_paths(&paths)),
+    );
+    let mut view = queue.subscribe();
+    let id = queue
+        .enqueue_planned(
+            post("local-media".into()),
+            DownloadOptions {
+                root: DownloadRoot::manual(chosen.clone()).unwrap(),
+                quality: DownloadQuality::Original,
+                template: DownloadTemplate::flat(),
+            },
+            None,
+            Arc::new(|| unreachable!()),
+        )
+        .unwrap();
+    wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::WaitingRetry { .. })
+    })
+    .await;
+    fs::rename(&chosen, root.path().join("old")).unwrap();
+    std::os::unix::fs::symlink(&other, &chosen).unwrap();
+    let done = wait_job(&mut view, id, |j| !j.state.active()).await;
+    assert!(
+        matches!(done.state, DownloadState::Failed(error) if matches!(error.as_ref(), DownloadError::File(_)))
+    );
+    assert_eq!(media.0.load(Ordering::Relaxed), 1);
+    assert_eq!(fs::read_dir(other).unwrap().count(), 0);
+}

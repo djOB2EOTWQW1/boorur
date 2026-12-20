@@ -115,25 +115,17 @@ impl QueueDownloadStore for DiskDownloadStore {
     ) -> Result<Arc<dyn QueueDownloadStore>, DownloadError> {
         let destination = destination.clone();
         let files = file_io(move || {
-            use std::io::ErrorKind;
             let system = destination.uses_system_pictures();
-            match FileStore::for_destination(destination) {
-                Err(FileStoreError::Io { source, .. })
-                    if system
-                        && matches!(
-                            source.kind(),
-                            ErrorKind::NotFound
-                                | ErrorKind::NotADirectory
-                                | ErrorKind::PermissionDenied
-                        ) =>
-                {
-                    Err(DownloadPlanError::DirectoryRequired.into())
-                }
-                result => Ok(result?),
-            }
+            FileStore::for_destination(destination)
+                .map_err(|error| preparation_error(error, system))
         })
         .await?;
         Ok(Arc::new(self.with_files(files)))
+    }
+
+    async fn validate_destination(&self) -> Result<(), DownloadError> {
+        let files = self.files.clone();
+        file_io(move || Ok(files.validate_destination()?)).await
     }
 
     async fn save_controlled(
@@ -191,5 +183,44 @@ impl QueueDownloadStore for DiskDownloadStore {
                 }
             }
         }
+    }
+}
+
+fn preparation_error(error: FileStoreError, system: bool) -> DownloadError {
+    use std::io::ErrorKind;
+    if system
+        && let FileStoreError::Io { source, .. } = &error
+        && matches!(
+            source.kind(),
+            ErrorKind::NotFound
+                | ErrorKind::NotADirectory
+                | ErrorKind::PermissionDenied
+                | ErrorKind::ReadOnlyFilesystem
+        )
+    {
+        return DownloadPlanError::DirectoryRequired.into();
+    }
+    error.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::ErrorKind, path::PathBuf};
+
+    #[test]
+    fn read_only_system_pictures_requests_manual_selection() {
+        let read_only = || FileStoreError::Io {
+            path: PathBuf::from("pictures"),
+            source: ErrorKind::ReadOnlyFilesystem.into(),
+        };
+        assert!(matches!(
+            preparation_error(read_only(), true),
+            DownloadError::Plan(DownloadPlanError::DirectoryRequired)
+        ));
+        assert!(matches!(
+            preparation_error(read_only(), false),
+            DownloadError::File(_)
+        ));
     }
 }

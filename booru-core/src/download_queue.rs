@@ -79,6 +79,7 @@ struct Entry {
     control: Option<DownloadControl>,
     timer: Option<AbortHandle>,
     pending_plan: Option<PendingPlan>,
+    prepared_store: Option<Arc<dyn QueueDownloadStore>>,
 }
 
 struct Jobs {
@@ -245,6 +246,7 @@ impl DownloadQueue {
             control: None,
             timer: None,
             pending_plan,
+            prepared_store: None,
         });
         jobs.ready.push_back(id);
         self.inner.start_ready(&mut jobs);
@@ -324,32 +326,18 @@ impl Queue {
                     jobs.publish(id);
                 }
             });
-            let file = entry.job.saved_file.clone();
-            if file.is_none() {
+            if entry.job.saved_file.is_none() {
                 entry.job.attempt += 1;
                 entry.job.bytes_written = 0;
                 entry.job.total_bytes = None;
             }
             entry.job.state = DownloadState::Running;
             entry.control = Some(control.clone());
-            let post = entry.post.clone();
-            let store = entry.store.clone();
-            let destination = entry.job.destination.clone();
-            let quality = entry.job.quality;
             jobs.running += 1;
             jobs.publish(id);
             let queue = self.clone();
             tokio::spawn(async move {
-                let result = queue
-                    .download(
-                        &post,
-                        file,
-                        &control,
-                        store.as_ref(),
-                        destination.as_ref(),
-                        quality,
-                    )
-                    .await;
+                let result = queue.download(id, &control).await;
                 queue.finish(id, result);
             });
         }
@@ -357,38 +345,49 @@ impl Queue {
 
     async fn download(
         &self,
-        post: &Post,
-        saved: Option<SavedFile>,
+        id: JobId,
         control: &DownloadControl,
-        store: &dyn QueueDownloadStore,
-        destination: Option<&DownloadDestination>,
-        quality: DownloadQuality,
     ) -> Result<DownloadedPost, DownloadError> {
-        let file = match saved {
+        let (post, job, store, prepared) = {
+            let jobs = self.jobs.lock().unwrap();
+            let entry = &jobs.entries[id.0];
+            (
+                entry.post.clone(),
+                entry.job.clone(),
+                entry.store.clone(),
+                entry.prepared_store.clone(),
+            )
+        };
+        let file = match job.saved_file {
             Some(file) => {
                 control.begin_publication()?;
                 file
             }
             None => {
-                let url = match quality {
+                let url = match job.quality {
                     DownloadQuality::Original => post.download_url()?,
                     DownloadQuality::Sample => post
                         .sample_url()
                         .ok_or(DownloadPlanError::MissingSampleAndOriginal)?,
                 };
-                let targeted_store = match destination {
-                    Some(destination) => Some(store.for_destination(destination).await?),
-                    None => None,
+                let writer = match (prepared, job.destination) {
+                    (Some(writer), _) => {
+                        writer.validate_destination().await?;
+                        writer
+                    }
+                    (None, Some(destination)) => {
+                        let writer = store.for_destination(&destination).await?;
+                        self.jobs.lock().unwrap().entries[id.0].prepared_store =
+                            Some(writer.clone());
+                        writer
+                    }
+                    (None, None) => store.clone(),
                 };
                 let original = control.read(self.source.open(url)).await?;
-                targeted_store
-                    .as_deref()
-                    .unwrap_or(store)
-                    .save_controlled(&post.id, original, control)
-                    .await?
+                writer.save_controlled(&post.id, original, control).await?
             }
         };
-        finish_download(post, store, file).await
+        finish_download(&post, store.as_ref(), file).await
     }
 
     fn finish(self: &Arc<Self>, id: JobId, result: Result<DownloadedPost, DownloadError>) {

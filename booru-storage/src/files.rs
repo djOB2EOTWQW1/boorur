@@ -55,6 +55,13 @@ impl FileStore {
         })
     }
 
+    pub(crate) fn validate_destination(&self) -> Result<(), FileStoreError> {
+        if let Some(destination) = &self.destination {
+            verify_destination(destination, &self.directory)?;
+        }
+        Ok(())
+    }
+
     /// Publish the complete stream under the first available name for this post.
     /// An absent extension defaults to `bin`. An explicit extension must contain
     /// 1 to 10 ASCII letters or digits.
@@ -81,7 +88,7 @@ impl FileStore {
         let extension = extension.to_ascii_lowercase();
         let stem = match &self.destination {
             Some(destination) => {
-                verify_destination(destination, &self.directory)?;
+                self.validate_destination()?;
                 destination.stem().to_owned()
             }
             None => format!("post-{}-{}", id.site, id.number),

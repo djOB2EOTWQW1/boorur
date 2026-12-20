@@ -173,6 +173,11 @@ pub trait QueueDownloadStore: DownloadStore {
         Err(DownloadPlanError::UnsupportedDestination.into())
     }
 
+    /// Check that a previously prepared destination still resolves to the same directory.
+    async fn validate_destination(&self) -> Result<(), DownloadError> {
+        Ok(())
+    }
+
     async fn save_controlled(
         &self,
         id: &PostId,
