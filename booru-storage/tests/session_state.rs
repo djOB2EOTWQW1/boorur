@@ -470,3 +470,110 @@ async fn planned_download_uses_facade_privacy_for_preview_and_saved_path() {
     assert!(file.path.ends_with("one/14.02.2054/7.png"));
     assert_eq!(fs::read(&file.path).unwrap(), b"original");
 }
+
+#[tokio::test]
+async fn bookmark_confirmation_is_explicit_and_uses_the_private_download_context() {
+    use booru_storage::{BookmarkView, MetadataStore};
+    use std::{sync::Arc, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let media = Media::new();
+    let mut facade = app(&paths, &media);
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let folder = store.create_bookmark_folder(None, "Cities").unwrap();
+    let other = store.create_bookmark_folder(None, "Night").unwrap();
+    store
+        .set_bookmark_rule(
+            &BookmarkRule {
+                folder,
+                site: None,
+                tag: Tag::new("skyline").unwrap(),
+            },
+            true,
+        )
+        .unwrap();
+    let (private, selected) = loaded(&mut facade, true).await;
+    assert_eq!(
+        facade
+            .session_bookmark_suggestions(private, &selected, &store)
+            .unwrap(),
+        [folder]
+    );
+    assert!(
+        store
+            .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(facade.downloads().borrow().is_empty());
+
+    let destination = root.path().join("exported-originals");
+    std::fs::create_dir(&destination).unwrap();
+    let options = DownloadOptions {
+        root: DownloadRoot::manual(destination).unwrap(),
+        quality: DownloadQuality::Sample,
+        template: DownloadTemplate::new(&["{query}"], "{id}").unwrap(),
+    };
+    let original = || BookmarkOriginal {
+        options: options.clone(),
+        clock: Arc::new(|| DownloadDate::new(2054, 2, 14)),
+    };
+    let outcome = facade
+        .session_save_bookmark(
+            private,
+            &selected,
+            &mut store,
+            &[folder, other],
+            Some(original()),
+        )
+        .unwrap();
+    assert!(outcome.added);
+    let download = outcome.original.unwrap().unwrap();
+    let mut jobs = facade.downloads();
+    let repeat = facade
+        .session_save_bookmark(private, &selected, &mut store, &[folder], Some(original()))
+        .unwrap();
+    assert!(!repeat.added);
+    assert!(repeat.original.is_none());
+    assert!(
+        store
+            .bookmark_list(BookmarkView::Folder(other), |_| RatingSelection::Default)
+            .unwrap()
+            .is_empty()
+    );
+
+    facade.close_session(private);
+    assert!(
+        facade
+            .session_save_bookmark(private, &selected, &mut store, &[], None)
+            .is_err()
+    );
+    media.finish.add_permits(1);
+    let jobs = tokio::time::timeout(
+        Duration::from_secs(5),
+        jobs.wait_for(|jobs| {
+            jobs.iter()
+                .any(|job| job.id == download && !job.state.active())
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert!(
+        matches!(jobs[0].state, DownloadState::Succeeded),
+        "{:?}",
+        jobs[0]
+    );
+    let saved = jobs[0].saved_file.as_ref().unwrap();
+    assert!(saved.path.ends_with("exported-originals/7.png"));
+    assert_eq!(std::fs::read(&saved.path).unwrap(), b"original");
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
+            .unwrap()
+            .len(),
+        1
+    );
+}

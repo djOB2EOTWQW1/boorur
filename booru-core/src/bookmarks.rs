@@ -49,3 +49,41 @@ pub fn suggested_bookmark_folders(post: &Post, rules: &[BookmarkRule]) -> Vec<Bo
         .filter(|folder| seen.insert(*folder))
         .collect()
 }
+
+/// Persistence used by the application's two bookmark actions.
+pub trait BookmarkStore {
+    type Error: std::error::Error;
+
+    fn rules(&self) -> Result<Vec<BookmarkRule>, Self::Error>;
+
+    /// Atomically save the snapshot and confirmed folders.
+    /// True indicates this is the first insertion of the post.
+    fn save(
+        &mut self,
+        post: &Post,
+        folders: &[BookmarkFolderId],
+        thumbnail: Option<&[u8]>,
+    ) -> Result<bool, Self::Error>;
+}
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum SessionBookmarkError<E: std::error::Error> {
+    #[error(transparent)]
+    Selection(#[from] crate::HiddenSelection),
+    #[error("could not save or read bookmarks")]
+    Store(#[source] E),
+}
+
+/// Supplied only when the user has enabled automatic Original downloads.
+pub struct BookmarkOriginal {
+    pub options: crate::DownloadOptions,
+    pub clock: crate::DownloadClock,
+}
+
+#[derive(Debug)]
+pub struct BookmarkSaveOutcome {
+    pub added: bool,
+    /// Queue rejection leaves the committed bookmark available.
+    pub original: Option<Result<crate::JobId, crate::SessionDownloadError>>,
+}

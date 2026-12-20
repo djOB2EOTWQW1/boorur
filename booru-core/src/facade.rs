@@ -657,6 +657,49 @@ impl AppFacade {
         Ok((session, SelectedPost(post)))
     }
 
+    /// Compute the folder preselection without changing the library.
+    pub fn session_bookmark_suggestions<S: crate::BookmarkStore>(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        store: &S,
+    ) -> Result<Vec<crate::BookmarkFolderId>, crate::SessionBookmarkError<S::Error>> {
+        let (_, post) = self.tab_selection(id, selection)?;
+        let rules = store.rules().map_err(crate::SessionBookmarkError::Store)?;
+        Ok(crate::suggested_bookmark_folders(post.post(), &rules))
+    }
+
+    /// Save a confirmed selection. Only a ready thumbnail from its own tab is eligible.
+    pub fn session_save_bookmark<S: crate::BookmarkStore>(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        store: &mut S,
+        folders: &[crate::BookmarkFolderId],
+        original: Option<crate::BookmarkOriginal>,
+    ) -> Result<crate::BookmarkSaveOutcome, crate::SessionBookmarkError<S::Error>> {
+        let (session, selected) = self.tab_selection(id, selection)?;
+        let post = selected.post();
+        let receiver = session.thumbnails();
+        let thumbnail = receiver.borrow().iter().find_map(|card| {
+            if card.post == post.id
+                && card.preview_url.as_deref() == post.preview_url()
+                && let crate::ThumbnailState::Ready(bytes) = &card.state
+            {
+                return Some(bytes.clone());
+            }
+            None
+        });
+        let added = store
+            .save(post, folders, thumbnail.as_deref())
+            .map_err(crate::SessionBookmarkError::Store)?;
+        let original = original.filter(|_| added).map(|mut settings| {
+            settings.options.quality = crate::DownloadQuality::Original;
+            self.session_enqueue_planned(id, selection, settings.options, settings.clock)
+        });
+        Ok(crate::BookmarkSaveOutcome { added, original })
+    }
+
     pub fn session_enqueue(
         &self,
         id: SessionId,

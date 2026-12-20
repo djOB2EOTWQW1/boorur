@@ -455,3 +455,20 @@ pub(crate) fn all_rules(conn: &Connection) -> Result<Vec<BookmarkRule>, Bookmark
     }
     Ok(rules)
 }
+
+impl booru_core::BookmarkStore for MetadataStore {
+    type Error = BookmarkError;
+
+    fn rules(&self) -> Result<Vec<BookmarkRule>, Self::Error> {
+        self.bookmark_rules()
+    }
+
+    fn save(
+        &mut self,
+        post: &Post,
+        folders: &[BookmarkFolderId],
+        thumbnail: Option<&[u8]>,
+    ) -> Result<bool, Self::Error> {
+        self.save_bookmark(post, folders, thumbnail)
+    }
+}
