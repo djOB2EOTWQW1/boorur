@@ -86,6 +86,8 @@ pub struct GuiPreferences {
     pub density: Density,
     #[serde(deserialize_with = "enum_string")]
     pub history: HistoryPolicy,
+    pub unload_minutes: Option<std::num::NonZeroU32>,
+    pub unload_memory_bytes: Option<std::num::NonZeroU64>,
     pub welcome_completed: bool,
     #[serde(deserialize_with = "read_ratings")]
     ratings: BTreeMap<String, Vec<StoredRating>>,
@@ -100,6 +102,8 @@ impl Default for GuiPreferences {
             theme: Theme::A1,
             density: Density::Medium,
             history: HistoryPolicy::Session,
+            unload_minutes: std::num::NonZeroU32::new(15),
+            unload_memory_bytes: None,
             welcome_completed: false,
             ratings: BTreeMap::new(),
         }
@@ -107,6 +111,14 @@ impl Default for GuiPreferences {
 }
 
 impl GuiPreferences {
+    pub fn unload_policy(&self) -> booru_core::UnloadPolicy {
+        booru_core::UnloadPolicy {
+            idle: self
+                .unload_minutes
+                .map(|v| std::time::Duration::from_secs(u64::from(v.get()) * 60)),
+            memory_bytes: self.unload_memory_bytes.map(|v| v.get()),
+        }
+    }
     /// None restores inheritance. Some(empty) blocks all ratings on this site.
     pub fn set_ratings(&mut self, site: &SiteId, selected: Option<BTreeSet<Rating>>) {
         match selected {

@@ -339,6 +339,7 @@ pub struct AppFacade {
     queue: DownloadQueue,
     site: Option<SiteSession>,
     pub(crate) tabs: HashMap<SessionId, Tab>,
+    pub(crate) closed: std::collections::VecDeque<Tab>,
     preview_budget: Arc<Semaphore>,
     cooldowns: HashMap<(SiteId, AccountScope), Arc<Cooldown>>,
 }
@@ -359,6 +360,7 @@ impl AppFacade {
             queue,
             site: None,
             tabs: HashMap::new(),
+            closed: Default::default(),
             preview_budget: Arc::new(Semaphore::new(DEFAULT_CONCURRENCY.get())),
             cooldowns: HashMap::new(),
         }
@@ -557,7 +559,12 @@ impl AppFacade {
     /// Apply a resolved rating policy to all tabs of this site before any new page is published.
     pub fn set_site_ratings(&mut self, site: &SiteId, ratings: RatingSelection) -> usize {
         let mut changed = 0;
-        for tab in self.tabs.values_mut().filter(|tab| &tab.draft.site == site) {
+        for tab in self
+            .tabs
+            .values_mut()
+            .chain(self.closed.iter_mut())
+            .filter(|tab| &tab.draft.site == site)
+        {
             let current = tab
                 .session
                 .as_ref()
@@ -585,7 +592,12 @@ impl AppFacade {
     /// Return the affected tabs to drafts before opening a replacement account.
     pub fn invalidate_account(&mut self, site: &SiteId, account: AccountScope) -> usize {
         let mut changed = 0;
-        for tab in self.tabs.values_mut().filter(|tab| &tab.draft.site == site) {
+        for tab in self
+            .tabs
+            .values_mut()
+            .chain(self.closed.iter_mut())
+            .filter(|tab| &tab.draft.site == site)
+        {
             if tab
                 .session
                 .as_ref()

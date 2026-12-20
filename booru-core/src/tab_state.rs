@@ -120,3 +120,67 @@ impl AppFacade {
         Ok(true)
     }
 }
+
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnloadPolicy {
+    pub idle: Option<Duration>,
+    pub memory_bytes: Option<u64>,
+}
+impl Default for UnloadPolicy {
+    fn default() -> Self {
+        Self {
+            idle: Some(Duration::from_secs(900)),
+            memory_bytes: None,
+        }
+    }
+}
+impl UnloadPolicy {
+    pub fn due(self, idle: Duration, used: u64) -> bool {
+        self.idle.is_some_and(|limit| idle >= limit)
+            || self.memory_bytes.is_some_and(|limit| used > limit)
+    }
+}
+
+impl AppFacade {
+    /// Process one candidate per measurement so pressure is rechecked after releasing memory.
+    pub fn unload_candidate(&self, policy: UnloadPolicy, used: u64) -> Option<SessionId> {
+        self.tabs
+            .iter()
+            .filter_map(|(&id, tab)| {
+                let since = tab.background_since?;
+                (tab.session.is_some() && policy.due(since.elapsed(), used)).then_some((since, id))
+            })
+            .min_by_key(|(since, _)| *since)
+            .map(|(_, id)| id)
+    }
+    pub fn loaded_except(&self, keep: SessionId) -> Vec<SessionId> {
+        self.tabs
+            .iter()
+            .filter_map(|(&id, t)| (id != keep && t.session.is_some()).then_some(id))
+            .collect()
+    }
+
+    /// The caller unloads live ordinary tabs before moving them to the session stack.
+    pub fn close_detached(&mut self, id: SessionId, limit: usize) -> bool {
+        if self.privacy(id) == Some(Privacy::Private) || limit == 0 {
+            if limit == 0 {
+                self.closed.clear();
+            }
+            return self.close_session(id);
+        }
+        if self.tabs.get(&id).is_none_or(|t| t.session.is_some()) {
+            return false;
+        }
+        self.closed.push_front(self.tabs.remove(&id).unwrap());
+        self.closed.truncate(limit);
+        true
+    }
+    pub fn reopen_closed(&mut self) -> Option<SessionId> {
+        let tab = self.closed.pop_front()?;
+        let id = SessionId::new();
+        self.tabs.insert(id, tab);
+        Some(id)
+    }
+}

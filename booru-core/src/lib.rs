@@ -48,4 +48,5 @@ pub use download_queue::{
 
 mod tab_state;
 pub mod visibility;
+pub use tab_state::UnloadPolicy;
 pub use tab_state::{FeedImage, OrdinaryTab, Privacy, SavedFeed, TabPhase, TabView};

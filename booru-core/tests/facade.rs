@@ -1229,3 +1229,27 @@ async fn duplicate_has_independent_permissions_view_and_privacy() {
     app.close_session(b);
     assert_eq!(app.tab_phase(b), None);
 }
+
+#[tokio::test(start_paused = true)]
+async fn oldest_background_tab_first_under_pressure_or_idle() {
+    use booru_core::UnloadPolicy;
+    let mut app = client().app;
+    let (one, _) = Catalog::new("one");
+    let a = open_tab(&mut app, one.clone());
+    let b = open_tab(&mut app, one.clone());
+    let _active = open_tab(&mut app, one);
+    let mut p = UnloadPolicy::default();
+    app.background_session(b);
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    app.background_session(a);
+    assert_eq!(app.unload_candidate(p, 500), None);
+    p.memory_bytes = Some(100);
+    assert_eq!(app.unload_candidate(p, 500), Some(b));
+    app.unload_session(b, |f| Ok::<_, ()>(Arc::new(f.clone())))
+        .unwrap();
+    assert_eq!(app.unload_candidate(p, 50), None);
+    tokio::time::advance(std::time::Duration::from_secs(900)).await;
+    assert_eq!(app.unload_candidate(p, 50), Some(a));
+    app.close_session(a);
+    assert_eq!(app.unload_candidate(p, 500), None);
+}

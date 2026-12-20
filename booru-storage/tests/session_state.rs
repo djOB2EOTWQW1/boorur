@@ -103,3 +103,47 @@ async fn damaged_feed_keeps_only_validated_draft() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn closed_stack_has_a_limit_ignores_private_and_honors_invalidation() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let state = SessionState::new(&paths);
+    let mut a = app(&paths, &Media::new());
+    let (first, _) = loaded(&mut a, false).await;
+    let (second, old) = loaded(&mut a, false).await;
+    let (private, _) = loaded(&mut a, true).await;
+    for id in [first, second, private] {
+        state.close(&mut a, id, 1).unwrap();
+        assert!(a.session_draft(id).is_none());
+    }
+    let reopened = a.reopen_closed().unwrap();
+    assert!(a.reopen_closed().is_none());
+    assert_eq!(a.privacy(reopened), Some(Privacy::Normal));
+    let s = activate(&mut a, reopened);
+    assert!(s.feed().resolve(&old).is_none());
+    assert_eq!(s.selected_post(), Some(&old.post().id));
+    state.close(&mut a, reopened, 1).unwrap();
+    a.invalidate_account(&old.post().id.site, AccountScope::Anonymous);
+    let id = a.reopen_closed().unwrap();
+    assert_eq!(a.tab_phase(id), Some(TabPhase::Draft));
+}
+
+#[tokio::test]
+async fn failed_save_preserves_live_feed_and_private_unload_needs_no_files() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let bad = root.path().join("file");
+    std::fs::write(&bad, b"x").unwrap();
+    let state = SessionState::new(&booru_storage::AppPaths::new(&bad, &bad, &bad));
+    let mut a = app(&p, &Media::new());
+    let (id, old) = loaded(&mut a, false).await;
+    assert!(state.unload(&mut a, id).is_err());
+    assert!(a.session(id).unwrap().feed().resolve(&old).is_some());
+    let (private, post) = loaded(&mut a, true).await;
+    assert!(state.unload(&mut a, private).unwrap());
+    assert!(a.session_download(private, &post).is_err());
+    let s = activate(&mut a, private);
+    assert!(s.feed().resolve(&post).is_none());
+    assert_eq!(s.selected_post(), Some(&post.post().id));
+}

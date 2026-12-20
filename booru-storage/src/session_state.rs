@@ -286,3 +286,34 @@ impl SessionState {
             .collect())
     }
 }
+
+impl SessionState {
+    pub fn close(&self, app: &mut AppFacade, id: SessionId, limit: usize) -> io::Result<bool> {
+        if limit > 0 && app.privacy(id) == Some(Privacy::Normal) {
+            self.unload(app, id)?;
+        }
+        Ok(app.close_detached(id, limit))
+    }
+    pub fn unload_others(&self, app: &mut AppFacade, keep: SessionId) -> io::Result<usize> {
+        if app.privacy(keep).is_none() {
+            return Ok(0);
+        }
+        let ids = app.loaded_except(keep);
+        for &id in &ids {
+            self.unload(app, id)?;
+        }
+        Ok(ids.len())
+    }
+    pub fn tick(
+        &self,
+        app: &mut AppFacade,
+        policy: UnloadPolicy,
+        used: u64,
+    ) -> io::Result<Option<SessionId>> {
+        let id = app.unload_candidate(policy, used);
+        if let Some(id) = id {
+            self.unload(app, id)?;
+        }
+        Ok(id)
+    }
+}
