@@ -24,4 +24,15 @@ impl RatingSelection {
             Self::Explicit(selected) => selected.contains(&rating),
         }
     }
+
+    /// Resolve a policy for a particular site without widening an empty match.
+    pub fn for_site(&self, supported: &[Rating]) -> Self {
+        Self::Explicit(
+            supported
+                .iter()
+                .copied()
+                .filter(|r| self.allows(*r))
+                .collect(),
+        )
+    }
 }

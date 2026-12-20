@@ -37,3 +37,28 @@ fn explicit_selection_admits_exactly_the_chosen_ratings() {
     assert!(selection.allows(Explicit));
     assert!(!selection.allows(General));
 }
+
+#[test]
+fn effective_ratings_do_not_substitute_another_sites_safe_rating() {
+    let yande = [Safe, Questionable, Explicit];
+    let other = [General, Sensitive, Questionable, Explicit];
+    let default = RatingSelection::Default;
+    assert_eq!(
+        default.for_site(&yande),
+        RatingSelection::Explicit([Safe].into())
+    );
+    assert_eq!(
+        default.for_site(&other),
+        RatingSelection::Explicit([General].into())
+    );
+    let empty = RatingSelection::Explicit(Default::default());
+    assert_eq!(empty.for_site(&yande), empty);
+    assert_eq!(
+        RatingSelection::Explicit([Safe].into()).for_site(&other),
+        empty
+    );
+    assert_eq!(
+        RatingSelection::Explicit([General, Questionable].into()).for_site(&yande),
+        RatingSelection::Explicit([Questionable].into())
+    );
+}
