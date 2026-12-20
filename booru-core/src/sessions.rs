@@ -13,7 +13,7 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{
     AutocompleteState, FilteredPage, FilteredPageSummary, FilteredSearchError, HiddenSelection,
-    ProviderError, SearchQuery, SiteId, SiteSession, ThumbnailCard,
+    PostId, ProviderError, SearchQuery, SiteId, SiteSession, Tag, ThumbnailCard,
     blacklist::ActiveRules,
     visibility::{Feed, VisiblePost},
 };
@@ -118,6 +118,7 @@ pub struct TabSession {
     pub(crate) account: AccountScope,
     generation: u64,
     foreground: bool,
+    selected: Option<PostId>,
     focus: Option<VisiblePost>,
     focus_revocation: watch::Sender<()>,
 }
@@ -129,6 +130,7 @@ impl TabSession {
             account,
             generation,
             foreground: true,
+            selected: None,
             focus: None,
             focus_revocation: watch::channel(()).0,
         }
@@ -144,17 +146,19 @@ impl TabSession {
             .expect("a tab always has a filtered feed")
     }
 
-    pub fn start_filtered(
-        &mut self,
-        query: SearchQuery,
-        rules: ActiveRules,
-        size: NonZeroU32,
-        reset_temporary: bool,
-    ) -> Result<(), FilteredSearchError> {
-        self.site
-            .start_filtered(query, rules, size, reset_temporary)?;
-        self.clear_focus();
-        Ok(())
+    /// Replace the search under the tab's current site rating policy and rules.
+    pub fn start_search(&mut self, tags: Vec<Tag>, reset_temporary: bool) {
+        let query = SearchQuery {
+            tags,
+            ratings: self.site.filtered_query().ratings.clone(),
+        };
+        self.site.restart_filtered(query, reset_temporary);
+        self.clear_selection();
+    }
+
+    /// May identify a hidden post. Media still requires a selection from the active feed.
+    pub fn selected_post(&self) -> Option<&PostId> {
+        self.selected.as_ref()
     }
 
     pub fn request_filtered(
@@ -172,10 +176,15 @@ impl TabSession {
 
     pub fn reveal_filtered(&mut self, temporary: bool) {
         self.site.reveal_filtered(temporary);
+        self.refresh_focus();
     }
 
     pub fn replace_filtered_rules(&mut self, rules: ActiveRules) -> bool {
-        self.site.replace_filtered_rules(rules)
+        let updated = self.site.replace_filtered_rules(rules);
+        if updated {
+            self.refresh_focus();
+        }
+        updated
     }
 
     pub fn set_input(&mut self, prefix: &str, limit: Option<NonZeroU32>) {
@@ -208,14 +217,27 @@ impl TabSession {
                 return Ok(());
             }
         }
-        self.clear_focus();
+        self.clear_selection();
+        self.selected = selection.map(|selection| selection.post().id.clone());
         self.focus = selection.cloned();
         Ok(())
     }
 
-    fn clear_focus(&mut self) {
+    fn clear_selection(&mut self) {
+        self.selected = None;
         self.focus = None;
         self.focus_revocation.send_replace(());
+    }
+
+    fn refresh_focus(&mut self) {
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|focus| self.feed().resolve(focus).is_none())
+        {
+            self.focus = None;
+            self.focus_revocation.send_replace(());
+        }
     }
 
     pub(crate) fn focus_lease(
@@ -248,6 +270,6 @@ impl TabSession {
 
     pub(crate) fn set_generation(&mut self, generation: u64) {
         self.generation = generation;
-        self.clear_focus();
+        self.clear_selection();
     }
 }

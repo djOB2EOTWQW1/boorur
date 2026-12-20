@@ -297,7 +297,7 @@ impl Loader {
     }
 
     async fn run(self: Arc<Self>, request: ThumbnailRequest) {
-        let _slot = match &self.budget {
+        let slot = match &self.budget {
             Some(budget) => Some(budget.acquire().await.expect("preview budget stays open")),
             None => None,
         };
@@ -305,7 +305,9 @@ impl Loader {
             return;
         }
         let mut errors = Vec::new();
-        if let Some(state) = self.load(&request, &mut errors).await {
+        let state = self.load(&request, &mut errors).await;
+        drop(slot);
+        if let Some(state) = state {
             let mut queue = self.queue.lock().unwrap();
             if request.is_current() {
                 request.retire();

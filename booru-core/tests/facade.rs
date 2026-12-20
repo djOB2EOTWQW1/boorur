@@ -178,6 +178,38 @@ impl QueueDownloadStore for Memory {
     }
 }
 
+struct AlternateDestination;
+
+#[async_trait]
+impl DownloadStore for AlternateDestination {
+    async fn save_original(
+        &self,
+        id: &PostId,
+        original: Original,
+    ) -> Result<SavedFile, DownloadError> {
+        self.save_controlled(id, original, &DownloadControl::default())
+            .await
+    }
+
+    async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError> {
+        Memory.save_metadata(post).await
+    }
+}
+
+#[async_trait]
+impl QueueDownloadStore for AlternateDestination {
+    async fn save_controlled(
+        &self,
+        id: &PostId,
+        original: Original,
+        control: &DownloadControl,
+    ) -> Result<SavedFile, DownloadError> {
+        let mut file = Memory.save_controlled(id, original, control).await?;
+        file.path = std::path::Path::new("other-destination").join(file.path);
+        Ok(file)
+    }
+}
+
 struct Client {
     app: AppFacade,
     previews: mpsc::UnboundedReceiver<Request<Vec<u8>>>,
@@ -507,6 +539,7 @@ async fn tab_pages_and_permissions_are_local_and_jobs_outlive_tabs() {
     assert!(app.session_enqueue(same_site, &sa).is_err());
 
     let job_a = app.session_enqueue(a, &sa).unwrap();
+    app.set_download_store(Arc::new(AlternateDestination));
     assert_eq!(app.session_enqueue(same_site, &sc).unwrap(), job_a);
     let job_b = app.session_enqueue(b, &sb).unwrap();
     assert_ne!(job_a, job_b);
@@ -539,12 +572,16 @@ async fn tab_pages_and_permissions_are_local_and_jobs_outlive_tabs() {
     .await
     .unwrap()
     .unwrap();
-    for job in jobs.iter() {
-        assert_eq!(
-            job.saved_file.as_ref().unwrap().path,
-            std::path::PathBuf::from(format!("{}-9", job.post.site))
-        );
-    }
+    assert_eq!(jobs[0].id, job_a);
+    assert_eq!(
+        jobs[0].saved_file.as_ref().unwrap().path,
+        std::path::Path::new("one-9")
+    );
+    assert_eq!(jobs[1].id, job_b);
+    assert_eq!(
+        jobs[1].saved_file.as_ref().unwrap().path,
+        std::path::Path::new("other-destination/two-9")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -882,4 +919,149 @@ async fn previews_share_four_slots_with_sample_and_queue_has_two_independent_slo
     .await
     .unwrap()
     .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn hidden_selection_keeps_only_the_panel_identity_and_never_renews_a_permission() {
+    use booru_core::blacklist::*;
+    let Client {
+        mut app,
+        mut previews,
+        ..
+    } = client();
+    let (one, _) = Catalog::new("one");
+    let a = open_tab(&mut app, one.clone());
+    let b = open_tab(&mut app, one.clone());
+    let rule = Rule {
+        id: RuleId(1),
+        scope: Scope::Global,
+        enabled: true,
+        except: Default::default(),
+        expression: Expression::parse("-cat").unwrap().unwrap(),
+    };
+    let session = app.session(a).unwrap();
+    assert!(session.replace_filtered_rules(ActiveRules::new(one.site.clone(), true, &[rule])));
+    session.reveal_filtered(true);
+    for id in [a, b] {
+        let session = app.session(id).unwrap();
+        for _ in 0..2 {
+            let response = session.request_filtered().unwrap().await;
+            session.finish_filtered(response).unwrap();
+        }
+    }
+
+    let session = app.session(a).unwrap();
+    let selection = session.feed().visible().next().unwrap();
+    let id = selection.post().id.clone();
+    session.set_focus(Some(&selection)).unwrap();
+    let sample = tokio::spawn(app.session_sample(a, &selection).unwrap().unwrap());
+    let mut reply = requested(&mut previews, "one/sample/9").await;
+
+    let session = app.session(a).unwrap();
+    session.reveal_filtered(false);
+    assert_eq!(session.selected_post(), Some(&id));
+    assert!(session.feed().hidden(&id));
+    timeout(WAIT, reply.closed()).await.unwrap();
+    assert!(sample.await.unwrap().is_none());
+    assert!(app.session_sample(a, &selection).is_err());
+    assert!(app.session_download(a, &selection).is_err());
+    assert!(app.session_enqueue(a, &selection).is_err());
+    let other_selection = app.session(b).unwrap().feed().visible().next().unwrap();
+    assert!(app.session_download(b, &other_selection).is_ok());
+
+    let session = app.session(a).unwrap();
+    session.reveal_filtered(true);
+    let shown = session.feed().visible().next().unwrap();
+    assert_eq!(shown.post().id, id);
+    assert!(app.session_sample(a, &shown).is_err());
+    assert!(app.session_enqueue(a, &selection).is_err());
+    app.session(a).unwrap().set_focus(Some(&shown)).unwrap();
+    let late = app.session_sample(a, &shown).unwrap().unwrap();
+    let actual = tokio::spawn(late);
+    let mut reply = requested(&mut previews, "one/sample/9").await;
+    app.session(a).unwrap().set_focus(None).unwrap();
+    timeout(WAIT, reply.closed()).await.unwrap();
+    assert!(actual.await.unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn account_change_cancels_pending_search_and_input_of_only_its_tabs() {
+    use booru_core::AccountScope;
+    let Client { mut app, .. } = client();
+    let (searches, mut search_requests) = mpsc::unbounded_channel();
+    let (suggestions, mut suggestion_requests) = mpsc::unbounded_channel();
+    let site = SiteId::new("one").unwrap();
+    let provider = Arc::new(ControlledCatalog {
+        site: site.clone(),
+        searches,
+        suggestions,
+    });
+    let a = activate_tab(&mut app, provider.clone(), AccountScope::Authenticated(1));
+    let b = activate_tab(&mut app, provider.clone(), AccountScope::Authenticated(2));
+    let session = app.session(a).unwrap();
+    let a_search = tokio::spawn(session.request_filtered().unwrap());
+    let mut a_reply = requested(&mut search_requests, "tab").await;
+    let mut a_input = session.suggestions();
+    session.set_input("old", None);
+    let mut a_suggestion_reply = requested(&mut suggestion_requests, "old").await;
+
+    let session = app.session(b).unwrap();
+    let b_search = tokio::spawn(session.request_filtered().unwrap());
+    let b_reply = requested(&mut search_requests, "tab").await;
+    let mut b_input = session.suggestions();
+    session.set_input("new", None);
+    let b_suggestion_reply = requested(&mut suggestion_requests, "new").await;
+    b_reply.send(Ok(PostPage::default())).unwrap();
+    session.finish_filtered(b_search.await.unwrap()).unwrap();
+
+    assert_eq!(
+        app.invalidate_account(&site, AccountScope::Authenticated(1)),
+        1
+    );
+    timeout(WAIT, a_reply.closed()).await.unwrap();
+    timeout(WAIT, a_suggestion_reply.closed()).await.unwrap();
+    assert!(
+        matches!(&*a_input.borrow_and_update(), AutocompleteState::Ready(Ok(values)) if values.is_empty())
+    );
+    b_suggestion_reply
+        .send(Ok(vec![TagSuggestion {
+            name: Tag::new("new_result").unwrap(),
+            category: None,
+            post_count: None,
+        }]))
+        .unwrap();
+    timeout(
+        WAIT,
+        b_input.wait_for(
+            |state| matches!(state, AutocompleteState::Ready(Ok(values)) if values.len() == 1),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    let active = app
+        .activate_session(
+            a,
+            AccountScope::Authenticated(3),
+            booru_core::blacklist::ActiveRules::new(site, true, &[]),
+            page(1).size,
+            |_| Ok(provider),
+        )
+        .unwrap();
+    assert!(active.finish_filtered(a_search.await.unwrap()).is_err());
+    assert!(active.feed().visible().next().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_tab_search_inherits_current_rating_policy() {
+    let Client { mut app, .. } = client();
+    let (one, _) = Catalog::new("one");
+    let a = open_tab(&mut app, one.clone());
+    app.set_site_ratings(&one.site, RatingSelection::Explicit(Default::default()));
+    let session = app.session(a).unwrap();
+    session.start_search(vec![Tag::new("artist").unwrap()], true);
+    let response = session.request_filtered().unwrap().await;
+    assert!(!session.finish_filtered(response).unwrap().has_next);
+    assert!(one.searches.lock().unwrap().is_empty());
 }

@@ -119,15 +119,24 @@ impl SiteSession {
             .query
     }
 
-    fn reset_ratings(&mut self, ratings: RatingSelection) {
+    pub(crate) fn restart_filtered(&mut self, query: SearchQuery, reset_temporary: bool) {
         let state = self
             .filtered
             .as_ref()
             .expect("a tab always has a filtered feed");
-        let mut query = state.query.clone();
+        self.start_filtered(
+            query,
+            state.feed.rules().clone(),
+            state.size,
+            reset_temporary,
+        )
+        .expect("current rules belong to the same site");
+    }
+
+    fn reset_ratings(&mut self, ratings: RatingSelection) {
+        let mut query = self.filtered_query().clone();
         query.ratings = ratings;
-        self.start_filtered(query, state.feed.rules().clone(), state.size, true)
-            .expect("current rules belong to the same site");
+        self.restart_filtered(query, true);
         self.autocomplete =
             AutocompleteSession::with_cooldown(self.provider.clone(), self.cooldown.clone());
     }
@@ -544,7 +553,11 @@ impl AppFacade {
                 biased;
                 _ = focus.changed() => None,
                 _ = revoked.changed() => None,
-                result = sample => Some(result),
+                result = sample => {
+                    let current = matches!(focus.has_changed(), Ok(false))
+                        && matches!(revoked.has_changed(), Ok(false));
+                    current.then_some(result)
+                },
             }
         }))
     }
@@ -578,7 +591,7 @@ impl AppFacade {
             tokio::select! {
                 biased;
                 _=revoked.changed()=>None,
-                result=sample=>Some(result),
+                result=sample=>matches!(revoked.has_changed(), Ok(false)).then_some(result),
             }
         }))
     }
