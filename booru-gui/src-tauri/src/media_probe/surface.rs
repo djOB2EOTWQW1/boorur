@@ -21,6 +21,7 @@ struct Playback {
     error: Option<String>,
     size: (i32, i32),
     clocks: Clocks,
+    gl_context: Option<gtk::gdk::GLContext>,
 }
 
 pub struct Surface {
@@ -63,9 +64,8 @@ impl Surface {
                 Propagation::Stop
             });
             let playback = Rc::clone(&playback);
-            area.connect_unrealize(move |area| {
-                area.make_current();
-                playback.borrow_mut().player.take();
+            area.connect_unrealize(move |_| {
+                dispose_player(&mut playback.borrow_mut());
             });
             area.upcast()
         } else {
@@ -123,15 +123,8 @@ impl Surface {
             viewer.set_default_size(720, 440);
             viewer.add(&area);
             let player = Rc::clone(&playback);
-            let widget = area.downgrade();
             viewer.connect_delete_event(move |_, _| {
-                if let Some(area) = widget.upgrade()
-                    && let Some(area) = area.downcast_ref::<gtk::GLArea>()
-                    && area.is_realized()
-                {
-                    area.make_current();
-                }
-                player.borrow_mut().player.take();
+                dispose_player(&mut player.borrow_mut());
                 Propagation::Proceed
             });
             let player = Rc::clone(&playback);
@@ -163,12 +156,19 @@ impl Surface {
             viewer,
             panel,
         };
-        if let Some(gl_area) = surface.area.downcast_ref::<gtk::GLArea>() {
-            gl_area.make_current();
-            if let Some(error) = gl_area.error() {
+        let gl_context = if let Some(area) = surface.area.downcast_ref::<gtk::GLArea>() {
+            area.make_current();
+            if let Some(error) = area.error() {
                 return Err(error.to_string());
             }
-        }
+            let context = area.context().ok_or("missing GTK GL context")?;
+            if gtk::gdk::GLContext::current().as_ref() != Some(&context) {
+                return Err("GTK GL context is not current".into());
+            }
+            Some(context)
+        } else {
+            None
+        };
 
         let mut player = Player::new()?;
         player.init_render(gl)?;
@@ -176,6 +176,7 @@ impl Surface {
         player.open(source)?;
         let mut playback = surface.playback.borrow_mut();
         playback.opened = Some(opened);
+        playback.gl_context = gl_context;
         playback.player = Some(player);
         drop(playback);
 
@@ -276,18 +277,30 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        if let Some(area) = self.area.downcast_ref::<gtk::GLArea>()
-            && area.is_realized()
-        {
-            area.make_current();
-        }
-        self.playback.borrow_mut().player.take();
+        dispose_player(&mut self.playback.borrow_mut());
         if let Some(viewer) = &self.viewer {
             viewer.close();
         } else if self.area.parent().is_some() {
             self.panel.remove(&self.area);
         }
     }
+}
+
+fn dispose_player(playback: &mut Playback) {
+    if playback.player.is_none() {
+        return;
+    }
+    if let Some(context) = &playback.gl_context {
+        context.make_current();
+        if gtk::gdk::GLContext::current().as_ref() != Some(context) {
+            // libmpv mandates the original current context for disposal. Exit
+            // the isolated probe without running invalid GL cleanup or a core dump.
+            eprintln!("media probe: lost OpenGL context during disposal");
+            std::process::exit(2);
+        }
+    }
+    playback.player.take();
+    playback.gl_context.take();
 }
 
 fn physical_size(area: &impl IsA<gtk::Widget>) -> (i32, i32) {

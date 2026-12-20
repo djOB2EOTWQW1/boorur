@@ -87,6 +87,7 @@
     await report('paused');
     await wait(220);
     const pausedAt = await command<Status>('status');
+    await report('pausedStable');
     await wait(220);
     const pausedLater = await command<Status>('status');
     await command('play');
