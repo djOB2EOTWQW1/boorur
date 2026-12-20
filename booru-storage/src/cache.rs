@@ -59,6 +59,7 @@ impl<'a> CacheKey<'a> {
 #[derive(Debug)]
 pub struct CacheStore {
     connection: Connection,
+    _lease: Option<std::sync::Arc<std::fs::File>>,
     policy: CachePolicy,
     now: fn() -> SystemTime,
 }
@@ -74,6 +75,7 @@ impl CacheStore {
         migrate(&mut connection, MIGRATIONS)?;
         Ok(Self {
             connection,
+            _lease: paths.lease.clone(),
             policy,
             now: SystemTime::now,
         })
@@ -203,6 +205,54 @@ impl CacheStore {
         let evicted = trim_to(&tx, self.policy.max_bytes)?;
         tx.commit()?;
         Ok(expired + evicted)
+    }
+
+    /// Remove thumbnails while retaining all named cache namespaces.
+    pub fn clear_thumbnails(&mut self) -> Result<usize, StorageError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM cache_entries WHERE kind = 'thumbnail'", [])?)
+    }
+
+    /// Remove entries in a single named cache namespace.
+    pub fn clear_named(&mut self, namespace: &str) -> Result<usize, StorageError> {
+        Ok(self.connection.execute(
+            "DELETE FROM cache_entries WHERE kind = 'named' AND namespace = ?1",
+            [namespace],
+        )?)
+    }
+
+    /// Remove expired entries without changing the configured payload limit.
+    pub fn expire(&mut self) -> Result<usize, StorageError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let expired = delete_expired(&tx, timestamp((self.now)())?)?;
+        tx.commit()?;
+        Ok(expired)
+    }
+
+    /// Enforce a new payload limit immediately, independently of expiration.
+    pub fn set_limit(&mut self, max_bytes: u64) -> Result<usize, StorageError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let removed = trim_to(&tx, max_bytes)?;
+        tx.commit()?;
+        self.policy.max_bytes = max_bytes;
+        Ok(removed)
+    }
+
+    /// Apply a TTL to future thumbnail writes. Existing deadlines are retained.
+    pub fn set_thumbnail_ttl(&mut self, ttl: Duration) {
+        self.policy.thumbnail_ttl = ttl;
+    }
+
+    /// Reclaim unused SQLite pages on disk. Keep this explicit because VACUUM
+    /// requires temporary space and can be busy while another connection writes.
+    pub fn compact(&mut self) -> Result<(), StorageError> {
+        self.connection.execute_batch("VACUUM")?;
+        Ok(())
     }
 
     /// Remove all entries from the cache database and return the number removed.

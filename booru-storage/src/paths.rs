@@ -1,17 +1,23 @@
 use booru_core::{DownloadPlanError, DownloadRoot};
 use directories::{ProjectDirs, UserDirs};
-use std::path::{Path, PathBuf};
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 #[error("could not determine system directories for boorur")]
 pub struct ProjectDirsUnavailable;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AppPaths {
     config_dir: PathBuf,
     data_dir: PathBuf,
     cache_dir: PathBuf,
+    downloads_dir: PathBuf,
+    pub(crate) lease: Option<Arc<File>>,
 }
 
 impl AppPaths {
@@ -31,10 +37,13 @@ impl AppPaths {
         data_dir: impl Into<PathBuf>,
         cache_dir: impl Into<PathBuf>,
     ) -> Self {
+        let data_dir = data_dir.into();
         Self {
             config_dir: config_dir.into(),
-            data_dir: data_dir.into(),
+            downloads_dir: data_dir.join("downloads"),
+            data_dir,
             cache_dir: cache_dir.into(),
+            lease: None,
         }
     }
 
@@ -84,7 +93,7 @@ impl AppPaths {
     }
 
     pub fn downloads_dir(&self) -> PathBuf {
-        self.data_dir.join("downloads")
+        self.downloads_dir.clone()
     }
 
     pub fn cache_dir(&self) -> &Path {
@@ -93,5 +102,28 @@ impl AppPaths {
 
     pub fn cache_file(&self) -> PathBuf {
         self.cache_dir.join("cache.sqlite3")
+    }
+}
+
+impl PartialEq for AppPaths {
+    fn eq(&self, other: &Self) -> bool {
+        self.config_dir == other.config_dir
+            && self.data_dir == other.data_dir
+            && self.cache_dir == other.cache_dir
+            && self.downloads_dir == other.downloads_dir
+    }
+}
+
+impl Eq for AppPaths {}
+
+impl AppPaths {
+    pub(crate) fn with_downloads(mut self, directory: &Path) -> Self {
+        self.downloads_dir = directory.into();
+        self
+    }
+
+    pub(crate) fn with_lease(mut self, lease: Arc<File>) -> Self {
+        self.lease = Some(lease);
+        self
     }
 }

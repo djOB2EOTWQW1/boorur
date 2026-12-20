@@ -37,6 +37,7 @@ pub enum StorageError {
 #[derive(Debug)]
 pub struct MetadataStore {
     pub(crate) connection: Connection,
+    _lease: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl MetadataStore {
@@ -49,7 +50,10 @@ impl MetadataStore {
         let mut connection = Connection::open(paths.metadata_file())?;
         connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut connection, MIGRATIONS)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            _lease: paths.lease.clone(),
+        })
     }
 }
 

@@ -13,6 +13,7 @@ pub struct RecentSearch {
 
 pub struct History {
     db: Connection,
+    _lease: Option<std::sync::Arc<std::fs::File>>,
     policy: HistoryPolicy,
     session: Vec<RecentSearch>,
 }
@@ -36,6 +37,7 @@ impl History {
  }
         let h = Self {
             db,
+            _lease: paths.lease.clone(),
             policy,
             session: vec![],
         };
@@ -146,4 +148,31 @@ impl History {
             .map(|s| Ok(Tag::new(&s?)?))
             .collect()
     }
+}
+
+/// Copy only explicit favorite tags into a fresh database. Recent-search
+/// text is never written to the backup, including unused SQLite pages.
+pub(crate) fn backup_favorites(
+    source: &AppPaths,
+    destination: &AppPaths,
+) -> std::result::Result<(), crate::MaintenanceError> {
+    let Some(source) = crate::maintenance::read_database(&source.history_file())? else {
+        return Ok(());
+    };
+    let version = source.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
+    if version != 1 {
+        return Err(StorageError::UnsupportedVersion(version).into());
+    }
+    let mut history = History::open(destination, HistoryPolicy::Never, 0)?;
+    let tx = history.db.transaction()?;
+    {
+        let mut read = source.prepare("SELECT site, tag FROM favorites ORDER BY rowid")?;
+        let mut rows = read.query([])?;
+        let mut insert = tx.prepare("INSERT INTO favorites (site, tag) VALUES (?1, ?2)")?;
+        while let Some(row) = rows.next()? {
+            insert.execute((row.get::<_, String>(0)?, row.get::<_, String>(1)?))?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }

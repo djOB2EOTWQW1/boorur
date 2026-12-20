@@ -453,3 +453,22 @@ impl PreferenceStore {
         Ok(next)
     }
 }
+
+/// Machine-local download overrides have no portable interpretation.
+pub(crate) fn clear_backup_download_override(paths: &AppPaths) -> Result<(), PreferenceError> {
+    if !paths.gui_file().is_file() {
+        return Ok(());
+    }
+    let mut preferences = read_gui(paths)?;
+    if preferences.downloads.directory.take().is_none() {
+        return Ok(());
+    }
+    let document = Document {
+        version: VERSION,
+        preferences,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&document)?;
+    bytes.push(b'\n');
+    crate::config::replace_settings(paths, &paths.gui_file(), &bytes)?;
+    Ok(())
+}

@@ -314,3 +314,72 @@ async fn history_uses_owner_privacy_and_selected_lifetime() {
         }
     }
 }
+
+#[tokio::test]
+async fn maintenance_waits_until_queued_download_and_its_retry_handle_are_closed() {
+    use booru_api::fake::FakeProvider;
+    use booru_core::{Post, PostId, PostPage, Rating};
+    use booru_storage::{DataClass, Maintenance, MaintenanceError, open_profile};
+
+    let root = tempfile::tempdir().unwrap();
+    let defaults = paths(root.path());
+    let profile = open_profile(&defaults).unwrap();
+    let media = Media::new();
+    let mut facade = app(&profile, &media);
+    drop(profile);
+    let site = SiteId::new("one").unwrap();
+    let tag = Tag::new("sky").unwrap();
+    let query = SearchQuery::new(vec![tag.clone()]);
+    let post = Post::new(
+        PostId {
+            site: site.clone(),
+            number: 7,
+        },
+        vec![tag.clone()],
+        Rating::Safe,
+        None,
+        Some("original".into()),
+    );
+    let mut provider = FakeProvider::new(site);
+    provider.set_search(
+        query,
+        PageRequest {
+            number: NonZeroU32::MIN,
+            size: NonZeroU32::MIN,
+        },
+        Ok(PostPage {
+            posts: vec![post],
+            skipped: vec![],
+            has_next: false,
+        }),
+    );
+    let selected = select(facade.open_site(Arc::new(provider)), tag).await;
+    let id = facade.enqueue(&selected);
+    let mut view = facade.downloads();
+    job(&mut view, id, |job| job.bytes_written == 4).await;
+    assert!(matches!(
+        Maintenance::open(&defaults),
+        Err(MaintenanceError::Busy)
+    ));
+    assert_eq!(facade.cancel(id), CancelResult::Requested);
+    job(&mut view, id, |job| {
+        matches!(job.state, DownloadState::Cancelled)
+    })
+    .await;
+    assert!(matches!(
+        Maintenance::open(&defaults),
+        Err(MaintenanceError::Busy)
+    ));
+    drop(facade);
+
+    let destination = root.path().join("relocated-downloads");
+    let mut maintenance = Maintenance::open(&defaults).unwrap();
+    maintenance
+        .relocate(DataClass::Downloads, &destination)
+        .unwrap();
+    drop(maintenance);
+    assert_eq!(
+        open_profile(&defaults).unwrap().downloads_dir(),
+        destination
+    );
+}

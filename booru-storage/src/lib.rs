@@ -38,3 +38,10 @@ mod history;
 pub use history::{History, RecentSearch};
 mod session_state;
 pub use session_state::SessionState;
+
+mod backup;
+mod maintenance;
+mod profile;
+pub use backup::restore_profile;
+pub use maintenance::{DataClass, DataUsage, Maintenance, MaintenanceError};
+pub use profile::open_profile;

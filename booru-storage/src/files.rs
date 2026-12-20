@@ -23,11 +23,15 @@ pub enum FileStoreError {
 pub struct FileStore {
     directory: PathBuf,
     destination: Option<DownloadDestination>,
+    pub(crate) lease: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl FileStore {
     pub fn new(paths: &AppPaths) -> Self {
-        Self::in_directory(paths.downloads_dir())
+        Self {
+            lease: paths.lease.clone(),
+            ..Self::in_directory(paths.downloads_dir())
+        }
     }
 
     /// Select a download directory. It is created on the first save.
@@ -35,6 +39,7 @@ impl FileStore {
         Self {
             directory: directory.into(),
             destination: None,
+            lease: None,
         }
     }
 
@@ -52,6 +57,7 @@ impl FileStore {
         Ok(Self {
             directory,
             destination: Some(destination),
+            lease: None,
         })
     }
 
@@ -122,6 +128,7 @@ impl FileStore {
         let temp = NamedTempFile::new_in(&self.directory).map_err(directory_error)?;
         Ok(PendingFile {
             temp,
+            _lease: self.lease.clone(),
             #[cfg(unix)]
             _staging: staging,
             stem,
@@ -203,6 +210,7 @@ pub(crate) struct PendingFile {
     extension: String,
     bytes_written: u64,
     destination: Option<DownloadDestination>,
+    _lease: Option<std::sync::Arc<std::fs::File>>,
 }
 
 impl PendingFile {

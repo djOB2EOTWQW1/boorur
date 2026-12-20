@@ -11,13 +11,14 @@ tokio = { workspace = true, features = ["rt", "sync"] }
 booru-core = { path = "../booru-core" }
 directories = "6.0"
 keyring = "4.2.0"
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.3"
 tempfile = "3.27"
 time = { version = "0.3.55", features = ["local-offset"] }
 thiserror.workspace = true
 
 [dev-dependencies]
-booru-api = { path = "../booru-api" }
+booru-api = { path = "../booru-api", features = ["fake"] }
 tokio = { workspace = true, features = ["macros", "time", "net", "io-util"] }
