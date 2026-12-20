@@ -92,10 +92,7 @@
     const pausedLater = await command<Status>('status');
     await command('play');
     await wait(160);
-    await command('minimize');
-    await wait(250);
-    const minimized = await command<Status>('status');
-    await command('restore');
+    const minimized = await command<Status>('measureMinimize');
     await command('mute');
     await report('playback', { audio, seek, resized, pausedAt, pausedLater, minimized });
     if (detached) {
@@ -187,6 +184,11 @@
         const { stats, ms } = await video();
         await report('video', { series, index, ms, ...stats });
         if (series === 0 && i === 0) await checks();
+      }
+      if (mode === 'quick') {
+        await command('unmute');
+        await report('beforeAudibleUnload');
+        await wait(400);
       }
       await revoke();
       const state = await command<Status>('status');

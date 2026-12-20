@@ -43,6 +43,30 @@ async fn media_operation(window: WebviewWindow, operation: Operation) -> Result<
     let ui = window.clone();
     window
         .run_on_main_thread(move || {
+            if operation.action == "measureMinimize" {
+                let active = GUI.with_borrow(|probe| probe.tab == operation.tab);
+                if !active {
+                    let _ = send.send(Err("inactive tab".into()));
+                    return;
+                }
+                if let Err(error) = ui.minimize() {
+                    let _ = send.send(Err(error.to_string()));
+                    return;
+                }
+                // Restore via GTK so the measured transition does not depend on
+                // JavaScript timers in the minimized WebView.
+                gtk::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(250),
+                    move || {
+                        let mut status = operation;
+                        status.action = "status".into();
+                        let result = GUI.with_borrow_mut(|probe| probe.apply(&ui, status));
+                        let restored = ui.unminimize().map_err(|error| error.to_string());
+                        let _ = send.send(restored.and(result));
+                    },
+                );
+                return;
+            }
             let result = GUI.with_borrow_mut(|probe| probe.apply(&ui, operation));
             let _ = send.send(result);
         })
@@ -159,10 +183,6 @@ impl Probe {
             }
             "minimize" => {
                 window.minimize().map_err(|error| error.to_string())?;
-                Ok(Value::Null)
-            }
-            "restore" => {
-                window.unminimize().map_err(|error| error.to_string())?;
                 Ok(Value::Null)
             }
             action => {
