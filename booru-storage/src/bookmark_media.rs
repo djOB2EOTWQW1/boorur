@@ -74,3 +74,17 @@ impl MetadataStore {
         }))
     }
 }
+
+pub(crate) fn write_thumbnail(
+    conn: &rusqlite::Connection,
+    id: &PostId,
+    bytes: &[u8],
+) -> Result<(), BookmarkError> {
+    thumbnail_mime(bytes)?;
+    conn.execute(
+        "INSERT INTO bookmark_media(site,number,bytes) VALUES(?1,?2,?3)
+         ON CONFLICT(site,number) DO UPDATE SET bytes=excluded.bytes",
+        (id.site.as_str(), id.number.to_be_bytes(), bytes),
+    )?;
+    Ok(())
+}

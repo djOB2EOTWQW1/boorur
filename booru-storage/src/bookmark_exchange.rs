@@ -74,7 +74,7 @@ pub(crate) fn parse_number(value: &str) -> Result<u64, BookmarkError> {
 
 use crate::{
     MetadataStore,
-    bookmark_media::thumbnail_mime,
+    bookmark_media::{thumbnail_mime, write_thumbnail},
     bookmarks::{
         all_folders, all_rules, folder_name, insert_member, insert_post, insert_rule, parse_folder,
         post_key, write_cover,
@@ -243,13 +243,10 @@ impl MetadataStore {
                 .map(decode_thumbnail)
                 .transpose()?;
             // Media in an exchange cannot replace or attach to a preexisting snapshot.
-            if insert_post(&tx, &post, None)? {
-                if let Some(bytes) = thumbnail {
-                    tx.execute(
-                        "INSERT INTO bookmark_media(site,number,bytes) VALUES(?1,?2,?3)",
-                        (post.id.site.as_str(), post.id.number.to_be_bytes(), bytes),
-                    )?;
-                }
+            if insert_post(&tx, &post)?
+                && let Some(bytes) = thumbnail
+            {
+                write_thumbnail(&tx, &post.id, &bytes)?;
             }
         }
         for folder in order {

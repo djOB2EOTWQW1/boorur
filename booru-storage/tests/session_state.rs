@@ -577,3 +577,88 @@ async fn bookmark_confirmation_is_explicit_and_uses_the_private_download_context
         1
     );
 }
+
+#[tokio::test]
+async fn confirmed_private_preview_survives_blacklist_and_cache_clear() {
+    use booru_core::blacklist::{Expression, Rule, RuleId, Scope};
+    use booru_storage::{BookmarkView, CachePolicy, CacheStore, MetadataStore};
+    use std::time::Duration;
+
+    const GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let mut facade = app(&paths, &Media::with_thumbnail(GIF));
+    let (tab, selected) = loaded(&mut facade, true).await;
+    let session = facade.session(tab).unwrap();
+    let mut thumbnails = session.thumbnails();
+    session
+        .set_filtered_visible(std::slice::from_ref(&selected))
+        .unwrap();
+    drop(
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            thumbnails.wait_for(|cards| {
+                cards
+                    .iter()
+                    .any(|card| matches!(card.state, ThumbnailState::Ready(_)))
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap(),
+    );
+
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let before = store
+        .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
+        .unwrap();
+    assert!(before.is_empty());
+    let saved = facade
+        .session_save_bookmark(tab, &selected, &mut store, &[], None)
+        .unwrap();
+    assert!(saved.added && saved.original.is_none());
+    assert!(facade.downloads().borrow().is_empty());
+    let site = selected.post().id.site.clone();
+    let session = facade.session(tab).unwrap();
+    session.reveal_filtered(false);
+    session.replace_filtered_rules(ActiveRules::new(
+        site,
+        true,
+        &[Rule {
+            id: RuleId(1),
+            scope: Scope::Global,
+            enabled: true,
+            except: Default::default(),
+            expression: Expression::parse("skyline").unwrap().unwrap(),
+        }],
+    ));
+    assert_eq!(session.feed().visible().count(), 0);
+    assert!(
+        facade
+            .session_save_bookmark(tab, &selected, &mut store, &[], None)
+            .is_err()
+    );
+    drop(facade);
+    drop(store);
+    assert_eq!(
+        CacheStore::open(&paths, CachePolicy::default())
+            .unwrap()
+            .clear()
+            .unwrap(),
+        0
+    );
+    let store = MetadataStore::open(&paths).unwrap();
+    let posts = store
+        .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
+        .unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].preview_url(), None);
+    assert_eq!(
+        store
+            .bookmark_thumbnail(&posts[0].id, |_| RatingSelection::Default)
+            .unwrap()
+            .unwrap()
+            .bytes,
+        GIF
+    );
+}

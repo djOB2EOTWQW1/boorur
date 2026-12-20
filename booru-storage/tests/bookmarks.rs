@@ -49,6 +49,10 @@ fn nested_membership_survives_restart_and_folder_deletion() {
     );
     assert!(!store.save_bookmark(&post, &[parent, child], None).unwrap());
     store.set_bookmark_cover(child, Some(&post.id)).unwrap();
+    let mut cache = booru_storage::CacheStore::open(&paths, Default::default()).unwrap();
+    cache.put_thumbnail(&post.id, "preview", PREVIEW).unwrap();
+    assert_eq!(cache.clear().unwrap(), 1);
+    drop(cache);
     drop(store);
     let mut store = MetadataStore::open(&paths).unwrap();
     assert_eq!(
@@ -281,5 +285,96 @@ fn malformed_exchange_and_failed_write_leave_destination_intact() {
             .bookmark_list(BookmarkView::All, defaults)
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn moving_a_bookmark_preserves_other_links_and_clears_the_previous_cover() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = MetadataStore::open(&paths(&root)).unwrap();
+    let source = store.create_bookmark_folder(None, "Source").unwrap();
+    let target = store.create_bookmark_folder(None, "Target").unwrap();
+    let other = store.create_bookmark_folder(None, "Other").unwrap();
+    let a = post("a", Rating::Safe);
+    let b = post("b", Rating::Safe);
+    store
+        .save_bookmark(&a, &[source, other], Some(PREVIEW))
+        .unwrap();
+    store.save_bookmark(&b, &[target], None).unwrap();
+    store.set_bookmark_cover(source, Some(&a.id)).unwrap();
+    store
+        .move_bookmark(&a.id, Some(source), Some(target), 0)
+        .unwrap();
+    assert!(store.bookmark_cover(source, defaults).unwrap().is_none());
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::Folder(target), defaults)
+            .unwrap()[0]
+            .id,
+        a.id
+    );
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::Folder(other), defaults)
+            .unwrap()[0]
+            .id,
+        a.id
+    );
+    let missing = booru_core::BookmarkFolderId::parse("00000000000000000000000000000000").unwrap();
+    assert!(
+        store
+            .move_bookmark(&a.id, Some(target), Some(missing), 0)
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::Folder(target), defaults)
+            .unwrap()[0]
+            .id,
+        a.id
+    );
+    store.move_bookmark(&a.id, Some(target), None, 0).unwrap();
+    assert!(
+        store
+            .bookmark_list(BookmarkView::Unsorted, defaults)
+            .unwrap()
+            .is_empty()
+    );
+    store.move_bookmark(&a.id, Some(other), None, 0).unwrap();
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::Unsorted, defaults)
+            .unwrap()[0]
+            .id,
+        a.id
+    );
+}
+
+#[test]
+fn explicit_resave_updates_rating_before_the_thumbnail_can_be_read() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = MetadataStore::open(&paths(&root)).unwrap();
+    let safe = post("a", Rating::Safe);
+    let explicit = post("a", Rating::Explicit);
+    store.save_bookmark(&safe, &[], Some(PREVIEW)).unwrap();
+    assert!(!store.save_bookmark(&explicit, &[], Some(PREVIEW)).unwrap());
+    assert!(
+        store
+            .bookmark_list(BookmarkView::All, defaults)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .bookmark_thumbnail(&explicit.id, defaults)
+            .unwrap()
+            .is_none()
+    );
+    store.save_bookmark(&safe, &[], None).unwrap();
+    assert!(
+        store
+            .bookmark_thumbnail(&safe.id, defaults)
+            .unwrap()
+            .is_none()
     );
 }

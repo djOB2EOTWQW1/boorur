@@ -141,3 +141,47 @@ fn existing_v1_posts_keep_site_number_order_and_unknown_fields() {
         );
     }
 }
+
+#[test]
+fn existing_v2_metadata_survives_bookmark_migration() {
+    use booru_core::{MediaFormat, MediaKind, PostId, SiteId, TagCategory};
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    fs::create_dir(paths.data_dir()).unwrap();
+    let db = Connection::open(paths.metadata_file()).unwrap();
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../migrations/002_post_metadata.sql"))
+        .unwrap();
+    db.execute_batch(
+        "PRAGMA user_version=2;
+         INSERT INTO posts(site,number,rating,original_url,width,height,size_bytes,format,media_kind)
+         VALUES('a',x'FFFFFFFFFFFFFFFF','safe','original',42,17,x'FFFFFFFFFFFFFFFF','gif','animation');
+         INSERT INTO post_tags VALUES('a',x'FFFFFFFFFFFFFFFF',0,'same','artist'),
+                                     ('a',x'FFFFFFFFFFFFFFFF',1,'same','other:factory');",
+    ).unwrap();
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let id = PostId {
+        site: SiteId::new("a").unwrap(),
+        number: u64::MAX,
+    };
+    let post = store.get_post(&id).unwrap().unwrap();
+    assert_eq!(version(&db), 3);
+    assert_eq!(post.download_url(), Ok("original"));
+    assert_eq!(post.media.width, Some(42));
+    assert_eq!(post.media.height, Some(17));
+    assert_eq!(post.media.size_bytes, Some(u64::MAX));
+    assert_eq!(post.media.format, Some(MediaFormat::Gif));
+    assert_eq!(post.media.kind, Some(MediaKind::Animation));
+    assert_eq!(post.tags[0].category, Some(TagCategory::Artist));
+    assert_eq!(
+        post.tags[1].category,
+        Some(TagCategory::Other("factory".into()))
+    );
+    assert!(
+        store
+            .bookmark_list(booru_storage::BookmarkView::All, |_| Default::default())
+            .unwrap()
+            .is_empty()
+    );
+}

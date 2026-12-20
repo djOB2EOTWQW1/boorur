@@ -60,13 +60,19 @@ impl Provider for Catalog {
 }
 
 pub struct Media {
+    thumbnail: &'static [u8],
     pub thumbnails: AtomicUsize,
     pub originals: AtomicUsize,
     pub finish: Arc<Semaphore>,
 }
 impl Media {
     pub fn new() -> Arc<Self> {
+        Self::with_thumbnail(b"thumbnail")
+    }
+
+    pub fn with_thumbnail(thumbnail: &'static [u8]) -> Arc<Self> {
         Arc::new(Self {
+            thumbnail,
             thumbnails: AtomicUsize::new(0),
             originals: AtomicUsize::new(0),
             finish: Arc::new(Semaphore::new(0)),
@@ -79,7 +85,7 @@ impl ThumbnailSource for Media {
     async fn fetch(&self, url: &str) -> Result<Vec<u8>, ThumbnailError> {
         assert_eq!(url, "preview");
         self.thumbnails.fetch_add(1, Ordering::Relaxed);
-        Ok(b"thumbnail".into())
+        Ok(self.thumbnail.into())
     }
 }
 

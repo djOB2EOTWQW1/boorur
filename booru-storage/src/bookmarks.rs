@@ -1,7 +1,7 @@
 use crate::{
     MetadataStore, StorageError,
     bookmark_exchange::BookmarkMetadata,
-    bookmark_media::thumbnail_mime,
+    bookmark_media::write_thumbnail,
     posts::{parse_rating, rating_name},
 };
 use booru_core::{BookmarkFolderId, BookmarkRule, Post, PostId, RatingSelection, SiteId, Tag};
@@ -147,8 +147,28 @@ impl MetadataStore {
         thumbnail: Option<&[u8]>,
     ) -> Result<bool, BookmarkError> {
         let tx = self.bookmark_write()?;
-        let inserted = insert_post(&tx, post, thumbnail)?;
+        let inserted = insert_post(&tx, post)?;
         let key = (post.id.site.as_str(), post.id.number.to_be_bytes());
+        if !inserted {
+            let rating = rating_name(post.rating);
+            tx.execute(
+                "DELETE FROM bookmark_media WHERE site=?1 AND number=?2
+                 AND EXISTS(SELECT 1 FROM bookmark_posts WHERE site=?1 AND number=?2 AND rating<>?3)",
+                (key.0, key.1, rating),
+            )?;
+            tx.execute(
+                "UPDATE bookmark_posts SET rating=?3,metadata=?4 WHERE site=?1 AND number=?2",
+                (
+                    key.0,
+                    key.1,
+                    rating,
+                    serde_json::to_string(&BookmarkMetadata::from(post))?,
+                ),
+            )?;
+        }
+        if let Some(bytes) = thumbnail {
+            write_thumbnail(&tx, &post.id, bytes)?;
+        }
         let desired: HashSet<_> = folders.iter().map(ToString::to_string).collect();
         let mut query =
             tx.prepare("SELECT folder FROM bookmark_members WHERE site=?1 AND number=?2")?;
@@ -214,40 +234,33 @@ impl MetadataStore {
         index: usize,
     ) -> Result<(), BookmarkError> {
         let tx = self.bookmark_write()?;
-        let folder = folder.map(|id| id.to_string());
-        let (select, update) = if folder.is_some() {
-            (
-                "SELECT site,number FROM bookmark_members WHERE folder=?1 ORDER BY position,site,number",
-                "UPDATE bookmark_members SET position=?1 WHERE site=?2 AND number=?3 AND folder=?4",
-            )
-        } else {
-            (
-                "SELECT site,number FROM bookmark_posts ORDER BY position,site,number",
-                "UPDATE bookmark_posts SET position=?1 WHERE site=?2 AND number=?3",
-            )
-        };
-        let mut query = tx.prepare(select)?;
-        let mut keys = query
-            .query_map(rusqlite::params_from_iter(folder.iter()), |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, [u8; 8]>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(query);
-        let old = keys
-            .iter()
-            .position(|key| key.0 == id.site.as_str() && key.1 == id.number.to_be_bytes())
-            .ok_or(BookmarkError::Missing)?;
-        let key = keys.remove(old);
-        keys.insert(index.min(keys.len()), key);
-        let mut statement = tx.prepare(update)?;
-        for (position, (site, number)) in (0_i64..).zip(keys) {
-            if let Some(folder) = &folder {
-                statement.execute((position, site, number, folder))?;
-            } else {
-                statement.execute((position, site, number))?;
+        place_bookmark(&tx, id, folder, index)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Move one membership and place the post at the requested destination index.
+    /// Slots in Unsorted use the global order. Other memberships are preserved.
+    pub fn move_bookmark(
+        &mut self,
+        id: &PostId,
+        from: Option<BookmarkFolderId>,
+        to: Option<BookmarkFolderId>,
+        index: usize,
+    ) -> Result<(), BookmarkError> {
+        let tx = self.bookmark_write()?;
+        if from != to {
+            if let Some(from) = from {
+                changed(tx.execute(
+                    "DELETE FROM bookmark_members WHERE folder=?1 AND site=?2 AND number=?3",
+                    (from.to_string(), id.site.as_str(), id.number.to_be_bytes()),
+                )?)?;
+            }
+            if let Some(to) = to {
+                insert_member(&tx, &to.to_string(), id)?;
             }
         }
-        drop(statement);
+        place_bookmark(&tx, id, to, index)?;
         tx.commit()?;
         Ok(())
     }
@@ -289,6 +302,48 @@ impl MetadataStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+fn place_bookmark(
+    conn: &Connection,
+    id: &PostId,
+    folder: Option<BookmarkFolderId>,
+    index: usize,
+) -> Result<(), BookmarkError> {
+    let folder = folder.map(|id| id.to_string());
+    let (select, update) = if folder.is_some() {
+        (
+            "SELECT site,number FROM bookmark_members WHERE folder=?1 ORDER BY position,site,number",
+            "UPDATE bookmark_members SET position=?1 WHERE site=?2 AND number=?3 AND folder=?4",
+        )
+    } else {
+        (
+            "SELECT site,number FROM bookmark_posts ORDER BY position,site,number",
+            "UPDATE bookmark_posts SET position=?1 WHERE site=?2 AND number=?3",
+        )
+    };
+    let mut query = conn.prepare(select)?;
+    let mut keys = query
+        .query_map(rusqlite::params_from_iter(folder.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, [u8; 8]>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(query);
+    let old = keys
+        .iter()
+        .position(|key| key.0 == id.site.as_str() && key.1 == id.number.to_be_bytes())
+        .ok_or(BookmarkError::Missing)?;
+    let key = keys.remove(old);
+    keys.insert(index.min(keys.len()), key);
+    let mut statement = conn.prepare(update)?;
+    for (position, (site, number)) in (0_i64..).zip(keys) {
+        if let Some(folder) = &folder {
+            statement.execute((position, site, number, folder))?;
+        } else {
+            statement.execute((position, site, number))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn folder_name(name: &str) -> Result<&str, BookmarkError> {
@@ -366,33 +421,18 @@ pub(crate) fn all_folders(conn: &Connection) -> Result<Vec<BookmarkFolder>, Book
     Ok(out)
 }
 
-pub(crate) fn insert_post(
-    conn: &Connection,
-    post: &Post,
-    thumbnail: Option<&[u8]>,
-) -> Result<bool, BookmarkError> {
-    let site = post.id.site.as_str();
-    let number = post.id.number.to_be_bytes();
-    let inserted = conn.execute(
+pub(crate) fn insert_post(conn: &Connection, post: &Post) -> Result<bool, BookmarkError> {
+    Ok(conn.execute(
         "INSERT INTO bookmark_posts(site,number,position,rating,metadata)
          VALUES(?1,?2,(SELECT COALESCE(MAX(position)+1,0) FROM bookmark_posts),?3,?4)
          ON CONFLICT(site,number) DO NOTHING",
         params![
-            site,
-            number,
+            post.id.site.as_str(),
+            post.id.number.to_be_bytes(),
             rating_name(post.rating),
             serde_json::to_string(&BookmarkMetadata::from(post))?
         ],
-    )? == 1;
-    if let Some(bytes) = thumbnail {
-        thumbnail_mime(bytes)?;
-        conn.execute(
-            "INSERT INTO bookmark_media(site,number,bytes) VALUES(?1,?2,?3)
-             ON CONFLICT(site,number) DO NOTHING",
-            (site, number, bytes),
-        )?;
-    }
-    Ok(inserted)
+    )? == 1)
 }
 
 pub(crate) fn insert_member(

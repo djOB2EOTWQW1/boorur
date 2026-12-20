@@ -7,6 +7,8 @@ CREATE TABLE bookmark_posts (
     PRIMARY KEY (site, number)
 ) STRICT, WITHOUT ROWID;
 
+CREATE INDEX bookmark_posts_order ON bookmark_posts(position);
+
 CREATE TABLE bookmark_media (
     site TEXT NOT NULL,
     number BLOB NOT NULL,
