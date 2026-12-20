@@ -398,3 +398,75 @@ async fn dormant_ordinary_results_can_be_evicted_before_first_activation() {
         assert_eq!(activate(&mut a, id).selected_post(), Some(&post.post().id));
     }
 }
+
+#[tokio::test]
+async fn planned_download_uses_facade_privacy_for_preview_and_saved_path() {
+    use std::{fs, sync::Arc, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let state = SessionState::new(&paths);
+    let media = Media::new();
+    let mut facade = app(&paths, &media);
+    let (private, private_post) = loaded(&mut facade, true).await;
+    let (ordinary, ordinary_post) = loaded(&mut facade, false).await;
+    let date = DownloadDate::new(2054, 2, 14).unwrap();
+    let options = DownloadOptions {
+        root: DownloadRoot::manual(root.path().to_owned()).unwrap(),
+        quality: DownloadQuality::Sample,
+        template: DownloadTemplate::new(&["{query}", "{site}", "{date}"], "{query}").unwrap(),
+    };
+    let preview = facade
+        .session_download_preview(private, &private_post, &options, Some(date))
+        .unwrap();
+    assert!(preview.path.ends_with("one/14.02.2054/7.bin"));
+    assert_eq!(preview.quality, DownloadQuality::Original);
+    let public = facade
+        .session_download_preview(ordinary, &ordinary_post, &options, Some(date))
+        .unwrap();
+    assert!(public.path.ends_with("skyline/one/14.02.2054/skyline.bin"));
+    assert!(
+        facade
+            .session_download_preview(ordinary, &private_post, &options, Some(date))
+            .is_err()
+    );
+
+    let id = facade
+        .session_enqueue_planned(
+            private,
+            &private_post,
+            options.clone(),
+            Arc::new(move || Ok(date)),
+        )
+        .unwrap();
+    assert_eq!(
+        facade
+            .session_enqueue_planned(
+                ordinary,
+                &ordinary_post,
+                options,
+                Arc::new(move || Ok(date))
+            )
+            .unwrap(),
+        id
+    );
+    state.close(&mut facade, private, 2).unwrap();
+    state.close(&mut facade, ordinary, 2).unwrap();
+    media.finish.add_permits(1);
+
+    let mut view = facade.downloads();
+    let jobs = tokio::time::timeout(
+        Duration::from_secs(5),
+        view.wait_for(|v| {
+            v.iter()
+                .any(|j| j.id == id && matches!(j.state, DownloadState::Succeeded))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(jobs.len(), 1);
+    let file = jobs[0].saved_file.as_ref().unwrap();
+    assert!(file.path.ends_with("one/14.02.2054/7.png"));
+    assert_eq!(fs::read(&file.path).unwrap(), b"original");
+}

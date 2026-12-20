@@ -2,14 +2,24 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use booru_core::{
-    DownloadControl, DownloadError, DownloadStore, DownloadStoreError, Original, OriginalError,
-    Post, PostId, QueueDownloadStore, SavedFile,
+    DownloadControl, DownloadDate, DownloadDestination, DownloadError, DownloadPlanError,
+    DownloadStore, DownloadStoreError, Original, OriginalError, Post, PostId, QueueDownloadStore,
+    SavedFile,
 };
 use tokio::{sync::Mutex, task};
 
 use crate::{
     AppPaths, FileStore, FileStoreError, MetadataStore, StorageError, files::valid_extension,
 };
+
+/// Current calendar date in the system timezone. Pass this function as the queue clock.
+pub fn local_download_date() -> Result<DownloadDate, DownloadPlanError> {
+    let date = time::OffsetDateTime::now_local()
+        .map_err(|_| DownloadPlanError::LocalDateUnavailable)?
+        .date();
+    let year = u16::try_from(date.year()).map_err(|_| DownloadPlanError::LocalDateUnavailable)?;
+    DownloadDate::new(year, date.month().into(), date.day())
+}
 
 enum Metadata {
     Deferred(AppPaths),
@@ -99,6 +109,33 @@ impl DownloadStore for DiskDownloadStore {
 
 #[async_trait]
 impl QueueDownloadStore for DiskDownloadStore {
+    async fn for_destination(
+        &self,
+        destination: &DownloadDestination,
+    ) -> Result<Arc<dyn QueueDownloadStore>, DownloadError> {
+        let destination = destination.clone();
+        let files = file_io(move || {
+            use std::io::ErrorKind;
+            let system = destination.uses_system_pictures();
+            match FileStore::for_destination(destination) {
+                Err(FileStoreError::Io { source, .. })
+                    if system
+                        && matches!(
+                            source.kind(),
+                            ErrorKind::NotFound
+                                | ErrorKind::NotADirectory
+                                | ErrorKind::PermissionDenied
+                        ) =>
+                {
+                    Err(DownloadPlanError::DirectoryRequired.into())
+                }
+                result => Ok(result?),
+            }
+        })
+        .await?;
+        Ok(Arc::new(self.with_files(files)))
+    }
+
     async fn save_controlled(
         &self,
         id: &PostId,

@@ -628,3 +628,201 @@ fn cancellation_drains_blocked_disk_work_and_can_win_at_eof() {
         }
     });
 }
+
+#[tokio::test]
+async fn planned_download_publishes_actual_sample_and_retries_only_metadata() {
+    use booru_core::{
+        DownloadDate, DownloadOptions, DownloadQuality, DownloadRoot, DownloadTemplate,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let queue = queue(&paths);
+    let mut view = queue.subscribe();
+    let conn = Connection::open(paths.metadata_file()).unwrap();
+    conn.execute_batch("CREATE TRIGGER reject_tag BEFORE INSERT ON post_tags BEGIN SELECT RAISE(ABORT, 'reject tag'); END;").unwrap();
+    let options = DownloadOptions {
+        root: DownloadRoot::pictures(root.path().to_owned()).unwrap(),
+        quality: DownloadQuality::Sample,
+        template: DownloadTemplate::new(&["{site}", "{date}", "{query}"], "{id}").unwrap(),
+    };
+    let folder = root.path().join("boorur/one/14.02.2054");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("7.webp"), b"keep").unwrap();
+    let (sample, served) = fixed(
+        "/sample.WEBP?ignored=.png",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsample",
+    )
+    .await;
+    let original = post("original-not-requested.png".into());
+    let id = queue
+        .enqueue_planned(
+            original.clone().with_sample(Some(sample)),
+            options,
+            None,
+            Arc::new(|| DownloadDate::new(2054, 2, 14)),
+        )
+        .unwrap();
+    let failed = wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Failed(_))
+    })
+    .await;
+    assert!(
+        matches!(failed.state, DownloadState::Failed(error) if matches!(error.as_ref(), DownloadError::Metadata { .. }))
+    );
+    served.await.unwrap();
+    let saved = failed.saved_file.unwrap();
+    assert_eq!(saved.path, folder.join("7 (1).webp"));
+    assert_eq!(fs::read(&saved.path).unwrap(), b"sample");
+    assert_eq!(fs::read(folder.join("7.webp")).unwrap(), b"keep");
+    conn.execute_batch("DROP TRIGGER reject_tag").unwrap();
+    queue.retry(id).unwrap();
+    let done = wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Succeeded)
+    })
+    .await;
+    assert_eq!(done.saved_file, Some(saved));
+    assert_eq!(done.quality, DownloadQuality::Sample);
+    assert_eq!(done.bytes_written, 6);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+    assert_eq!(
+        MetadataStore::open(&paths)
+            .unwrap()
+            .get_post(&original.id)
+            .unwrap(),
+        Some(original)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn planned_destination_rejects_symlink_before_opening_media() {
+    use booru_core::{
+        DownloadClock, DownloadOptions, DownloadQuality, DownloadRoot, DownloadTemplate,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let queue = queue(&paths);
+    std::os::unix::fs::symlink(outside.path(), root.path().join("boorur")).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}/file.png", listener.local_addr().unwrap());
+    let clock: DownloadClock = Arc::new(|| panic!("date is absent from the template"));
+    let id = queue
+        .enqueue_planned(
+            post(url),
+            DownloadOptions {
+                root: DownloadRoot::pictures(root.path().to_owned()).unwrap(),
+                quality: DownloadQuality::Original,
+                template: DownloadTemplate::by_site(),
+            },
+            None,
+            clock,
+        )
+        .unwrap();
+    let failed = wait_job(&mut queue.subscribe(), id, |j| {
+        matches!(j.state, DownloadState::Failed(_))
+    })
+    .await;
+    assert!(
+        matches!(failed.state, DownloadState::Failed(error) if matches!(error.as_ref(), DownloadError::File(_)))
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert!(
+        timeout(Duration::from_millis(30), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn planned_sample_without_a_link_saves_original_and_sample_403_stops() {
+    use booru_core::{DownloadOptions, DownloadQuality, DownloadRoot, DownloadTemplate};
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let queue = queue(&paths);
+    let mut view = queue.subscribe();
+    let options = DownloadOptions {
+        root: DownloadRoot::manual(root.path().to_owned()).unwrap(),
+        quality: DownloadQuality::Sample,
+        template: DownloadTemplate::flat(),
+    };
+    let (url, served) = fixed(
+        "/original.png",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\noriginal",
+    )
+    .await;
+    let id = queue
+        .enqueue_planned(
+            post(url),
+            options.clone(),
+            None,
+            Arc::new(|| unreachable!()),
+        )
+        .unwrap();
+    let done = wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Succeeded)
+    })
+    .await;
+    served.await.unwrap();
+    let file = done.saved_file.unwrap();
+    assert_eq!(done.quality, DownloadQuality::Original);
+    assert_eq!(file.path, root.path().join("7.png"));
+    assert_eq!(fs::read(file.path).unwrap(), b"original");
+
+    let (sample, served) = fixed(
+        "/sample.webp",
+        b"HTTP/1.1 403 Forbidden\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n",
+    )
+    .await;
+    let id = queue
+        .enqueue_planned(
+            post("original-must-not-be-opened".into()).with_sample(Some(sample)),
+            options,
+            None,
+            Arc::new(|| unreachable!()),
+        )
+        .unwrap();
+    let failed = wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Failed(_))
+    })
+    .await;
+    served.await.unwrap();
+    assert_eq!(failed.attempt, 1);
+    assert_eq!(failed.quality, DownloadQuality::Sample);
+    assert!(
+        matches!(failed.state, DownloadState::Failed(error) if matches!(error.as_ref(), DownloadError::Original(OriginalError::RetryAfter { status: 403, .. })))
+    );
+    assert!(failed.saved_file.is_none());
+}
+
+#[tokio::test]
+async fn absent_system_directory_returns_a_request_to_choose_a_directory() {
+    use booru_core::{
+        DownloadOptions, DownloadPlanError, DownloadQuality, DownloadRoot, DownloadTemplate,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let queue = queue(&paths);
+    let mut view = queue.subscribe();
+    let missing = root.path().join("missing-pictures");
+    let id = queue
+        .enqueue_planned(
+            post("media-must-not-be-opened".into()),
+            DownloadOptions {
+                root: DownloadRoot::pictures(missing.clone()).unwrap(),
+                quality: DownloadQuality::Original,
+                template: DownloadTemplate::by_site(),
+            },
+            None,
+            Arc::new(|| unreachable!()),
+        )
+        .unwrap();
+    let failed = wait_job(&mut view, id, |j| {
+        matches!(j.state, DownloadState::Failed(_))
+    })
+    .await;
+    assert!(
+        matches!(failed.state, DownloadState::Failed(error) if matches!(error.as_ref(), DownloadError::Plan(DownloadPlanError::DirectoryRequired)))
+    );
+    assert!(!missing.exists());
+}

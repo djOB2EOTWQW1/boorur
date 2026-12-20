@@ -14,7 +14,7 @@ pub use cache::{CacheKey, CachePolicy, CacheStore};
 pub use config::{AppConfig, ConfigError};
 pub use credentials::{CredentialError, SiteCredentials};
 pub use db::{MetadataStore, StorageError};
-pub use download::DiskDownloadStore;
+pub use download::{DiskDownloadStore, local_download_date};
 pub use files::{FileStore, FileStoreError};
 pub use paths::{AppPaths, ProjectDirsUnavailable};
 
@@ -23,8 +23,8 @@ pub use thumbnails::DiskThumbnailCache;
 
 mod preferences;
 pub use preferences::{
-    Density, GuiPreferences, HistoryPolicy, Language, PreferenceError, PreferenceSnapshot,
-    PreferenceStore, Startup, Theme,
+    Density, DownloadPreferences, GuiPreferences, HistoryPolicy, Language, PreferenceError,
+    PreferenceSnapshot, PreferenceStore, Startup, Theme,
 };
 
 mod rules;

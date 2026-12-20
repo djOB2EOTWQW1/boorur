@@ -1,11 +1,15 @@
 //! Versioned GUI settings. Keep the 5.7 configuration as a read-only fallback.
 use crate::{AppConfig, AppPaths, ConfigError, config::StoredRating};
-use booru_core::{Rating, RatingSelection, SiteId};
+use booru_core::{
+    DownloadOptions, DownloadPlanError, DownloadQuality, DownloadRoot, DownloadTemplate, Rating,
+    RatingSelection, SiteId,
+};
 use serde::de::{Error as _, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, io,
+    path::{Path, PathBuf},
 };
 use thiserror::Error;
 use tokio::sync::watch;
@@ -72,6 +76,124 @@ fn enum_string<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "DownloadPreferenceDocument")]
+pub struct DownloadPreferences {
+    directory: Option<PathBuf>,
+    #[serde(with = "StoredQuality")]
+    quality: DownloadQuality,
+    folders: Vec<String>,
+    filename: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DownloadQuality", rename_all = "snake_case")]
+enum StoredQuality {
+    Original,
+    Sample,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DownloadPreferenceDocument {
+    directory: Option<PathBuf>,
+    #[serde(with = "StoredQuality")]
+    quality: DownloadQuality,
+    folders: Vec<String>,
+    filename: String,
+}
+
+impl Default for DownloadPreferenceDocument {
+    fn default() -> Self {
+        let defaults = DownloadPreferences::default();
+        Self {
+            directory: defaults.directory,
+            quality: defaults.quality,
+            folders: defaults.folders,
+            filename: defaults.filename,
+        }
+    }
+}
+
+impl TryFrom<DownloadPreferenceDocument> for DownloadPreferences {
+    type Error = DownloadPlanError;
+
+    fn try_from(value: DownloadPreferenceDocument) -> Result<Self, Self::Error> {
+        Self::new(
+            value.directory,
+            value.quality,
+            value.folders,
+            value.filename,
+        )
+    }
+}
+
+impl Default for DownloadPreferences {
+    fn default() -> Self {
+        Self {
+            directory: None,
+            quality: DownloadQuality::Original,
+            folders: vec!["{site}".into()],
+            filename: "{id}".into(),
+        }
+    }
+}
+
+impl DownloadPreferences {
+    pub fn new(
+        directory: Option<PathBuf>,
+        quality: DownloadQuality,
+        folders: Vec<String>,
+        filename: String,
+    ) -> Result<Self, DownloadPlanError> {
+        let result = Self {
+            directory,
+            quality,
+            folders,
+            filename,
+        };
+        if let Some(directory) = &result.directory {
+            DownloadRoot::manual(directory.clone())?;
+        }
+        result.template()?;
+        Ok(result)
+    }
+
+    pub fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
+    pub fn quality(&self) -> DownloadQuality {
+        self.quality
+    }
+
+    pub fn folders(&self) -> &[String] {
+        &self.folders
+    }
+
+    pub fn filename(&self) -> &str {
+        &self.filename
+    }
+
+    /// A one-off root takes precedence over the stored and system directories.
+    pub fn options(&self, one_off: Option<PathBuf>) -> Result<DownloadOptions, DownloadPlanError> {
+        let root = match one_off.or_else(|| self.directory.clone()) {
+            Some(directory) => DownloadRoot::manual(directory)?,
+            None => AppPaths::pictures_download_root()?,
+        };
+        Ok(DownloadOptions {
+            root,
+            quality: self.quality,
+            template: self.template()?,
+        })
+    }
+
+    fn template(&self) -> Result<DownloadTemplate, DownloadPlanError> {
+        let folders: Vec<_> = self.folders.iter().map(String::as_str).collect();
+        DownloadTemplate::new(&folders, &self.filename)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GuiPreferences {
     #[serde(deserialize_with = "enum_string")]
@@ -89,6 +211,7 @@ pub struct GuiPreferences {
     pub unload_minutes: Option<std::num::NonZeroU32>,
     pub unload_memory_bytes: Option<std::num::NonZeroU64>,
     pub welcome_completed: bool,
+    pub downloads: DownloadPreferences,
     #[serde(deserialize_with = "read_ratings")]
     ratings: BTreeMap<String, Vec<StoredRating>>,
 }
@@ -105,6 +228,7 @@ impl Default for GuiPreferences {
             unload_minutes: std::num::NonZeroU32::new(15),
             unload_memory_bytes: None,
             welcome_completed: false,
+            downloads: DownloadPreferences::default(),
             ratings: BTreeMap::new(),
         }
     }

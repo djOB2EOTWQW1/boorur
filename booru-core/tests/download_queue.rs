@@ -326,8 +326,9 @@ async fn planned_sample_uses_four_attempts_and_keeps_first_start_date() {
             .enqueue_planned(
                 with_sample,
                 DownloadOptions {
+                    root: DownloadRoot::manual(std::env::temp_dir().join("another-root")).unwrap(),
                     quality: DownloadQuality::Original,
-                    ..options
+                    template: DownloadTemplate::flat(),
                 },
                 None,
                 clock
@@ -342,7 +343,15 @@ async fn planned_sample_uses_four_attempts_and_keeps_first_start_date() {
     for attempt in 1..=4 {
         let (url, tx) = requests.recv().await.unwrap();
         assert_eq!(url, "sample-url");
-        tx.send(Err(OriginalError::HttpStatus(503))).ok().unwrap();
+        let error = if attempt == 1 {
+            OriginalError::RetryAfter {
+                status: 503,
+                retry_after: Duration::from_secs(8),
+            }
+        } else {
+            OriginalError::HttpStatus(503)
+        };
+        tx.send(Err(error)).ok().unwrap();
         let state = job(&mut view, id, |j| {
             j.attempt == attempt
                 && matches!(
@@ -361,8 +370,14 @@ async fn planned_sample_uses_four_attempts_and_keeps_first_start_date() {
         );
         day.store(15, Ordering::Relaxed);
         if attempt < 4 {
-            assert!(matches!(state.state, DownloadState::WaitingRetry { .. }));
-            advance(Duration::from_secs(attempt.into())).await;
+            let expected = Duration::from_secs(if attempt == 1 { 8 } else { attempt.into() });
+            assert!(
+                matches!(state.state, DownloadState::WaitingRetry { delay } if delay == expected)
+            );
+            advance(expected - Duration::from_millis(1)).await;
+            tokio::task::yield_now().await;
+            assert!(requests.try_recv().is_err());
+            advance(Duration::from_millis(1)).await;
         } else {
             assert!(matches!(state.state, DownloadState::Failed(_)));
         }

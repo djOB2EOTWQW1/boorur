@@ -1,8 +1,8 @@
 use crate::AppPaths;
-use booru_core::{PostId, SavedFile};
+use booru_core::{DownloadDestination, PostId, SavedFile};
 use std::fs;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
@@ -13,6 +13,8 @@ pub enum FileStoreError {
     InvalidExtension,
     #[error("could not save download at {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
+    #[error("download folder {path} is a link or has changed")]
+    RedirectedDirectory { path: PathBuf },
     #[error("all download names for {path} are occupied")]
     NamesExhausted { path: PathBuf },
 }
@@ -20,6 +22,7 @@ pub enum FileStoreError {
 #[derive(Debug, Clone)]
 pub struct FileStore {
     directory: PathBuf,
+    destination: Option<DownloadDestination>,
 }
 
 impl FileStore {
@@ -31,7 +34,25 @@ impl FileStore {
     pub fn in_directory(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
+            destination: None,
         }
+    }
+
+    pub(crate) fn for_destination(
+        destination: DownloadDestination,
+    ) -> Result<Self, FileStoreError> {
+        let directory = planned_directory(&destination, true)?;
+        // Probe real write permissions before opening the media. Opening and publication
+        // still check the destination because it can change after the probe.
+        tempfile::Builder::new()
+            .prefix(".partial-")
+            .tempdir_in(&directory)
+            .and_then(tempfile::TempDir::close)
+            .map_err(|source| file_error(&directory, source))?;
+        Ok(Self {
+            directory,
+            destination: Some(destination),
+        })
     }
 
     /// Publish the complete stream under the first available name for this post.
@@ -58,13 +79,21 @@ impl FileStore {
             return Err(FileStoreError::InvalidExtension);
         }
         let extension = extension.to_ascii_lowercase();
-        let stem = format!("post-{}-{}", id.site, id.number);
+        let stem = match &self.destination {
+            Some(destination) => {
+                verify_destination(destination, &self.directory)?;
+                destination.stem().to_owned()
+            }
+            None => format!("post-{}-{}", id.site, id.number),
+        };
         let base_path = self.directory.join(format!("{stem}.{extension}"));
         let directory_error = |source| FileStoreError::Io {
             path: self.directory.clone(),
             source,
         };
-        fs::create_dir_all(&self.directory).map_err(directory_error)?;
+        if self.destination.is_none() {
+            fs::create_dir_all(&self.directory).map_err(directory_error)?;
+        }
         #[cfg(unix)]
         let (temp, staging) = {
             use std::os::unix::fs::PermissionsExt;
@@ -92,8 +121,65 @@ impl FileStore {
             base_path,
             extension,
             bytes_written: 0,
+            destination: self.destination.clone(),
         })
     }
+}
+
+fn file_error(path: &Path, source: io::Error) -> FileStoreError {
+    FileStoreError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+fn verify_destination(
+    destination: &DownloadDestination,
+    directory: &Path,
+) -> Result<(), FileStoreError> {
+    if planned_directory(destination, false)? != directory {
+        return Err(FileStoreError::RedirectedDirectory {
+            path: directory.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn planned_directory(
+    destination: &DownloadDestination,
+    create: bool,
+) -> Result<PathBuf, FileStoreError> {
+    let base = destination
+        .base()
+        .canonicalize()
+        .map_err(|source| file_error(destination.base(), source))?;
+    if !base.is_dir() {
+        return Err(file_error(&base, io::ErrorKind::NotADirectory.into()));
+    }
+    let mut directory = base;
+    for component in destination.folders().components() {
+        directory.push(component);
+        if create
+            && let Err(source) = fs::create_dir(&directory)
+            && source.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(file_error(&directory, source));
+        }
+        let info =
+            fs::symlink_metadata(&directory).map_err(|source| file_error(&directory, source))?;
+        if info.file_type().is_symlink()
+            || directory
+                .canonicalize()
+                .map_err(|source| file_error(&directory, source))?
+                != directory
+        {
+            return Err(FileStoreError::RedirectedDirectory { path: directory });
+        }
+        if !info.is_dir() {
+            return Err(file_error(&directory, io::ErrorKind::NotADirectory.into()));
+        }
+    }
+    Ok(directory)
 }
 
 pub(crate) fn valid_extension(extension: &str) -> bool {
@@ -109,6 +195,7 @@ pub(crate) struct PendingFile {
     base_path: PathBuf,
     extension: String,
     bytes_written: u64,
+    destination: Option<DownloadDestination>,
 }
 
 impl PendingFile {
@@ -127,6 +214,12 @@ impl PendingFile {
     }
 
     pub(crate) fn publish(self) -> Result<SavedFile, FileStoreError> {
+        if let Some(destination) = &self.destination {
+            verify_destination(
+                destination,
+                self.base_path.parent().expect("download has a directory"),
+            )?;
+        }
         let Self {
             mut temp,
             stem,

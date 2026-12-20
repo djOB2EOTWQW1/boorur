@@ -392,3 +392,105 @@ fn unload_settings_round_trip_and_can_be_disabled_independently() {
     assert_eq!(policy.idle, Some(std::time::Duration::from_secs(1380)));
     assert_eq!(policy.memory_bytes, None);
 }
+
+#[test]
+fn download_settings_read_old_v1_and_round_trip_custom_template() {
+    use booru_core::DownloadQuality;
+    use booru_storage::DownloadPreferences;
+    let (root, paths) = sandbox();
+    fs::create_dir(paths.config_dir()).unwrap();
+    fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"theme":"B1"}}"#,
+    )
+    .unwrap();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    assert_eq!(
+        store.snapshot().preferences.downloads,
+        DownloadPreferences::default()
+    );
+    let custom = DownloadPreferences::new(
+        Some(root.path().to_owned()),
+        DownloadQuality::Sample,
+        vec!["{date}".into(), "{site}".into(), "{query}".into()],
+        "art-{id}".into(),
+    )
+    .unwrap();
+    store
+        .apply(0, |prefs| prefs.downloads = custom.clone())
+        .unwrap();
+    assert_eq!(
+        PreferenceStore::open(&paths)
+            .unwrap()
+            .snapshot()
+            .preferences
+            .downloads,
+        custom
+    );
+    assert!(
+        !String::from_utf8(store.snapshot().export().unwrap())
+            .unwrap()
+            .contains(root.path().to_str().unwrap())
+    );
+    fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"downloads":{"folders":[".."]}}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        PreferenceStore::open(&paths),
+        Err(PreferenceError::Format(_))
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn system_download_root_uses_relocated_xdg_pictures() {
+    use booru_core::{Post, PostId};
+    use booru_storage::{DownloadPreferences, local_download_date};
+    use std::process::Command;
+
+    if let Some(expected) = std::env::var_os("BOORUR_TEST_PICTURES") {
+        let options = DownloadPreferences::default().options(None).unwrap();
+        let post = Post::new(
+            PostId {
+                site: site("gelbooru"),
+                number: 5510179,
+            },
+            vec![],
+            General,
+            None,
+            Some("https://cdn/file.png".into()),
+        );
+        let date = local_download_date().unwrap();
+        let preview = options.preview(&post, None, Some(date)).unwrap();
+        assert_eq!(
+            preview.path,
+            std::path::PathBuf::from(expected).join("boorur/gelbooru/5510179.png")
+        );
+        assert!(!preview.path.parent().unwrap().exists());
+        return;
+    }
+    let root = tempdir().unwrap();
+    let relocated = root.path().join("Изображения");
+    fs::create_dir(&relocated).unwrap();
+    fs::write(
+        root.path().join("user-dirs.dirs"),
+        format!("XDG_PICTURES_DIR=\"{}\"\n", relocated.display()),
+    )
+    .unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "system_download_root_uses_relocated_xdg_pictures",
+        ])
+        .env("XDG_CONFIG_HOME", root.path())
+        .env("BOORUR_TEST_PICTURES", relocated)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

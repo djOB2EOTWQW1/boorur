@@ -256,6 +256,10 @@ impl DownloadDestination {
         &self.root.base
     }
 
+    pub fn uses_system_pictures(&self) -> bool {
+        self.root.pictures
+    }
+
     pub fn folders(&self) -> &Path {
         &self.folders
     }

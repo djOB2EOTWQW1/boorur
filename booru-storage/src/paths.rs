@@ -1,4 +1,5 @@
-use directories::ProjectDirs;
+use booru_core::{DownloadPlanError, DownloadRoot};
+use directories::{ProjectDirs, UserDirs};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -71,6 +72,15 @@ impl AppPaths {
 
     pub fn metadata_file(&self) -> PathBuf {
         self.data_dir.join("metadata.sqlite3")
+    }
+
+    /// Discover a user-facing download root without creating any directories.
+    pub fn pictures_download_root() -> Result<DownloadRoot, DownloadPlanError> {
+        let dirs = UserDirs::new().ok_or(DownloadPlanError::DirectoryRequired)?;
+        let pictures = dirs
+            .picture_dir()
+            .ok_or(DownloadPlanError::DirectoryRequired)?;
+        DownloadRoot::pictures(pictures.to_owned())
     }
 
     pub fn downloads_dir(&self) -> PathBuf {
