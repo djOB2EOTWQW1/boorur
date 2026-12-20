@@ -1,6 +1,7 @@
 //! Domain models shared by booru adapters and clients.
 
 mod autocomplete;
+pub mod blacklist;
 mod capabilities;
 mod download;
 mod errors;
