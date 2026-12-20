@@ -569,7 +569,7 @@ async fn missing_and_failed_samples_finish_with_a_preview_fallback() {
         let event = c.event(|e| e["kind"] == "sample").await;
         assert_eq!(
             event,
-            json!({"kind":"sample","revision":revision,"selection":selection,"uri":null})
+            json!({"kind":"sample","context":context,"revision":revision,"selection":selection,"uri":null})
         );
     }
 }
@@ -622,4 +622,119 @@ async fn reconnect_retires_access_but_keeps_loaded_posts() {
         c.call(json!({"op":"enqueue","selection":sel})).await,
         Err(Error::UnknownSelection)
     ));
+}
+
+#[tokio::test]
+async fn tab_switch_rekeys_the_same_post_and_preserves_continuation() {
+    let mut c = Client::new();
+    let ctx = c.open().await;
+    let a = c.page(&ctx, 1).await;
+    let key = &a["posts"][0]["selection"];
+    let uri = c.ready(key, 1).await;
+    let first = c.call(json!({"op":"resume"})).await.unwrap();
+    let second = c
+        .call(json!({"op":"new_tab","private":true}))
+        .await
+        .unwrap();
+    assert_eq!(c.status(&uri), 404);
+    let ctx2 = c.open().await;
+    let page = c.page(&ctx2, 1).await;
+    assert_ne!(page["posts"][0]["selection"], *key);
+    assert!(matches!(
+        c.call(json!({"op":"enqueue","selection":key})).await,
+        Err(Error::UnknownSelection)
+    ));
+    assert!(matches!(
+        c.call(json!({"op":"activate","tab":"9999"})).await,
+        Err(Error::Stale)
+    ));
+    c.call(json!({"op":"unload","tab":first["tab"]}))
+        .await
+        .unwrap();
+    let back = c
+        .call(json!({"op":"activate","tab":first["tab"]}))
+        .await
+        .unwrap();
+    assert_eq!(back["posts"][0]["post"], a["posts"][0]["post"]);
+    assert_ne!(back["posts"][0]["selection"], *key);
+    c.call(json!({"op":"load_more","after":1,"revision":2,"context":back["context"]}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"drop_tab","tab":second["tab"]}))
+        .await
+        .unwrap();
+    assert!(
+        c.call(json!({"op":"activate","tab":second["tab"]}))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn roles_reject_cross_window_calls_and_policy_retires_pending_work() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let selection = &page["posts"][0]["selection"];
+    let uri = c.ready(selection, 1).await;
+    let channel = || Channel::new(|_| Ok(()));
+    let settings = c
+        .bridge
+        .with_client(&c.id, |s| s.attach("settings", channel()))
+        .unwrap();
+    let viewer = c
+        .bridge
+        .with_client(&c.id, |s| s.attach("viewer", channel()))
+        .unwrap();
+    assert_eq!(c.status(&uri), 200);
+    let aux = |label: &str, id: &str, cmd: Value| {
+        c.bridge
+            .aux(label, id, serde_json::from_value(cmd).unwrap())
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    for (label, id) in [("settings", &settings), ("viewer", &viewer)] {
+        assert!(aux(label, id, json!({"op":"jobs"})).is_err());
+        assert!(aux(label, &c.id, json!({"op":"disconnect"})).is_err());
+        assert!(c.bridge.with_client(id, |_| Ok(())).is_err());
+    }
+    assert!(
+        aux(
+            "settings",
+            &viewer,
+            json!({"op":"policy","site":"danbooru"})
+        )
+        .is_err()
+    );
+    let read = json!({"op":"policy","site":"danbooru"});
+    let rev = aux("settings", &settings, read.clone()).unwrap()["revision"].clone();
+    let cmd = json!({"op":"change_policy","site":"danbooru","revision":rev,"ratings":[]});
+    let pending = c
+        .bridge
+        .with_client(&c.id, |s| {
+            s.search(
+                context.as_str().unwrap(),
+                2,
+                vec![],
+                PageRequest {
+                    number: 1.try_into().unwrap(),
+                    size: 10.try_into().unwrap(),
+                },
+            )
+        })
+        .unwrap();
+    aux("settings", &settings, cmd.clone()).unwrap();
+    assert!(aux("settings", &settings, cmd).is_err());
+    let result = pending.await;
+    assert!(matches!(
+        c.bridge
+            .with_client(&c.id, |s| s.finish(context.as_str().unwrap(), 2, result)),
+        Err(Error::Stale)
+    ));
+    assert_eq!(c.status(&uri), 404);
+    let new = c.open().await;
+    assert_eq!(c.page(&new, 1).await["posts"], json!([]));
+    c.bridge
+        .with_client(&c.id, |s| s.attach("settings", channel()))
+        .unwrap();
+    assert!(aux("settings", &settings, read).is_err());
 }

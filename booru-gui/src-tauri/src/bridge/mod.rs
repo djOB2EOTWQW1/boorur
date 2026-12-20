@@ -5,6 +5,7 @@ mod preview;
 mod session;
 #[cfg(test)]
 mod tests;
+mod windows;
 
 use booru_core::PageRequest;
 use dto::{Command, Error, Event, Reply, Result};
@@ -33,6 +34,10 @@ impl Bridge {
         f(session)
     }
 
+    fn aux(&self, label: &str, client: &str, cmd: Command) -> Result<Reply> {
+        let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+        guard.as_mut().ok_or(Error::Stale)?.aux(label, client, cmd)
+    }
     fn shutdown(&self) {
         if let Some(session) = self.session.get() {
             let retired = session.lock().unwrap().take();
@@ -82,6 +87,9 @@ impl Bridge {
                     tokio::task::spawn_blocking(move || credentials.save(provider.site_id()))
                         .await
                         .map_err(|_| Error::CredentialStore)??;
+                    let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+                    let session = guard.as_mut().ok_or(Error::Stale)?;
+                    session.account_changed();
                     Ok(Reply::Done)
                 }
             }
@@ -110,7 +118,11 @@ impl Bridge {
             }
             Command::Download { selection } => {
                 let request = self.with_client(client, |s| s.download(&selection))?;
-                request.await
+                let reply = request.await;
+                self.with_client(client, |s| {
+                    s.validate_download(&selection)?;
+                    reply
+                })
             }
             other => self.with_client(client, |s| s.execute(other)),
         }
@@ -123,7 +135,7 @@ async fn bridge_connect(
     state: tauri::State<'_, Bridge>,
     events: Channel<Event>,
 ) -> Result<String> {
-    if window.label() != "main" {
+    if !matches!(window.label(), "main" | "viewer" | "settings") {
         return Err(Error::AccessDenied);
     }
     let session = state
@@ -136,25 +148,28 @@ async fn bridge_connect(
             Ok::<_, Error>(Mutex::new(Some(session)))
         })
         .await?;
-    Ok(session
-        .lock()
-        .unwrap()
-        .as_mut()
-        .ok_or(Error::Stale)?
-        .connect(events))
+    let mut guard = session.lock().unwrap();
+    let session = guard.as_mut().ok_or(Error::Stale)?;
+    let client = session.attach(window.label(), events)?;
+    Ok(if window.label() == "main" {
+        session.scope()
+    } else {
+        client
+    })
 }
-
 #[tauri::command]
 async fn bridge_call(
     window: WebviewWindow,
     state: tauri::State<'_, Bridge>,
     client: String,
+    context: String,
     command: serde_json::Value,
 ) -> Result<Reply> {
-    if window.label() != "main" {
-        return Err(Error::AccessDenied);
-    }
     let command = serde_json::from_value(command).map_err(|_| Error::InvalidArguments)?;
+    if window.label() != "main" {
+        return state.aux(window.label(), &client, command);
+    }
+    let client = format!("{client}:{context}");
     match command {
         Command::SelectFolder {} => {
             state.with_client(&client, |_| Ok(()))?;
@@ -192,6 +207,12 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
         .manage(Bridge::default())
         .on_window_event(|window, event| {
             if window.label() != "main" {
+                if matches!(event, tauri::WindowEvent::Destroyed)
+                    && let Some(m) = window.state::<Bridge>().session.get()
+                    && let Some(s) = m.lock().unwrap().as_mut()
+                {
+                    s.detach(window.label());
+                }
                 return;
             }
             let bridge = window.state::<Bridge>();

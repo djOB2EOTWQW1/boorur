@@ -10,6 +10,26 @@ use std::num::NonZeroU32;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Resume,
+    NewTab {
+        private: bool,
+    },
+    Activate {
+        tab: String,
+    },
+    Unload {
+        tab: String,
+    },
+    DropTab {
+        tab: String,
+    },
+    Policy {
+        site: String,
+    },
+    ChangePolicy {
+        site: String,
+        revision: String,
+        ratings: Ratings,
+    },
     Open {
         site: String,
     },
@@ -67,7 +87,14 @@ pub enum Command {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Policy {
+        ratings: Ratings,
+        revision: String,
+    },
     Resumed {
+        tab: String,
+        tabs: Vec<String>,
+        private: bool,
         context: String,
         ratings: Ratings,
         posts: Vec<Post>,
@@ -106,17 +133,25 @@ pub enum Reply {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    Disconnected,
+    Invalidated {
+        context: String,
+        ratings: Ratings,
+    },
     Sample {
+        context: String,
         revision: u32,
         selection: String,
         uri: Option<String>,
     },
     ConfirmQuit,
     Suggestions {
+        context: String,
         revision: u32,
         state: Suggestions,
     },
     Thumbnails {
+        context: String,
         revision: u32,
         cards: Vec<Card>,
     },

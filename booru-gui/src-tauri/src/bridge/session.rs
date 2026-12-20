@@ -127,6 +127,10 @@ fn supported(site: &str) -> &'static [Rating] {
 
 pub struct Session {
     tab: Tab,
+    active: u64,
+    parked: HashMap<String, Tab>,
+    snapshots: booru_storage::SessionState,
+    windows: super::windows::Windows,
     epoch: u64,
     preferences: PreferenceStore,
     rules: RuleStore,
@@ -162,6 +166,10 @@ impl Session {
             .map_err(|_| Error::Unavailable)?
             .ratings;
         Ok(Self {
+            active: 0,
+            parked: HashMap::new(),
+            snapshots: booru_storage::SessionState::new(paths),
+            windows: Default::default(),
             tab: Tab {
                 ratings,
                 ..Default::default()
@@ -189,6 +197,9 @@ impl Session {
 
     pub fn connect(&mut self, events: Channel<Event>) -> String {
         self.retire();
+        if let Some(old) = self.events.take() {
+            let _ = old.send(Event::Disconnected);
+        }
         self.client += 1;
         self.queue = Some(subscribe(self.jobs.clone(), events.clone(), |jobs| {
             Some(Event::Queue {
@@ -200,13 +211,139 @@ impl Session {
     }
 
     pub fn check_client(&self, client: &str) -> Result<()> {
-        if self.events.is_some() && self.client.to_string() == client {
+        if self.events.is_some() && (self.client.to_string() == client || self.scope() == client) {
             Ok(())
         } else {
             Err(Error::Stale)
         }
     }
 
+    pub fn scope(&self) -> String {
+        format!("{}:{}", self.client, self.tab.context)
+    }
+    pub fn attach(&mut self, label: &str, events: Channel<Event>) -> Result<String> {
+        if label == "main" {
+            Ok(self.connect(events))
+        } else {
+            self.windows.attach(label, events)
+        }
+    }
+    pub fn detach(&mut self, label: &str) {
+        self.windows.detach(label)
+    }
+    pub fn aux(&mut self, label: &str, client: &str, cmd: Command) -> Result<Reply> {
+        self.windows.check(label, client)?;
+        match (label, cmd) {
+            (_, Command::Disconnect) => {
+                self.detach(label);
+                Ok(Reply::Done)
+            }
+            ("settings", Command::Policy { site }) => self.policy(&site, None),
+            (
+                "settings",
+                Command::ChangePolicy {
+                    site,
+                    revision,
+                    ratings,
+                },
+            ) => self.policy(&site, Some((revision, ratings))),
+            _ => Err(Error::AccessDenied),
+        }
+    }
+    fn policy(&mut self, name: &str, edit: Option<(String, dto::Ratings)>) -> Result<Reply> {
+        if !matches!(name, "danbooru" | "gelbooru" | "yande.re") {
+            return Err(Error::UnknownSite);
+        }
+        let site = booru_core::SiteId::new(name).map_err(|_| Error::UnknownSite)?;
+        let snapshot = if let Some((revision, ratings)) = edit {
+            let expected = self.preferences.snapshot().revision;
+            if revision != expected.to_string() {
+                return Err(Error::Stale);
+            }
+            let selected = match RatingSelection::try_from(ratings)? {
+                RatingSelection::Default => None,
+                RatingSelection::Explicit(set) => Some(set),
+            };
+            let snapshot = self
+                .preferences
+                .apply(expected, |p| p.set_ratings(&site, selected))
+                .map_err(|_| Error::Unavailable)?;
+            let ratings = snapshot.ratings(&site, supported(name));
+            self.apply_ratings(&site, ratings, true);
+            snapshot
+        } else {
+            self.preferences.snapshot()
+        };
+        Ok(Reply::Policy {
+            ratings: (&snapshot.ratings(&site, supported(name))).into(),
+            revision: snapshot.revision.to_string(),
+        })
+    }
+    fn apply_ratings(&mut self, site: &booru_core::SiteId, ratings: RatingSelection, notify: bool) {
+        let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == site);
+        let active = matches(&self.tab);
+        if active {
+            self.retire();
+        }
+        self.facade.set_site_ratings(site, ratings.clone());
+        for tab in self
+            .parked
+            .values_mut()
+            .chain(std::iter::once(&mut self.tab))
+            .filter(|tab| matches(tab))
+        {
+            if tab.ratings != ratings {
+                tab.next = None;
+            }
+            tab.ratings = ratings.clone();
+        }
+        if active && notify {
+            self.notify_reset();
+        }
+    }
+    fn notify_reset(&self) {
+        if let Some(channel) = &self.events {
+            let _ = channel.send(Event::Invalidated {
+                context: self.tab.context.to_string(),
+                ratings: (&self.tab.ratings).into(),
+            });
+        }
+    }
+    #[cfg(not(feature = "bridge-offline"))]
+    pub fn account_changed(&mut self) {
+        let site = booru_core::SiteId::new("gelbooru").unwrap();
+        self.facade
+            .invalidate_account(&site, AccountScope::Authenticated(self.account));
+        self.account += 1;
+        let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == &site);
+        for tab in self.parked.values_mut().filter(|t| matches(t)) {
+            if let Some(id) = tab.id.take() {
+                self.facade.close_session(id);
+            }
+            *tab = Tab {
+                private: tab.private,
+                ..Default::default()
+            };
+        }
+        if matches(&self.tab) {
+            self.reset();
+            self.notify_reset();
+        }
+    }
+    fn switch(&mut self, key: u64, tab: Tab) -> Result<Reply> {
+        self.retire();
+        if let Some(id) = self.tab.id {
+            self.facade.background_session(id);
+        }
+        let old = std::mem::replace(&mut self.tab, tab);
+        self.parked.insert(self.active.to_string(), old);
+        self.active = key;
+        self.tab.context = self.epoch;
+        if let Some(size) = self.tab.size {
+            self.activate(size)?;
+        }
+        Ok(self.resume())
+    }
     fn id(&self) -> Result<SessionId> {
         self.tab.id.ok_or(Error::SiteRequired)
     }
@@ -304,7 +441,13 @@ impl Session {
     }
     fn resume(&mut self) -> Reply {
         self.tab.seen.clear();
+        let mut tabs: Vec<_> = self.parked.keys().cloned().collect();
+        tabs.push(self.active.to_string());
+        tabs.sort();
         Reply::Resumed {
+            tab: self.active.to_string(),
+            tabs,
+            private: self.tab.private,
             posts: self.collect_posts(),
             context: self.tab.context.to_string(),
             ratings: (&self.tab.ratings).into(),
@@ -408,6 +551,7 @@ impl Session {
             })
             .collect::<Result<Vec<_>>>()?;
         let events = self.events.clone().ok_or(Error::Stale)?;
+        let context = self.tab.context.to_string();
         let previews = self.previews.clone();
         let site = self.site()?;
         site.set_filtered_visible(&posts)
@@ -434,6 +578,7 @@ impl Session {
                     .session_sample(self.id()?, &self.tab.selected[&selection])
                     .map_err(|_| Error::UnknownSelection)?;
                 let registry = previews.clone();
+                let context = context.clone();
                 let channel = events.clone();
                 self.tab.sample = Some(Subscription(tokio::spawn(async move {
                     // A missing URL, fetch failure or rejected image ends the loading state too.
@@ -444,6 +589,7 @@ impl Session {
                         None => None,
                     };
                     let _ = channel.send(Event::Sample {
+                        context,
                         revision,
                         selection,
                         uri,
@@ -455,11 +601,18 @@ impl Session {
 
         self.tab.thumbnails = Some(subscribe(site.thumbnails(), events, move |cards| {
             let cards = previews.lock().unwrap().snapshot(generation, cards)?;
-            Some(Event::Thumbnails { revision, cards })
+            Some(Event::Thumbnails {
+                context: context.clone(),
+                revision,
+                cards,
+            })
         }));
         Ok(())
     }
 
+    pub fn validate_download(&self, key: &str) -> Result<()> {
+        self.downloadable(key).map(|_| ())
+    }
     fn downloadable(&self, key: &str) -> Result<&VisiblePost> {
         let post = self.tab.selected.get(key).ok_or(Error::UnknownSelection)?;
         if self.quitting {
@@ -573,6 +726,40 @@ impl Session {
 
                 Ok(self.context())
             }
+            Command::Policy { .. } | Command::ChangePolicy { .. } => Err(Error::AccessDenied),
+            Command::NewTab { private } => self.switch(
+                self.epoch + 1,
+                Tab {
+                    private,
+                    ..Default::default()
+                },
+            ),
+            Command::Activate { tab } => {
+                let other = self.parked.remove(&tab).ok_or(Error::Stale)?;
+                self.switch(tab.parse().map_err(|_| Error::Stale)?, other)
+            }
+            Command::DropTab { tab } => {
+                let other = self.parked.remove(&tab).ok_or(Error::Stale)?;
+                if let Some(id) = other.id {
+                    self.facade.close_session(id);
+                }
+                Ok(Reply::Done)
+            }
+            Command::Unload { tab } => {
+                let id = self
+                    .parked
+                    .get(&tab)
+                    .and_then(|t| t.id)
+                    .ok_or(Error::Stale)?;
+                if !self
+                    .snapshots
+                    .unload(&mut self.facade, id)
+                    .map_err(|_| Error::Unavailable)?
+                {
+                    return Err(Error::Stale);
+                }
+                Ok(Reply::Done)
+            }
             Command::Resume => Ok(self.resume()),
             Command::Ratings => Ok(self.context()),
             Command::SetRatings { ratings } => {
@@ -580,10 +767,7 @@ impl Session {
                 if let Some(provider) = self.tab.source.clone() {
                     let site = provider.site_id();
                     let ratings = ratings.for_site(supported(site.as_str()));
-                    self.retire();
-                    self.tab.next = None;
-                    self.facade.set_site_ratings(site, ratings.clone());
-                    self.tab.ratings = ratings;
+                    self.apply_ratings(site, ratings, false);
                 } else {
                     self.tab.ratings = ratings;
                 }
@@ -595,11 +779,13 @@ impl Session {
                 limit,
             } => {
                 let events = self.events.clone().ok_or(Error::Stale)?;
+                let context = self.tab.context.to_string();
                 self.tab.suggestions = None;
                 let site = self.site()?;
                 site.set_input(&prefix, limit);
                 self.tab.suggestions = Some(subscribe(site.suggestions(), events, move |state| {
                     Some(Event::Suggestions {
+                        context: context.clone(),
                         revision,
                         state: state.into(),
                     })
