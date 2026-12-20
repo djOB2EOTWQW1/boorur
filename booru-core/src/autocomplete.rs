@@ -40,7 +40,6 @@ struct State {
     requests: HashMap<Key, JoinHandle<()>>,
     cache: VecDeque<Entry>, // Least recently used first.
     cooldown: Arc<Cooldown>,
-    closed: bool,
 }
 
 impl State {
@@ -73,7 +72,8 @@ impl State {
     }
 
     fn finish(&mut self, key: Key, result: Result<Vec<TagSuggestion>, ProviderError>) {
-        if self.closed {
+        // An aborted request for a previous search may be waiting for this lock.
+        if self.requests.get(&key).map(JoinHandle::id) != Some(tokio::task::id()) {
             return;
         }
         self.requests.remove(&key);
@@ -119,9 +119,17 @@ impl AutocompleteSession {
                 requests: HashMap::new(),
                 cache: VecDeque::new(),
                 cooldown,
-                closed: false,
             })),
         }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        let mut state = self.state.lock().unwrap();
+        state.select(None);
+        for (_, task) in state.requests.drain() {
+            task.abort();
+        }
+        state.publish(Ok(vec![]));
     }
 
     /// The receiver always holds the latest state, including synchronous cache hits.
@@ -209,12 +217,6 @@ async fn fetch_after(
 
 impl Drop for AutocompleteSession {
     fn drop(&mut self) {
-        let mut state = self.state.lock().unwrap();
-        state.closed = true;
-        state.publish(Ok(vec![]));
-        state.cancel_timer();
-        for (_, task) in state.requests.drain() {
-            task.abort();
-        }
+        self.reset();
     }
 }

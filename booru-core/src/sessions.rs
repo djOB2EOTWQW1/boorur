@@ -136,6 +136,8 @@ impl TabSession {
         }
     }
 
+    /// Lifetime of the account and rating context. Each search inside that
+    /// context binds its pages and selections to its own feed.
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -153,6 +155,7 @@ impl TabSession {
             ratings: self.site.filtered_query().ratings.clone(),
         };
         self.site.restart_filtered(query, reset_temporary);
+        self.site.reset_input();
         self.clear_selection();
     }
 
@@ -191,10 +194,12 @@ impl TabSession {
         self.site.set_input(prefix, limit);
     }
 
+    /// Release borrowed snapshots before commands, closing the tab, or awaiting changes.
     pub fn suggestions(&self) -> watch::Receiver<AutocompleteState> {
         self.site.suggestions()
     }
 
+    /// Release borrowed snapshots before commands, closing the tab, or awaiting changes.
     pub fn thumbnails(&self) -> watch::Receiver<Vec<ThumbnailCard>> {
         self.site.thumbnails()
     }

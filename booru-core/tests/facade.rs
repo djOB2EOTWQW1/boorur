@@ -495,35 +495,66 @@ async fn tab_pages_and_permissions_are_local_and_jobs_outlive_tabs() {
         mut originals,
         ..
     } = client();
+    let (searches, mut requests) = mpsc::unbounded_channel();
+    let (suggestions, _) = mpsc::unbounded_channel();
     let (one, _) = Catalog::new("one");
     let (two, _) = Catalog::new("two");
+    let one_provider = Arc::new(ControlledCatalog {
+        site: one.site.clone(),
+        searches: searches.clone(),
+        suggestions: suggestions.clone(),
+    });
+    let two_provider = Arc::new(ControlledCatalog {
+        site: two.site.clone(),
+        searches,
+        suggestions,
+    });
     let draft = app.create_session(one.site.clone(), SearchQuery::new(vec![]));
     assert!(app.session(draft).is_none());
     assert_eq!(app.session_draft(draft).unwrap().site, one.site);
-    assert!(one.searches.lock().unwrap().is_empty());
+    assert!(requests.try_recv().is_err());
 
-    let a = open_tab(&mut app, one.clone());
-    let b = open_tab(&mut app, two);
-    let same_site = open_tab(&mut app, one);
-    let ra = app.session(a).unwrap().request_filtered().unwrap();
-    let rb = app.session(b).unwrap().request_filtered().unwrap().await;
-    assert!(app.session(a).unwrap().finish_filtered(rb).is_err());
-    let rb = app.session(b).unwrap().request_filtered().unwrap().await;
-    app.session(b).unwrap().finish_filtered(rb).unwrap();
-    app.session(a).unwrap().finish_filtered(ra.await).unwrap();
-    let rc = app
-        .session(same_site)
-        .unwrap()
-        .request_filtered()
-        .unwrap()
-        .await;
-    app.session(same_site).unwrap().finish_filtered(rc).unwrap();
+    let account = booru_core::AccountScope::Anonymous;
+    let a = activate_tab(&mut app, one_provider.clone(), account);
+    let b = activate_tab(&mut app, two_provider, account);
+    let same_site = activate_tab(&mut app, one_provider, account);
+    let ra = tokio::spawn(app.session(a).unwrap().request_filtered().unwrap());
+    let reply_a = requested(&mut requests, "tab").await;
+    let rb = tokio::spawn(app.session(b).unwrap().request_filtered().unwrap());
+    let reply_b = requested(&mut requests, "tab").await;
 
-    for id in [a, b, same_site] {
-        let session = app.session(id).unwrap();
-        let response = session.request_filtered().unwrap().await;
-        session.finish_filtered(response).unwrap();
-    }
+    let answer = |reply: oneshot::Sender<Result<PostPage, ProviderError>>, site: &Catalog| {
+        reply
+            .send(Ok(PostPage {
+                posts: vec![site.post(9, Rating::Safe, true)],
+                ..Default::default()
+            }))
+            .unwrap();
+    };
+    answer(reply_b, &two);
+    assert!(
+        app.session(a)
+            .unwrap()
+            .finish_filtered(rb.await.unwrap())
+            .is_err()
+    );
+    let rb = tokio::spawn(app.session(b).unwrap().request_filtered().unwrap());
+    answer(requested(&mut requests, "tab").await, &two);
+    app.session(b)
+        .unwrap()
+        .finish_filtered(rb.await.unwrap())
+        .unwrap();
+    answer(reply_a, &one);
+    app.session(a)
+        .unwrap()
+        .finish_filtered(ra.await.unwrap())
+        .unwrap();
+    let rc = tokio::spawn(app.session(same_site).unwrap().request_filtered().unwrap());
+    answer(requested(&mut requests, "tab").await, &one);
+    app.session(same_site)
+        .unwrap()
+        .finish_filtered(rc.await.unwrap())
+        .unwrap();
 
     let selection = |app: &mut AppFacade, id| {
         let session = app.session(id).unwrap();
@@ -861,9 +892,9 @@ async fn previews_share_four_slots_with_sample_and_queue_has_two_independent_slo
             .is_err()
     );
 
-    let jobs: Vec<_> = b_posts
-        .iter()
-        .map(|post| app.session_enqueue(b, post).unwrap())
+    let jobs: Vec<_> = [(a, &a_posts[0]), (b, &b_posts[0]), (b, &b_posts[2])]
+        .into_iter()
+        .map(|(tab, post)| app.session_enqueue(tab, post).unwrap())
         .collect();
     let mut queue = app.downloads();
     let mut original_replies = Vec::new();
@@ -1064,4 +1095,84 @@ async fn new_tab_search_inherits_current_rating_policy() {
     let response = session.request_filtered().unwrap().await;
     assert!(!session.finish_filtered(response).unwrap().has_next);
     assert!(one.searches.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn resuming_a_tab_applies_current_rules_before_reusing_its_selection() {
+    use booru_core::blacklist::*;
+    let Client { mut app, .. } = client();
+    let (provider, _) = Catalog::new("one");
+    let a = open_tab(&mut app, provider.clone());
+    let session = app.session(a).unwrap();
+    for _ in 0..2 {
+        let response = session.request_filtered().unwrap().await;
+        session.finish_filtered(response).unwrap();
+    }
+    let previous = session.feed().visible().next().unwrap();
+    session.set_focus(Some(&previous)).unwrap();
+    assert!(app.background_session(a));
+    let rules = ActiveRules::new(
+        provider.site.clone(),
+        true,
+        &[Rule {
+            id: RuleId(1),
+            scope: Scope::Global,
+            enabled: true,
+            except: Default::default(),
+            expression: Expression::parse("-cat").unwrap().unwrap(),
+        }],
+    );
+    let session = app
+        .activate_session(
+            a,
+            booru_core::AccountScope::Anonymous,
+            rules,
+            page(1).size,
+            |_| panic!("a resumed tab already has a provider"),
+        )
+        .unwrap();
+    assert_eq!(session.selected_post(), Some(&previous.post().id));
+    assert!(session.feed().hidden(&previous.post().id));
+    assert!(app.session_sample(a, &previous).is_err());
+    assert!(app.session_enqueue(a, &previous).is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn starting_a_search_retires_debounced_and_inflight_suggestions() {
+    let Client { mut app, .. } = client();
+    let (searches, _) = mpsc::unbounded_channel();
+    let (suggestions, mut requests) = mpsc::unbounded_channel();
+    let provider = Arc::new(ControlledCatalog {
+        site: SiteId::new("one").unwrap(),
+        searches,
+        suggestions,
+    });
+    let tab = activate_tab(&mut app, provider, booru_core::AccountScope::Anonymous);
+    let session = app.session(tab).unwrap();
+    let mut updates = session.suggestions();
+    session.set_input("old", None);
+    session.start_search(vec![Tag::new("first").unwrap()], true);
+    assert!(
+        timeout(Duration::from_millis(300), requests.recv())
+            .await
+            .is_err()
+    );
+    assert!(
+        matches!(&*updates.borrow_and_update(), AutocompleteState::Ready(Ok(values)) if values.is_empty())
+    );
+
+    session.set_input("same", None);
+    let mut old = requested(&mut requests, "same").await;
+    session.start_search(vec![Tag::new("second").unwrap()], true);
+    timeout(WAIT, old.closed()).await.unwrap();
+    session.set_input("same", None);
+    requested(&mut requests, "same")
+        .await
+        .send(Ok(vec![TagSuggestion {
+            name: Tag::new("same_fresh").unwrap(),
+            category: None,
+            post_count: None,
+        }]))
+        .unwrap();
+    timeout(WAIT, updates.wait_for(|state| matches!(state, AutocompleteState::Ready(Ok(values)) if values.first().is_some_and(|value| value.name.as_str() == "same_fresh")))).await.unwrap().unwrap();
 }

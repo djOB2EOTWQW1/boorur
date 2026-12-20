@@ -302,7 +302,7 @@ pub fn duplicates(rules: &[Rule]) -> Vec<(RuleId, RuleId)> {
     pairs
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActiveRules {
     site: SiteId,
     rules: Vec<(RuleId, Expression)>,

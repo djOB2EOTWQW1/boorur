@@ -133,12 +133,15 @@ impl SiteSession {
         .expect("current rules belong to the same site");
     }
 
+    pub(crate) fn reset_input(&mut self) {
+        self.autocomplete.reset();
+    }
+
     fn reset_ratings(&mut self, ratings: RatingSelection) {
         let mut query = self.filtered_query().clone();
         query.ratings = ratings;
         self.restart_filtered(query, true);
-        self.autocomplete =
-            AutocompleteSession::with_cooldown(self.provider.clone(), self.cooldown.clone());
+        self.reset_input();
     }
 
     /// Begin an opt-in filtered search. Pass resolved site ratings in the query.
@@ -398,7 +401,8 @@ impl AppFacade {
 
     /// Activate a draft without starting its first page. The caller constructs the provider
     /// on demand and supplies the resolved ratings in the draft and the site's active rules.
-    /// Calling this for an existing tab resumes its viewport without reopening its provider.
+    /// For an existing tab, apply current rules before accepting viewport updates.
+    /// The provider stays open and the caller resubmits the current viewport.
     pub fn activate_session(
         &mut self,
         id: SessionId,
@@ -411,35 +415,39 @@ impl AppFacade {
         if rules.site() != &tab.draft.site {
             return Err(SessionError::WrongSite);
         }
-        if tab.session.is_none() {
-            let provider = provider(&tab.draft.site)?;
-            if provider.site_id() != &tab.draft.site {
-                return Err(SessionError::WrongSite);
+        match &mut tab.session {
+            Some(session) => {
+                if session.account != account {
+                    return Err(SessionError::AccountChanged);
+                }
+                session.replace_filtered_rules(rules);
+                session.foreground();
+                Ok(session)
             }
-            self.cooldowns.retain(|_, cooldown| {
-                Arc::strong_count(cooldown) > 1 || cooldown.blocked().is_some()
-            });
-            let cooldown = self
-                .cooldowns
-                .entry((tab.draft.site.clone(), account))
-                .or_default();
-            let mut site = SiteSession::new(
-                provider,
-                self.thumbnail_source.clone(),
-                self.cache.clone(),
-                self.preview_budget.clone(),
-                cooldown.clone(),
-            );
-            site.start_filtered(tab.draft.query.clone(), rules, size, true)
-                .expect("provider and rules belong to the tab site");
-            tab.session = Some(TabSession::new(site, account, tab.generation));
+            dormant => {
+                let provider = provider(&tab.draft.site)?;
+                if provider.site_id() != &tab.draft.site {
+                    return Err(SessionError::WrongSite);
+                }
+                self.cooldowns.retain(|_, cooldown| {
+                    Arc::strong_count(cooldown) > 1 || cooldown.blocked().is_some()
+                });
+                let cooldown = self
+                    .cooldowns
+                    .entry((tab.draft.site.clone(), account))
+                    .or_default();
+                let mut site = SiteSession::new(
+                    provider,
+                    self.thumbnail_source.clone(),
+                    self.cache.clone(),
+                    self.preview_budget.clone(),
+                    cooldown.clone(),
+                );
+                site.start_filtered(tab.draft.query.clone(), rules, size, true)
+                    .expect("provider and rules belong to the tab site");
+                Ok(dormant.insert(TabSession::new(site, account, tab.generation)))
+            }
         }
-        let session = tab.session.as_mut().expect("tab has been activated");
-        if session.account != account {
-            return Err(SessionError::AccountChanged);
-        }
-        session.foreground();
-        Ok(session)
     }
 
     pub fn session(&mut self, id: SessionId) -> Option<&mut TabSession> {

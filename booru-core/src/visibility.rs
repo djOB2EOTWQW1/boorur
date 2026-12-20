@@ -116,6 +116,9 @@ impl Feed {
         if self.rules.site() != rules.site() {
             return false;
         }
+        if self.rules == rules {
+            return true;
+        }
         self.rules = rules;
         self.counts.clear();
         self.matched = 0;
