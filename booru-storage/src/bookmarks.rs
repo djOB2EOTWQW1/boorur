@@ -226,21 +226,21 @@ impl MetadataStore {
         Ok(posts)
     }
 
-    /// Reorder the global list (also used by Unsorted) or a single folder.
+    /// Reorder within the selected library view.
     pub fn reorder_bookmark(
         &mut self,
         id: &PostId,
-        folder: Option<BookmarkFolderId>,
+        view: BookmarkView,
         index: usize,
     ) -> Result<(), BookmarkError> {
         let tx = self.bookmark_write()?;
-        place_bookmark(&tx, id, folder, index)?;
+        place_bookmark(&tx, id, view, index)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Move one membership and place the post at the requested destination index.
-    /// Slots in Unsorted use the global order. Other memberships are preserved.
+    /// Move one membership and place the post at the destination index.
+    /// Use None for an Unsorted source or destination. Other links are preserved.
     pub fn move_bookmark(
         &mut self,
         id: &PostId,
@@ -249,6 +249,9 @@ impl MetadataStore {
         index: usize,
     ) -> Result<(), BookmarkError> {
         let tx = self.bookmark_write()?;
+        if from.is_none() && has_memberships(&tx, id)? {
+            return Err(BookmarkError::Missing);
+        }
         if from != to {
             if let Some(from) = from {
                 changed(tx.execute(
@@ -260,7 +263,11 @@ impl MetadataStore {
                 insert_member(&tx, &to.to_string(), id)?;
             }
         }
-        place_bookmark(&tx, id, to, index)?;
+        if let Some(folder) = to {
+            place_bookmark(&tx, id, BookmarkView::Folder(folder), index)?;
+        } else if !has_memberships(&tx, id)? {
+            place_bookmark(&tx, id, BookmarkView::Unsorted, index)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -304,42 +311,64 @@ impl MetadataStore {
     }
 }
 
+fn has_memberships(conn: &Connection, id: &PostId) -> Result<bool, BookmarkError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bookmark_members WHERE site=?1 AND number=?2)",
+        (id.site.as_str(), id.number.to_be_bytes()),
+        |row| row.get(0),
+    )?)
+}
+
 fn place_bookmark(
     conn: &Connection,
     id: &PostId,
-    folder: Option<BookmarkFolderId>,
+    view: BookmarkView,
     index: usize,
 ) -> Result<(), BookmarkError> {
-    let folder = folder.map(|id| id.to_string());
-    let (select, update) = if folder.is_some() {
-        (
-            "SELECT site,number FROM bookmark_members WHERE folder=?1 ORDER BY position,site,number",
-            "UPDATE bookmark_members SET position=?1 WHERE site=?2 AND number=?3 AND folder=?4",
-        )
-    } else {
-        (
-            "SELECT site,number FROM bookmark_posts ORDER BY position,site,number",
-            "UPDATE bookmark_posts SET position=?1 WHERE site=?2 AND number=?3",
-        )
+    let (select, folder) = match view {
+        BookmarkView::All => (
+            "SELECT site,number,position FROM bookmark_posts ORDER BY position,site,number",
+            None,
+        ),
+        BookmarkView::Unsorted => (
+            "SELECT site,number,position FROM bookmark_posts p
+             WHERE NOT EXISTS(SELECT 1 FROM bookmark_members WHERE site=p.site AND number=p.number)
+             ORDER BY position,site,number",
+            None,
+        ),
+        BookmarkView::Folder(folder) => (
+            "SELECT site,number,position FROM bookmark_members WHERE folder=?1 ORDER BY position,site,number",
+            Some(folder.to_string()),
+        ),
     };
     let mut query = conn.prepare(select)?;
-    let mut keys = query
+    let (mut keys, slots): (Vec<_>, Vec<_>) = query
         .query_map(rusqlite::params_from_iter(folder.iter()), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, [u8; 8]>(1)?))
+            Ok((
+                (row.get::<_, String>(0)?, row.get::<_, [u8; 8]>(1)?),
+                row.get::<_, i64>(2)?,
+            ))
         })?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(query);
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .unzip();
     let old = keys
         .iter()
         .position(|key| key.0 == id.site.as_str() && key.1 == id.number.to_be_bytes())
         .ok_or(BookmarkError::Missing)?;
     let key = keys.remove(old);
     keys.insert(index.min(keys.len()), key);
-    let mut statement = conn.prepare(update)?;
-    for (position, (site, number)) in (0_i64..).zip(keys) {
-        if let Some(folder) = &folder {
-            statement.execute((position, site, number, folder))?;
-        } else {
+    if let Some(folder) = folder {
+        let mut statement = conn.prepare(
+            "UPDATE bookmark_members SET position=?1 WHERE site=?2 AND number=?3 AND folder=?4",
+        )?;
+        for (position, (site, number)) in slots.into_iter().zip(keys) {
+            statement.execute((position, site, number, &folder))?;
+        }
+    } else {
+        let mut statement =
+            conn.prepare("UPDATE bookmark_posts SET position=?1 WHERE site=?2 AND number=?3")?;
+        for (position, (site, number)) in slots.into_iter().zip(keys) {
             statement.execute((position, site, number))?;
         }
     }

@@ -669,8 +669,8 @@ impl AppFacade {
         Ok(crate::suggested_bookmark_folders(post.post(), &rules))
     }
 
-    /// Save a confirmed selection. Only a ready thumbnail from its own tab is eligible.
-    pub fn session_save_bookmark<S: crate::BookmarkStore>(
+    /// Save a confirmed selection using a ready preview or the tab’s own cache.
+    pub async fn session_save_bookmark<S: crate::BookmarkStore>(
         &self,
         id: SessionId,
         selection: &VisiblePost,
@@ -680,16 +680,8 @@ impl AppFacade {
     ) -> Result<crate::BookmarkSaveOutcome, crate::SessionBookmarkError<S::Error>> {
         let (session, selected) = self.tab_selection(id, selection)?;
         let post = selected.post();
-        let receiver = session.thumbnails();
-        let thumbnail = receiver.borrow().iter().find_map(|card| {
-            if card.post == post.id
-                && card.preview_url.as_deref() == post.preview_url()
-                && let crate::ThumbnailState::Ready(bytes) = &card.state
-            {
-                return Some(bytes.clone());
-            }
-            None
-        });
+        let thumbnail = session.site.thumbnails.cached_preview(post).await?;
+        self.tab_selection(id, selection)?;
         let added = store
             .save(post, folders, thumbnail.as_deref())
             .map_err(crate::SessionBookmarkError::Store)?;

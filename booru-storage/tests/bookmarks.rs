@@ -163,7 +163,9 @@ fn export_restores_order_bytes_and_rules_without_replacing_existing_posts() {
     let b = post("b", Rating::General);
     origin.save_bookmark(&a, &[nested], Some(PREVIEW)).unwrap();
     origin.save_bookmark(&b, &[nested, folder], None).unwrap();
-    origin.reorder_bookmark(&b.id, Some(nested), 0).unwrap();
+    origin
+        .reorder_bookmark(&b.id, BookmarkView::Folder(nested), 0)
+        .unwrap();
     origin.set_bookmark_cover(nested, Some(&a.id)).unwrap();
     origin
         .set_bookmark_rule(
@@ -377,4 +379,76 @@ fn explicit_resave_updates_rating_before_the_thumbnail_can_be_read() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn reorder_in_unsorted_uses_visible_positions_and_preserves_sorted_slots() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = MetadataStore::open(&paths(&root)).unwrap();
+    let folder = store.create_bookmark_folder(None, "Folder").unwrap();
+    let sorted = post("sorted", Rating::Safe);
+    let first = post("first", Rating::Safe);
+    let moved = post("moved", Rating::Safe);
+    store.save_bookmark(&sorted, &[folder], None).unwrap();
+    store.save_bookmark(&first, &[], None).unwrap();
+    store.save_bookmark(&moved, &[folder], None).unwrap();
+    store
+        .move_bookmark(&moved.id, Some(folder), None, 1)
+        .unwrap();
+    let ids = |view| {
+        store
+            .bookmark_list(view, defaults)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(BookmarkView::Unsorted),
+        [first.id.clone(), moved.id.clone()]
+    );
+    assert_eq!(ids(BookmarkView::All), [sorted.id, first.id, moved.id]);
+}
+
+#[test]
+#[ignore = "large local exchange probe"]
+fn round_trip_library_larger_than_256_mib() {
+    let from = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let mut origin = MetadataStore::open(&paths(&from)).unwrap();
+    use booru_core::MAX_THUMBNAIL_BYTES;
+    let mut bytes = PREVIEW.to_vec();
+    bytes.resize(MAX_THUMBNAIL_BYTES, 0);
+    let site = SiteId::new("synthetic").unwrap();
+    for number in 0..25 {
+        let post = Post::new(
+            PostId {
+                site: site.clone(),
+                number,
+            },
+            vec![],
+            Rating::Safe,
+            None,
+            None,
+        );
+        origin.save_bookmark(&post, &[], Some(&bytes)).unwrap();
+    }
+    let file = from.path().join("large.json");
+    origin.export_bookmarks(&file).unwrap();
+    assert!(std::fs::metadata(&file).unwrap().len() > 256 * 1024 * 1024);
+    let mut copy = MetadataStore::open(&paths(&dest)).unwrap();
+    copy.import_bookmarks(&file).unwrap();
+    let posts = copy
+        .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
+        .unwrap();
+    assert_eq!(posts.len(), 25);
+    for post in posts {
+        assert_eq!(
+            copy.bookmark_thumbnail(&post.id, |_| RatingSelection::Default)
+                .unwrap()
+                .unwrap()
+                .bytes,
+            bytes
+        );
+    }
 }

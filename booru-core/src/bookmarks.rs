@@ -71,6 +71,8 @@ pub trait BookmarkStore {
 pub enum SessionBookmarkError<E: std::error::Error> {
     #[error(transparent)]
     Selection(#[from] crate::HiddenSelection),
+    #[error(transparent)]
+    Thumbnail(#[from] crate::ThumbnailCacheError),
     #[error("could not save or read bookmarks")]
     Store(#[source] E),
 }

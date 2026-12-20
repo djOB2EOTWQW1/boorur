@@ -1,6 +1,9 @@
 use crate::{BookmarkError, posts::*};
 use booru_core::{MediaMetadata, Post, PostId, PostTag, Rating, Tag};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor},
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,12 +89,11 @@ use rusqlite::{Connection, params};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs::File,
-    io::{BufWriter, Read, Write},
+    io::{BufReader, BufWriter, Write},
     path::Path,
 };
 
 const EXCHANGE_VERSION: u32 = 1;
-const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,15 +144,6 @@ struct ExchangeRule {
     tag: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Exchange {
-    version: u32,
-    posts: Vec<ExchangePost>,
-    folders: Vec<ExchangeFolder>,
-    rules: Vec<ExchangeRule>,
-}
-
 impl MetadataStore {
     /// Export the complete library from a single snapshot. Existing files are protected.
     pub fn export_bookmarks(&mut self, destination: &Path) -> Result<(), BookmarkError> {
@@ -160,10 +153,7 @@ impl MetadataStore {
             .unwrap_or_else(|| Path::new("."));
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
         let tx = self.connection.transaction()?;
-        let mut out = BufWriter::new(LimitedWriter {
-            inner: file.as_file_mut(),
-            remaining: MAX_DOCUMENT_BYTES,
-        });
+        let mut out = BufWriter::new(file.as_file_mut());
         write!(out, "{{\"version\":{EXCHANGE_VERSION},\"posts\":[")?;
         write_posts(&tx, &mut out)?;
         out.write_all(b"],\"folders\":[")?;
@@ -214,41 +204,23 @@ impl MetadataStore {
 
     /// Merge a versioned exchange, preserving already stored posts and folders.
     pub fn import_bookmarks(&mut self, source: &Path) -> Result<(), BookmarkError> {
+        if !std::fs::metadata(source)?.is_file() {
+            return Err(BookmarkError::InvalidData);
+        }
         let input = File::open(source)?;
-        if !input.metadata()?.is_file() || input.metadata()?.len() > MAX_DOCUMENT_BYTES {
-            return Err(BookmarkError::InvalidData);
-        }
-        let mut bytes = Vec::new();
-        input.take(MAX_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-            return Err(BookmarkError::InvalidData);
-        }
-        let exchange: Exchange = serde_json::from_slice(&bytes)?;
-        drop(bytes);
-        if exchange.version != EXCHANGE_VERSION {
-            return Err(BookmarkError::Version(exchange.version));
-        }
-        let order = folder_order(&exchange.folders)?;
         let tx = self.bookmark_write()?;
-        let mut posts = HashSet::new();
-        for entry in exchange.posts {
-            let id = entry.key.id()?;
-            if !posts.insert(id.clone()) {
-                return Err(BookmarkError::InvalidData);
-            }
-            let post = entry.metadata.into_post(id, parse_rating(&entry.rating)?)?;
-            let thumbnail = entry
-                .thumbnail
-                .as_deref()
-                .map(decode_thumbnail)
-                .transpose()?;
-            // Media in an exchange cannot replace or attach to a preexisting snapshot.
-            if insert_post(&tx, &post)?
-                && let Some(bytes) = thumbnail
-            {
-                write_thumbnail(&tx, &post.id, &bytes)?;
-            }
-        }
+        let mut reader = ExchangeReader {
+            connection: &tx,
+            post_ids: HashSet::new(),
+            error: None,
+        };
+        let mut json = serde_json::Deserializer::from_reader(BufReader::new(input));
+        let (folders, rules) = match json.deserialize_map(&mut reader) {
+            Ok(rest) => rest,
+            Err(error) => return Err(reader.error.unwrap_or(BookmarkError::Json(error))),
+        };
+        json.end()?;
+        let order = folder_order(&folders)?;
         for folder in order {
             let is_new = tx.execute(
                 "INSERT INTO bookmark_folders(id,parent,name,position)
@@ -258,7 +230,7 @@ impl MetadataStore {
             let mut members = HashSet::new();
             for member in &folder.members {
                 let id = member.id()?;
-                if !posts.contains(&id) || !members.insert(id.clone()) {
+                if !reader.post_ids.contains(&id) || !members.insert(id.clone()) {
                     return Err(BookmarkError::InvalidData);
                 }
                 insert_member(&tx, &folder.id, &id)?;
@@ -273,12 +245,8 @@ impl MetadataStore {
                 }
             }
         }
-        let folder_ids: HashSet<_> = exchange
-            .folders
-            .iter()
-            .map(|folder| folder.id.as_str())
-            .collect();
-        for rule in exchange.rules {
+        let folder_ids: HashSet<_> = folders.iter().map(|folder| folder.id.as_str()).collect();
+        for rule in rules {
             if !folder_ids.contains(rule.folder.as_str()) {
                 return Err(BookmarkError::InvalidData);
             }
@@ -380,24 +348,109 @@ fn folder_order(folders: &[ExchangeFolder]) -> Result<Vec<&ExchangeFolder>, Book
     Ok(order)
 }
 
-struct LimitedWriter<W> {
-    inner: W,
-    remaining: u64,
+// A portable library can be larger than RAM. Deserialize and persist one post
+// at a time, keeping only identities and folder metadata for reference validation.
+struct ExchangeReader<'a> {
+    connection: &'a Connection,
+    post_ids: HashSet<PostId>,
+    error: Option<BookmarkError>,
 }
 
-impl<W: Write> Write for LimitedWriter<W> {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        if buffer.len() as u64 > self.remaining {
-            return Err(std::io::Error::other(
-                "bookmark exchange exceeds size limit",
-            ));
+impl ExchangeReader<'_> {
+    fn insert(&mut self, entry: ExchangePost) -> Result<(), BookmarkError> {
+        let id = entry.key.id()?;
+        if !self.post_ids.insert(id.clone()) {
+            return Err(BookmarkError::InvalidData);
         }
-        let written = self.inner.write(buffer)?;
-        self.remaining -= written as u64;
-        Ok(written)
+        let post = entry.metadata.into_post(id, parse_rating(&entry.rating)?)?;
+        let thumbnail = entry
+            .thumbnail
+            .as_deref()
+            .map(decode_thumbnail)
+            .transpose()?;
+        // Imported media cannot attach to or replace a local snapshot.
+        if insert_post(self.connection, &post)?
+            && let Some(bytes) = thumbnail
+        {
+            write_thumbnail(self.connection, &post.id, &bytes)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Visitor<'de> for &mut ExchangeReader<'_> {
+    type Value = (Vec<ExchangeFolder>, Vec<ExchangeRule>);
+
+    fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("a versioned bookmark exchange object")
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let (mut version, mut posts, mut folders, mut rules) = (false, false, None, None);
+        while let Some(field) = map.next_key::<String>()? {
+            match field.as_str() {
+                "version" if !version => {
+                    let actual = map.next_value::<u32>()?;
+                    if actual != EXCHANGE_VERSION {
+                        self.error = Some(BookmarkError::Version(actual));
+                        return Err(A::Error::custom("unsupported bookmark exchange version"));
+                    }
+                    version = true;
+                }
+                "posts" if !posts => {
+                    map.next_value_seed(ReadPosts(self))?;
+                    posts = true;
+                }
+                "folders" if folders.is_none() => folders = Some(map.next_value()?),
+                "rules" if rules.is_none() => rules = Some(map.next_value()?),
+                "version" | "posts" | "folders" | "rules" => {
+                    return Err(A::Error::custom("duplicate bookmark exchange field"));
+                }
+                _ => {
+                    return Err(A::Error::unknown_field(
+                        &field,
+                        &["version", "posts", "folders", "rules"],
+                    ));
+                }
+            }
+        }
+        if !version {
+            return Err(A::Error::missing_field("version"));
+        }
+        if !posts {
+            return Err(A::Error::missing_field("posts"));
+        }
+        Ok((
+            folders.ok_or_else(|| A::Error::missing_field("folders"))?,
+            rules.ok_or_else(|| A::Error::missing_field("rules"))?,
+        ))
+    }
+}
+
+struct ReadPosts<'a, 'db>(&'a mut ExchangeReader<'db>);
+
+impl<'de> DeserializeSeed<'de> for ReadPosts<'_, '_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, json: D) -> Result<(), D::Error> {
+        json.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ReadPosts<'_, '_> {
+    type Value = ();
+
+    fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("an array of bookmark posts")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<(), A::Error> {
+        while let Some(post) = sequence.next_element::<ExchangePost>()? {
+            if let Err(error) = self.0.insert(post) {
+                self.0.error = Some(error);
+                return Err(A::Error::custom("invalid bookmark post"));
+            }
+        }
+        Ok(())
     }
 }

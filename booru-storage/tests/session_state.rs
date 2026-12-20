@@ -527,12 +527,14 @@ async fn bookmark_confirmation_is_explicit_and_uses_the_private_download_context
             &[folder, other],
             Some(original()),
         )
+        .await
         .unwrap();
     assert!(outcome.added);
     let download = outcome.original.unwrap().unwrap();
     let mut jobs = facade.downloads();
     let repeat = facade
         .session_save_bookmark(private, &selected, &mut store, &[folder], Some(original()))
+        .await
         .unwrap();
     assert!(!repeat.added);
     assert!(repeat.original.is_none());
@@ -547,6 +549,7 @@ async fn bookmark_confirmation_is_explicit_and_uses_the_private_download_context
     assert!(
         facade
             .session_save_bookmark(private, &selected, &mut store, &[], None)
+            .await
             .is_err()
     );
     media.finish.add_permits(1);
@@ -608,6 +611,8 @@ async fn confirmed_private_preview_survives_blacklist_and_cache_clear() {
         .unwrap(),
     );
 
+    session.set_filtered_visible(&[]).unwrap();
+    assert!(thumbnails.borrow().is_empty());
     let mut store = MetadataStore::open(&paths).unwrap();
     let before = store
         .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
@@ -615,6 +620,7 @@ async fn confirmed_private_preview_survives_blacklist_and_cache_clear() {
     assert!(before.is_empty());
     let saved = facade
         .session_save_bookmark(tab, &selected, &mut store, &[], None)
+        .await
         .unwrap();
     assert!(saved.added && saved.original.is_none());
     assert!(facade.downloads().borrow().is_empty());
@@ -636,6 +642,7 @@ async fn confirmed_private_preview_survives_blacklist_and_cache_clear() {
     assert!(
         facade
             .session_save_bookmark(tab, &selected, &mut store, &[], None)
+            .await
             .is_err()
     );
     drop(facade);
