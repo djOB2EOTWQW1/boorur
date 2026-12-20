@@ -355,3 +355,43 @@ impl Loader {
         Some(ThumbnailState::Ready(bytes))
     }
 }
+
+/// Per-live-tab single-entry cache, bounded by the preview response limit.
+/// Dropped with the workers on unload. Never probes the shared disk cache.
+#[derive(Default)]
+pub(crate) struct PrivateCache(Mutex<Option<CachedPreview>>);
+struct CachedPreview {
+    post: PostId,
+    url: String,
+    bytes: Arc<[u8]>,
+}
+#[async_trait]
+impl ThumbnailCache for PrivateCache {
+    async fn get(
+        &self,
+        request: &ThumbnailRequest,
+    ) -> Result<Option<Vec<u8>>, ThumbnailCacheError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|v| v.post == request.post && v.url == request.preview_url)
+            .map(|v| v.bytes.to_vec()))
+    }
+    async fn put(
+        &self,
+        request: &ThumbnailRequest,
+        bytes: Arc<[u8]>,
+    ) -> Result<(), ThumbnailCacheError> {
+        let mut cache = self.0.lock().unwrap();
+        if request.is_current() && bytes.len() <= MAX_THUMBNAIL_BYTES {
+            *cache = Some(CachedPreview {
+                post: request.post.clone(),
+                url: request.preview_url.clone(),
+                bytes,
+            });
+        }
+        Ok(())
+    }
+}

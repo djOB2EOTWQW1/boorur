@@ -57,6 +57,9 @@ pub struct Feed {
     matched: usize,
 }
 impl Feed {
+    pub(crate) fn posts(&self) -> Vec<Post> {
+        self.entries.iter().map(|e| (*e.post).clone()).collect()
+    }
     pub fn new(rules: ActiveRules, ratings: RatingSelection) -> Self {
         Self {
             entries: Vec::new(),

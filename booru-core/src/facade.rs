@@ -1,4 +1,5 @@
 //! Application entry points for isolated site sessions and a shared download queue.
+use crate::{FeedImage, Privacy, TabPhase, tab_state::Suspended};
 
 use crate::{
     AccountScope, PostPage, RatingSelection, SessionDraft, SessionError, SessionId, SiteId,
@@ -381,11 +382,71 @@ impl AppFacade {
             id,
             Tab {
                 draft: SessionDraft { site, query },
+                privacy: Privacy::Normal,
+                suspended: None,
+                background_since: None,
                 generation: 1,
                 session: None,
             },
         );
         id
+    }
+
+    pub fn create_private_session(&mut self, site: SiteId, query: SearchQuery) -> SessionId {
+        let id = self.create_session(site, query);
+        self.tabs.get_mut(&id).unwrap().privacy = Privacy::Private;
+        id
+    }
+    pub fn privacy(&self, id: SessionId) -> Option<Privacy> {
+        Some(self.tabs.get(&id)?.privacy)
+    }
+    pub fn tab_phase(&self, id: SessionId) -> Option<TabPhase> {
+        let t = self.tabs.get(&id)?;
+        Some(if t.session.is_some() {
+            if t.background_since.is_some() {
+                TabPhase::Background
+            } else {
+                TabPhase::Active
+            }
+        } else if t.suspended.is_some() {
+            TabPhase::Unloaded
+        } else {
+            TabPhase::Draft
+        })
+    }
+    pub fn child_session(&mut self, parent: SessionId, tags: Vec<crate::Tag>) -> Option<SessionId> {
+        let mut d = self.session_draft(parent)?;
+        d.query.tags = tags;
+        Some(match self.privacy(parent)? {
+            Privacy::Normal => self.create_session(d.site, d.query),
+            Privacy::Private => self.create_private_session(d.site, d.query),
+        })
+    }
+
+    fn image(s: &TabSession) -> FeedImage {
+        let state = s.site.filtered.as_ref().unwrap();
+        FeedImage {
+            posts: state.feed.posts(),
+            next: state.page,
+            selected: s.selected_post().cloned(),
+            view: s.view.clone(),
+            temporary: state.feed.temporary(),
+        }
+    }
+
+    pub fn duplicate_session(&mut self, id: SessionId) -> Option<SessionId> {
+        let tab = self.tabs.get(&id)?;
+        let saved = tab
+            .session
+            .as_ref()
+            .map(|s| Suspended {
+                account: s.account,
+                data: Arc::new(Self::image(s)),
+            })
+            .or_else(|| tab.suspended.clone());
+        let copy = self.child_session(id, self.session_draft(id)?.query.tags)?;
+        self.tabs.get_mut(&copy)?.suspended = saved;
+        Some(copy)
     }
 
     pub fn session_draft(&self, id: SessionId) -> Option<SessionDraft> {
@@ -421,6 +482,7 @@ impl AppFacade {
                     return Err(SessionError::AccountChanged);
                 }
                 session.replace_filtered_rules(rules);
+                tab.background_since = None;
                 session.foreground();
                 Ok(session)
             }
@@ -439,13 +501,34 @@ impl AppFacade {
                 let mut site = SiteSession::new(
                     provider,
                     self.thumbnail_source.clone(),
-                    self.cache.clone(),
+                    match tab.privacy {
+                        Privacy::Normal => self.cache.clone(),
+                        Privacy::Private => Arc::new(crate::thumbnails::PrivateCache::default()),
+                    },
                     self.preview_budget.clone(),
                     cooldown.clone(),
                 );
                 site.start_filtered(tab.draft.query.clone(), rules, size, true)
                     .expect("provider and rules belong to the tab site");
-                Ok(dormant.insert(TabSession::new(site, account, tab.generation)))
+                let mut session = TabSession::new(site, account, tab.generation);
+                if let Some(saved) = tab.suspended.take().filter(|s| s.account == account)
+                    && let Some(image) = saved.data.read()
+                {
+                    let state = session.site.filtered.as_mut().unwrap();
+                    state.page = image.next;
+                    if let Some(next) = state.page {
+                        state.size = next.size;
+                    }
+                    state.feed.reveal(image.temporary);
+                    state.feed.append(PostPage {
+                        posts: image.posts,
+                        ..Default::default()
+                    });
+                    session.view = image.view;
+                    session.restore_focus(image.selected);
+                }
+                tab.background_since = None;
+                Ok(dormant.insert(session))
             }
         }
     }
@@ -457,6 +540,11 @@ impl AppFacade {
     pub fn background_session(&mut self, id: SessionId) -> bool {
         if let Some(session) = self.session(id) {
             session.background();
+            self.tabs
+                .get_mut(&id)
+                .unwrap()
+                .background_since
+                .get_or_insert_with(tokio::time::Instant::now);
             return true;
         }
         false
@@ -479,6 +567,7 @@ impl AppFacade {
             if current == &ratings {
                 continue;
             }
+            tab.suspended = None;
             tab.draft.query.ratings = ratings.clone();
             if let Some(session) = &mut tab.session {
                 tab.generation = tab
@@ -503,6 +592,9 @@ impl AppFacade {
                 .is_some_and(|session| session.account == account)
             {
                 tab.invalidate();
+                changed += 1;
+            } else if tab.suspended.as_ref().is_some_and(|s| s.account == account) {
+                tab.suspended = None;
                 changed += 1;
             }
         }

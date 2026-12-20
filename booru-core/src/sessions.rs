@@ -96,6 +96,9 @@ pub enum SessionError {
 
 pub(crate) struct Tab {
     pub draft: SessionDraft,
+    pub privacy: crate::Privacy,
+    pub suspended: Option<crate::tab_state::Suspended>,
+    pub background_since: Option<Instant>,
     pub generation: u64,
     pub session: Option<TabSession>,
 }
@@ -117,6 +120,7 @@ pub struct TabSession {
     pub(crate) site: SiteSession,
     pub(crate) account: AccountScope,
     generation: u64,
+    pub view: crate::TabView,
     foreground: bool,
     selected: Option<PostId>,
     focus: Option<VisiblePost>,
@@ -129,6 +133,7 @@ impl TabSession {
             site,
             account,
             generation,
+            view: Default::default(),
             foreground: true,
             selected: None,
             focus: None,
@@ -154,6 +159,7 @@ impl TabSession {
             tags,
             ratings: self.site.filtered_query().ratings.clone(),
         };
+        self.view = Default::default();
         self.site.restart_filtered(query, reset_temporary);
         self.site.reset_input();
         self.clear_selection();
@@ -226,6 +232,16 @@ impl TabSession {
         self.selected = selection.map(|selection| selection.post().id.clone());
         self.focus = selection.cloned();
         Ok(())
+    }
+
+    pub(crate) fn restore_focus(&mut self, selected: Option<PostId>) {
+        if let Some(id) = selected {
+            let focus = self.feed().visible().find(|p| p.post().id == id);
+            self.focus = focus;
+            if self.focus.is_some() || self.feed().hidden(&id) {
+                self.selected = Some(id);
+            }
+        }
     }
 
     fn clear_selection(&mut self) {

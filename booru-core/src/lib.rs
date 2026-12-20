@@ -46,4 +46,6 @@ pub use download_queue::{
     CancelResult, DownloadJob, DownloadQueue, DownloadState, JobId, RetryError,
 };
 
+mod tab_state;
 pub mod visibility;
+pub use tab_state::{FeedImage, OrdinaryTab, Privacy, SavedFeed, TabPhase, TabView};

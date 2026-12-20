@@ -351,3 +351,56 @@ async fn destination_is_pinned_through_cancel_duplicate_and_retry() {
     }
     assert!(paths.metadata_file().exists());
 }
+
+#[tokio::test]
+async fn private_previews_neither_populate_nor_consume_disk_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let media = Media::new();
+    let mut app = app(&paths(root.path()), &media);
+    let catalog = Catalog::new();
+    let site = catalog.site_id().clone();
+    for (private, expected) in [(true, 1), (false, 2), (true, 3), (false, 3)] {
+        let q = SearchQuery::new(vec![Tag::new("skyline").unwrap()]);
+        let id = if private {
+            app.create_private_session(site.clone(), q)
+        } else {
+            app.create_session(site.clone(), q)
+        };
+        let s = app
+            .activate_session(
+                id,
+                booru_core::AccountScope::Anonymous,
+                booru_core::blacklist::ActiveRules::new(site.clone(), true, &[]),
+                NonZeroU32::MIN,
+                |_| Ok(catalog.clone()),
+            )
+            .unwrap();
+        let result = s.request_filtered().unwrap().await;
+        s.finish_filtered(result).unwrap();
+        let p = s.feed().visible().next().unwrap();
+        let mut rx = s.thumbnails();
+        for _ in 0..2 {
+            s.set_filtered_visible(std::slice::from_ref(&p)).unwrap();
+            drop(
+                timeout(
+                    WAIT,
+                    rx.wait_for(|v| {
+                        matches!(v.first().map(|c| &c.state), Some(ThumbnailState::Ready(_)))
+                    }),
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+            );
+            assert_eq!(media.thumbnails.load(Ordering::Relaxed), expected);
+            s.set_filtered_visible(&[]).unwrap();
+            drop(
+                timeout(WAIT, rx.wait_for(Vec::is_empty))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        app.close_session(id);
+    }
+}

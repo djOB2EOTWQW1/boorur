@@ -1176,3 +1176,56 @@ async fn starting_a_search_retires_debounced_and_inflight_suggestions() {
         .unwrap();
     timeout(WAIT, updates.wait_for(|state| matches!(state, AutocompleteState::Ready(Ok(values)) if values.first().is_some_and(|value| value.name.as_str() == "same_fresh")))).await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn duplicate_has_independent_permissions_view_and_privacy() {
+    use booru_core::{AccountScope, Privacy, TabPhase, blacklist::ActiveRules};
+    let mut app = client().app;
+    let (one, _) = Catalog::new("one");
+    let site = one.site.clone();
+    let a = app.create_private_session(site.clone(), SearchQuery::new(vec![]));
+    let child = app.child_session(a, vec![]).unwrap();
+    assert_eq!(app.tab_phase(child), Some(TabPhase::Draft));
+    assert_eq!(app.privacy(child), Some(Privacy::Private));
+    let normal = app.create_session(site.clone(), SearchQuery::new(vec![]));
+    assert_eq!(app.privacy(normal), Some(Privacy::Normal));
+    let s = app
+        .activate_session(
+            a,
+            AccountScope::Anonymous,
+            ActiveRules::new(site.clone(), true, &[]),
+            page(1).size,
+            |_| Ok(one.clone()),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        let p = s.request_filtered().unwrap().await;
+        s.finish_filtered(p).unwrap();
+    }
+    let old = s.feed().visible().next().unwrap();
+    s.set_focus(Some(&old)).unwrap();
+    s.view.offset = 37;
+    s.view.panel_open = true;
+    let b = app.duplicate_session(a).unwrap();
+    assert_eq!(app.privacy(b), Some(Privacy::Private));
+    app.background_session(a);
+    assert_eq!(app.tab_phase(a), Some(TabPhase::Background));
+    let s = app
+        .activate_session(
+            b,
+            AccountScope::Anonymous,
+            ActiveRules::new(site, true, &[]),
+            page(1).size,
+            |_| Ok(one),
+        )
+        .unwrap();
+    assert_eq!(s.selected_post(), Some(&old.post().id));
+    assert!(s.view.panel_open);
+    assert_eq!(s.view.offset, 37);
+    assert!(s.feed().resolve(&old).is_none());
+    s.start_search(vec![], true);
+    assert!(app.session(a).unwrap().feed().resolve(&old).is_some());
+    assert_eq!(app.tab_phase(b), Some(TabPhase::Active));
+    app.close_session(b);
+    assert_eq!(app.tab_phase(b), None);
+}
