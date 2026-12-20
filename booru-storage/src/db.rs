@@ -79,3 +79,23 @@ pub(crate) fn migrate(
     tx.commit()?;
     Ok(())
 }
+
+impl StorageError {
+    pub(crate) fn issue(&self) -> booru_core::StoreIssue {
+        use booru_core::StoreIssue;
+        use rusqlite::ErrorCode;
+        match self {
+            Self::Sqlite(error) => match error.sqlite_error_code() {
+                Some(ErrorCode::DiskFull) => StoreIssue::NoSpace,
+                Some(ErrorCode::PermissionDenied | ErrorCode::ReadOnly) => {
+                    StoreIssue::PermissionDenied
+                }
+                _ => StoreIssue::Sqlite,
+            },
+            Self::CacheDirectory { source, .. } | Self::DataDirectory { source, .. } => {
+                StoreIssue::from_io(source.kind())
+            }
+            _ => StoreIssue::Other,
+        }
+    }
+}

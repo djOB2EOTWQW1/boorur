@@ -131,7 +131,7 @@ impl From<ProviderError> for Error {
         let code = match error {
             ProviderError::LimitExceeded { .. } => "limit_exceeded",
             ProviderError::RateLimited { .. } => "rate_limited",
-            ProviderError::AccessDenied => "access_denied",
+            ProviderError::AccessDenied { .. } => "access_denied",
             ProviderError::Transport(_) => "transport",
             _ => "provider_error",
         };

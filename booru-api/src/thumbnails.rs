@@ -21,18 +21,18 @@ impl HttpThumbnailSource {
 }
 
 fn transport_error(error: reqwest::Error) -> ThumbnailError {
-    ThumbnailError::Transport(error.without_url().to_string())
+    ThumbnailError::Transport(crate::error::transport_kind(&error))
 }
 
 #[async_trait]
 impl ThumbnailSource for HttpThumbnailSource {
     async fn fetch(&self, preview_url: &str) -> Result<Vec<u8>, ThumbnailError> {
-        let url = Url::parse(preview_url)
-            .map_err(|error| ThumbnailError::Transport(error.to_string()))?;
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(ThumbnailError::Transport(
-                "credentials in preview URL".into(),
-            ));
+        let url = Url::parse(preview_url).map_err(|_| ThumbnailError::InvalidUrl)?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(ThumbnailError::InvalidUrl);
         }
         let mut response = crate::media::get(&self.client, url)
             .send()
@@ -40,11 +40,18 @@ impl ThumbnailSource for HttpThumbnailSource {
             .map_err(transport_error)?;
         let status = response.status();
         if !status.is_success() || status == StatusCode::PARTIAL_CONTENT {
-            return Err(ThumbnailError::HttpStatus(status.as_u16()));
+            let status = status.as_u16();
+            return Err(match crate::response::retry_after(&response) {
+                Some(retry_after) => ThumbnailError::RetryAfter {
+                    status,
+                    retry_after,
+                },
+                None => ThumbnailError::HttpStatus(status),
+            });
         }
         if crate::media::is_html(&response) {
-            return Err(ThumbnailError::Transport(
-                "received HTML instead of media".into(),
+            return Err(ThumbnailError::InvalidResponse(
+                booru_core::ResponseIssue::Html,
             ));
         }
         if response

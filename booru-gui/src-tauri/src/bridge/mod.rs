@@ -69,7 +69,9 @@ impl Bridge {
                         .suggest_tags("landsc", std::num::NonZeroU32::MIN)
                         .await
                         .map_err(|e| match e {
-                            booru_core::ProviderError::AccessDenied => Error::InvalidCredentials,
+                            booru_core::ProviderError::AccessDenied { .. } => {
+                                Error::InvalidCredentials
+                            }
                             other => other.into(),
                         })?;
                     self.with_client(client, |_| Ok(()))?;

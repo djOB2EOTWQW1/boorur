@@ -18,7 +18,7 @@ impl HttpOriginalSource {
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(20))
             .build()
-            .map_err(|error| OriginalError::Request(error.without_url().to_string()))?;
+            .map_err(|_| OriginalError::Request)?;
         Ok(Self { client })
     }
 }
@@ -26,11 +26,10 @@ impl HttpOriginalSource {
 fn transport_error(error: reqwest::Error) -> OriginalError {
     let interrupted =
         error.is_timeout() || error.is_request() || error.is_body() || error.is_decode();
-    let message = error.without_url().to_string();
     if interrupted {
-        OriginalError::Transport(message)
+        OriginalError::Transport(crate::error::transport_kind(&error))
     } else {
-        OriginalError::Request(message)
+        OriginalError::Request
     }
 }
 
@@ -83,8 +82,8 @@ impl OriginalSource for HttpOriginalSource {
             });
         }
         if crate::media::is_html(&response) {
-            return Err(OriginalError::Request(
-                "received HTML instead of media".into(),
+            return Err(OriginalError::InvalidResponse(
+                booru_core::ResponseIssue::Html,
             ));
         }
         Ok(Original {

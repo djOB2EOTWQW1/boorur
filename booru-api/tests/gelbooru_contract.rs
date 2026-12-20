@@ -28,6 +28,14 @@ impl GelbooruTransport for Replay {
         Ok(http::Response::builder()
             .status(self.2)
             .header("Retry-After", "20")
+            .header(
+                "Content-Type",
+                if self.1.starts_with("authentication") {
+                    "text/html"
+                } else {
+                    "application/json"
+                },
+            )
             .body(self.1.clone())
             .unwrap()
             .into())
@@ -150,12 +158,12 @@ async fn credentials_and_failures_are_scoped() {
     ] {
         assert!(matches!(
             GelbooruProvider::new(account, key),
-            Err(ProviderError::AccessDenied)
+            Err(ProviderError::AccessDenied { status: None })
         ));
     }
     for (status, expected) in [
-        (401, ProviderError::AccessDenied),
-        (403, ProviderError::AccessDenied),
+        (401, ProviderError::AccessDenied { status: Some(401) }),
+        (403, ProviderError::AccessDenied { status: Some(403) }),
         (
             429,
             ProviderError::RateLimited {
@@ -183,5 +191,5 @@ async fn credentials_and_failures_are_scoped() {
         .search(&query(), page())
         .await
         .unwrap_err();
-    assert_eq!(error, ProviderError::AccessDenied);
+    assert_eq!(error, ProviderError::AccessDenied { status: Some(200) });
 }

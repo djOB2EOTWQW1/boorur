@@ -28,9 +28,11 @@ pub enum OriginalError {
     #[error("original request returned HTTP {status} with Retry-After {retry_after:?}")]
     RetryAfter { status: u16, retry_after: Duration },
     #[error("original connection or transfer interrupted: {0}")]
-    Transport(String),
-    #[error("original request failed: {0}")]
-    Request(String),
+    Transport(crate::TransportKind),
+    #[error("original request failed")]
+    Request,
+    #[error("invalid original: {0}")]
+    InvalidResponse(crate::ResponseIssue),
     #[error("original body is empty")]
     Empty,
 }
@@ -46,9 +48,9 @@ pub enum DownloadError {
     Unavailable(#[from] DownloadUnavailable),
     #[error(transparent)]
     Original(#[from] OriginalError),
-    #[error("could not save original: {0}")]
+    #[error("could not save original: {}", crate::StoreIssue::from_source(.0.as_ref()))]
     File(#[source] DownloadStoreError),
-    #[error("original saved at {path}, but metadata failed: {source}", path = .file.path.display())]
+    #[error("original saved, but metadata failed: {}", crate::StoreIssue::from_source(.source.as_ref()))]
     Metadata {
         file: SavedFile,
         #[source]

@@ -263,3 +263,48 @@ async fn filtered_search_loads_only_visible_eligible_preview_urls() {
     );
     assert_eq!(cache.writes.lock().unwrap().as_slice(), [b"x"]);
 }
+
+#[tokio::test]
+async fn thumbnail_diagnostics_preserve_retry_after_and_reject_html() {
+    let limited = response(
+        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n",
+        b"",
+    )
+    .await
+    .unwrap_err()
+    .diagnostic();
+    assert_eq!(limited.code(), "rate_limited");
+    assert_eq!(limited.retry_after, Some(Duration::from_secs(7)));
+    let html = response(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 7\r\n\r\n",
+        b"private",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(html.diagnostic().code(), "unexpected_html");
+    assert!(!format!("{html:?}").contains("private"));
+}
+
+#[tokio::test]
+async fn tls_failure_does_not_disclose_a_request_url() {
+    let (listener, base) = listener().await;
+    let url = format!("{}/private?tag=secret", base.replace("http:", "https:"));
+    let source = HttpThumbnailSource::new().unwrap();
+    let serve = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut hello = [0; 4096];
+        assert!(socket.read(&mut hello).await.unwrap() > 0);
+        socket
+            .write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            .await
+            .unwrap();
+    };
+    let (result, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(source.fetch(&url), serve)
+    })
+    .await
+    .unwrap();
+    let error = result.unwrap_err();
+    assert_eq!(error.diagnostic().code(), "tls");
+    assert!(!format!("{error:?} {error}").contains("secret"));
+}

@@ -160,7 +160,7 @@ impl From<ProviderError> for Error {
                 retry_after_ms: retry_after
                     .map(|d| d.as_millis().min(9_007_199_254_740_991) as u64),
             },
-            ProviderError::AccessDenied => Self::AccessDenied,
+            ProviderError::AccessDenied { .. } => Self::AccessDenied,
             ProviderError::Transport(_) => Self::Transport,
             _ => Self::ProviderFailed,
         }

@@ -261,10 +261,13 @@ async fn metadata_failure_returns_published_file_and_allows_metadata_only_retry(
         .await
         .unwrap_err();
     served.await.unwrap();
+    assert_eq!(error.diagnostic().code(), "sqlite");
+    assert!(!format!("{:?}", error.diagnostic()).contains("reject tag"));
     let DownloadError::Metadata { file, source } = error else {
         panic!("{error}");
     };
-    assert!(source.to_string().contains("reject tag"));
+    assert!(!source.to_string().contains("reject tag"));
+    assert!(source.source().unwrap().to_string().contains("reject tag"));
     assert_eq!(file.path, paths.downloads_dir().join("post-one-7.bin"));
     assert_eq!(file.bytes_written, 2);
     assert_eq!(fs::read(&file.path).unwrap(), b"ok");

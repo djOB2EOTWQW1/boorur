@@ -167,7 +167,7 @@ impl ThumbnailSource for LocalMedia {
     async fn fetch(&self, url: &str) -> Result<Vec<u8>, ThumbnailError> {
         match url {
             "local:preview" | "local:hidden-preview" => Ok(url.as_bytes().to_vec()),
-            _ => Err(ThumbnailError::Transport("unknown local preview".into())),
+            _ => Err(ThumbnailError::Transport(booru_core::TransportKind::Other)),
         }
     }
 }

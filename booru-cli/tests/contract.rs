@@ -473,6 +473,9 @@ fn metadata_failure_preserves_the_published_file_in_the_error() {
         json!({"command":"download.one","selection":selection}),
         "metadata_failed",
     );
+    let message = error["message"].as_str().unwrap();
+    assert!(!message.contains(error["saved_file"]["path"].as_str().unwrap()));
+    assert!(message.contains("metadata"));
     let bytes = fs::read(error["saved_file"]["path"].as_str().unwrap()).unwrap();
     assert_eq!(bytes, b"offline original\n");
     assert_eq!(error["saved_file"]["bytes_written"], bytes.len());

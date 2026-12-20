@@ -186,7 +186,11 @@ async fn retry_delays_release_slot_and_limit_each_run_to_three_attempts() {
     let id = queue.enqueue(post(1));
     let other = queue.enqueue(post(2));
     for (attempt, error, delay) in [
-        (1, OriginalError::Transport("reset".into()), 1),
+        (
+            1,
+            OriginalError::Transport(booru_core::TransportKind::Other),
+            1,
+        ),
         (2, OriginalError::HttpStatus(503), 2),
     ] {
         assert!(request(&mut requests, 1).await.send(Err(error)).is_ok());

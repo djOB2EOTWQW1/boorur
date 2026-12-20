@@ -89,7 +89,7 @@ impl Provider for Catalog {
                 ],
                 ..Default::default()
             }),
-            _ => Err(ProviderError::AccessDenied),
+            _ => Err(ProviderError::AccessDenied { status: None }),
         }
     }
 
@@ -233,7 +233,7 @@ async fn filtered_selection_preserves_page_boundaries_and_limits_media_io() {
     query.ratings = RatingSelection::Default;
     assert_eq!(
         site.search(&query, page(3)).await.unwrap_err(),
-        ProviderError::AccessDenied
+        ProviderError::AccessDenied { status: None }
     );
     let last = site.search(&query, page(2)).await.unwrap();
     assert!(!last.has_next && last.skipped.is_empty());

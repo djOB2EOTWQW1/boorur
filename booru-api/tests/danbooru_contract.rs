@@ -192,7 +192,9 @@ async fn a_denied_profile_propagates_the_error() {
                 .into()),
         };
         let open = DanbooruProvider::authenticated_with_transport(Replay::new([denied()])).await;
-        assert!(matches!(open, Err(ProviderError::AccessDenied)));
+        assert!(
+            matches!(open, Err(ProviderError::AccessDenied {status:Some(value)}) if value==status)
+        );
         let mut provider = DanbooruProvider::authenticated_with_transport(Replay::new([
             ok(
                 PROFILE,
@@ -208,7 +210,9 @@ async fn a_denied_profile_propagates_the_error() {
         );
         assert_eq!(
             provider.refresh_profile().await,
-            Err(ProviderError::AccessDenied)
+            Err(ProviderError::AccessDenied {
+                status: Some(status)
+            })
         );
         assert_eq!(
             provider.capabilities().search_tag_limit,
@@ -296,7 +300,7 @@ async fn failures_preserve_error_categories() {
         .header("Retry-After", "3")
         .body("")
         .unwrap();
-    let offline = ProviderError::Transport("offline".into());
+    let offline = ProviderError::Transport(booru_core::TransportKind::Other);
     let provider = adapter([
         Exchange {
             target: SEARCH.into(),

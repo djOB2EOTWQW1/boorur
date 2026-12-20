@@ -42,7 +42,7 @@ impl YandereTransport for Client {
         self.get(url)
             .send()
             .await
-            .map_err(|e| ProviderError::Transport(e.without_url().to_string()))
+            .map_err(crate::error::provider_transport)
     }
 }
 
@@ -57,7 +57,7 @@ impl YandereProvider {
             .user_agent(concat!("boorur/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .build()
-            .map_err(|e| ProviderError::Transport(e.to_string()))?;
+            .map_err(crate::error::provider_transport)?;
         Ok(Self::with_transport(client))
     }
 }

@@ -169,7 +169,7 @@ def queue(root):
         term.send(b"r")
         term.expect("yande.re #101 | Failed")
         term.expect(f"Saved: {saved} (17 bytes)")
-        term.expect("test metadata error")
+        term.expect("Error: original saved, but metadata failed: SQLite failure")
         before = saved.stat()
         assert saved.read_bytes() == b"offline original\n"
         with closing(sqlite3.connect(database)) as db:

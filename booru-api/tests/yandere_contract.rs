@@ -306,8 +306,8 @@ async fn prefix_limit_order_and_optional_count_are_preserved() {
 #[tokio::test]
 async fn http_and_transport_errors_use_the_shared_contract() {
     for (status, retry, expected) in [
-        (401, None, ProviderError::AccessDenied),
-        (403, None, ProviderError::AccessDenied),
+        (401, None, ProviderError::AccessDenied { status: Some(401) }),
+        (403, None, ProviderError::AccessDenied { status: Some(403) }),
         (
             429,
             Some("7"),
@@ -331,7 +331,10 @@ async fn http_and_transport_errors_use_the_shared_contract() {
         (
             500,
             None,
-            ProviderError::RequestFailed("HTTP 500 Internal Server Error".into()),
+            ProviderError::Http {
+                status: 500,
+                retry_after: None,
+            },
         ),
     ] {
         let mut response = http::Response::builder().status(status);
@@ -341,7 +344,7 @@ async fn http_and_transport_errors_use_the_shared_contract() {
         let adapter = provider(POST_URL, Ok(response.body("").unwrap().into()));
         check_search(&adapter, &search(), page(1, 2), Err(expected)).await;
     }
-    let failure = ProviderError::Transport("connection lost".into());
+    let failure = ProviderError::Transport(booru_core::TransportKind::Other);
     check_suggestions(
         &provider(TAG_URL, Err(failure.clone())),
         "landsc",
@@ -417,4 +420,45 @@ async fn separate_sample_is_available_for_display() {
         Some("https://example.test/sample.jpg")
     );
     assert_eq!(result.posts[1].sample_url(), None);
+}
+
+#[tokio::test]
+async fn malformed_field_never_leaves_response_data_in_the_error() {
+    let mut rows: Value = serde_json::from_slice(POSTS).unwrap();
+    rows[0]["id"] = "https://example.test/secret?tags=private".into();
+    let err = replay(POST_URL, rows.to_string().into_bytes())
+        .search(&search(), page(1, 2))
+        .await
+        .unwrap_err();
+    assert!(!format!("{err:?} {err}").contains("private"));
+}
+
+#[tokio::test]
+async fn untrusted_response_causes_are_distinct() {
+    use booru_core::Operation;
+    let mut missing: Value = serde_json::from_slice(POSTS).unwrap();
+    missing[0].as_object_mut().unwrap().remove("rating");
+    for (bytes, expected) in [
+        (POSTS[..10].to_vec(), "decode"),
+        (missing.to_string().into_bytes(), "missing_field"),
+    ] {
+        let err = replay(POST_URL, bytes)
+            .search(&search(), page(1, 2))
+            .await
+            .unwrap_err();
+        assert_eq!(err.diagnostic(Operation::Search).code(), expected);
+    }
+    let busy = http::Response::builder()
+        .status(503)
+        .header("Retry-After", "3")
+        .body("private")
+        .unwrap();
+    let d = provider(POST_URL, Ok(busy.into()))
+        .search(&search(), page(1, 2))
+        .await
+        .unwrap_err()
+        .diagnostic(Operation::Search);
+    assert_eq!(d.code(), "server");
+    assert_eq!(d.status, Some(503));
+    assert_eq!(d.retry_after, Some(Duration::from_secs(3)));
 }

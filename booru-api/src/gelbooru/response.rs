@@ -31,7 +31,7 @@ struct PostRow {
 }
 
 fn invalid() -> ProviderError {
-    ProviderError::InvalidResponse("invalid Gelbooru response".into())
+    ProviderError::InvalidResponse(booru_core::ResponseIssue::Invalid)
 }
 
 fn media(value: Option<String>) -> Option<String> {
@@ -52,7 +52,7 @@ pub(super) fn posts(
     bytes: &[u8],
     page: PageRequest,
 ) -> Result<PostPage, ProviderError> {
-    let Posts { meta, post } = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let Posts { meta, post } = serde_json::from_slice(bytes).map_err(response::json_error)?;
     let len = post.len() as u64;
     if meta.offset != u64::from(page.number.get() - 1) * u64::from(page.size.get())
         || (len == 0 && meta.offset < meta.count)
@@ -68,8 +68,7 @@ pub(super) fn posts(
             sample_url: media(row.sample_url).filter(|_| row.sample != Some(0)),
             file_url: media(row.file_url),
         })
-    })
-    .map_err(|_| invalid())?;
+    })?;
     result.has_next = meta.offset.saturating_add(len) < meta.count;
     Ok(result)
 }
@@ -92,7 +91,7 @@ pub(super) fn suggestions(
     prefix: &str,
     limit: NonZeroU32,
 ) -> Result<Vec<TagSuggestion>, ProviderError> {
-    let Tags { meta, tag } = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    let Tags { meta, tag } = serde_json::from_slice(bytes).map_err(response::json_error)?;
     if tag.is_empty() && meta.count > 0 {
         return Err(invalid());
     }

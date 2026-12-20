@@ -35,7 +35,7 @@ impl ThumbnailCache for Cache {
     async fn get(&self, r: &ThumbnailRequest) -> Result<Option<Vec<u8>>, ThumbnailCacheError> {
         self.reads.lock().unwrap().push(r.clone());
         if self.fail {
-            Err(ThumbnailCacheError::Read("read".into()))
+            Err(ThumbnailCacheError::Read(booru_core::StoreIssue::Other))
         } else {
             Ok(None)
         }
@@ -43,7 +43,7 @@ impl ThumbnailCache for Cache {
     async fn put(&self, r: &ThumbnailRequest, _: Arc<[u8]>) -> Result<(), ThumbnailCacheError> {
         self.writes.lock().unwrap().push(r.preview_url().into());
         if self.fail {
-            Err(ThumbnailCacheError::Write("write".into()))
+            Err(ThumbnailCacheError::Write(booru_core::StoreIssue::Other))
         } else {
             Ok(())
         }
@@ -175,8 +175,8 @@ async fn changed_url_discards_old_result_and_cache_errors_preserve_fetched_bytes
     assert_eq!(
         view.borrow()[0].cache_errors,
         [
-            ThumbnailCacheError::Read("read".into()),
-            ThumbnailCacheError::Write("write".into())
+            ThumbnailCacheError::Read(booru_core::StoreIssue::Other),
+            ThumbnailCacheError::Write(booru_core::StoreIssue::Other)
         ]
     );
     assert_eq!(cache.writes.lock().unwrap().as_slice(), ["new"]);

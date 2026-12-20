@@ -37,10 +37,10 @@ impl ThumbnailCache for DiskThumbnailCache {
                     post: request.post(),
                     preview_url: request.preview_url(),
                 })
-                .map_err(|e| ThumbnailCacheError::Read(e.to_string()))
+                .map_err(|e| ThumbnailCacheError::Read(e.issue()))
         })
         .await
-        .map_err(|e| ThumbnailCacheError::Read(e.to_string()))?
+        .map_err(|_| ThumbnailCacheError::Read(booru_core::StoreIssue::Other))?
     }
 
     async fn put(
@@ -56,9 +56,9 @@ impl ThumbnailCache for DiskThumbnailCache {
             }
             store
                 .put_current_thumbnail(&request, &bytes)
-                .map_err(|e| ThumbnailCacheError::Write(e.to_string()))
+                .map_err(|e| ThumbnailCacheError::Write(e.issue()))
         })
         .await
-        .map_err(|e| ThumbnailCacheError::Write(e.to_string()))?
+        .map_err(|_| ThumbnailCacheError::Write(booru_core::StoreIssue::Other))?
     }
 }

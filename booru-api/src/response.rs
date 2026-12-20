@@ -8,21 +8,34 @@ use reqwest::{Response, StatusCode, header::RETRY_AFTER};
 use serde_json::Value;
 
 use crate::RatingMappingError;
-use booru_core::Rating;
+use booru_core::{Rating, ResponseIssue};
 
 pub(crate) async fn body(response: Response) -> Result<Vec<u8>, ProviderError> {
     match response.status() {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(ProviderError::AccessDenied),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(ProviderError::AccessDenied {
+            status: Some(response.status().as_u16()),
+        }),
         StatusCode::TOO_MANY_REQUESTS => {
             let retry_after = retry_after(&response);
             Err(ProviderError::RateLimited { retry_after })
         }
-        status if status.is_success() => response
-            .bytes()
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|e| ProviderError::Transport(e.without_url().to_string())),
-        status => Err(ProviderError::RequestFailed(format!("HTTP {status}"))),
+        status if status.is_success() => {
+            // DAPI may label plain-text authorization errors as HTML.
+            // Keep those bytes available to its authentication check.
+            let html = crate::media::is_html(&response);
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(crate::error::provider_transport)?;
+            if html && bytes.trim_ascii_start().starts_with(b"<") {
+                return Err(ProviderError::InvalidResponse(ResponseIssue::Html));
+            }
+            Ok(bytes.to_vec())
+        }
+        status => Err(ProviderError::Http {
+            status: status.as_u16(),
+            retry_after: retry_after(&response),
+        }),
     }
 }
 
@@ -54,8 +67,17 @@ pub(crate) struct PostFields {
     pub file_url: Option<String>,
 }
 
-pub(crate) fn invalid(error: impl std::fmt::Display) -> ProviderError {
-    ProviderError::InvalidResponse(error.to_string())
+pub(crate) fn json_error(error: serde_json::Error) -> ProviderError {
+    // Never format serde errors: an unexpected field may contain private data.
+    ProviderError::InvalidResponse(if error.is_data() {
+        ResponseIssue::Invalid
+    } else {
+        ResponseIssue::Decode
+    })
+}
+
+fn invalid() -> ProviderError {
+    ProviderError::InvalidResponse(ResponseIssue::Invalid)
 }
 
 pub(crate) fn posts(
@@ -65,7 +87,7 @@ pub(crate) fn posts(
     map_rating: fn(&str) -> Result<Rating, RatingMappingError>,
     decode: impl Fn(Value) -> serde_json::Result<PostFields>,
 ) -> Result<PostPage, ProviderError> {
-    let rows: Vec<Value> = serde_json::from_slice(bytes).map_err(invalid)?;
+    let rows: Vec<Value> = serde_json::from_slice(bytes).map_err(json_error)?;
     post_rows(site, rows, size, map_rating, decode)
 }
 
@@ -78,7 +100,7 @@ pub(crate) fn post_rows(
 ) -> Result<PostPage, ProviderError> {
     let max = size.get() as usize;
     if rows.len() > max {
-        return Err(invalid("received more posts than requested"));
+        return Err(invalid());
     }
     let mut page = PostPage {
         has_next: rows.len() == max,
@@ -87,8 +109,9 @@ pub(crate) fn post_rows(
     for row in rows {
         let code = row
             .get("rating")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("missing or invalid post rating"))?;
+            .ok_or(ProviderError::InvalidResponse(ResponseIssue::MissingField))?
+            .as_str()
+            .ok_or_else(invalid)?;
         let rating = match map_rating(code) {
             Ok(rating) => rating,
             Err(error) => {
@@ -99,13 +122,16 @@ pub(crate) fn post_rows(
                 continue;
             }
         };
-        let fields = decode(row).map_err(invalid)?;
+        if row.get("id").is_none() {
+            return Err(ProviderError::InvalidResponse(ResponseIssue::MissingField));
+        }
+        let fields = decode(row).map_err(json_error)?;
         let tags = fields
             .tags
             .split_whitespace()
             .map(Tag::new)
             .collect::<Result<_, _>>()
-            .map_err(invalid)?;
+            .map_err(|_| invalid())?;
         let id = PostId {
             site: site.clone(),
             number: fields.id,
@@ -133,7 +159,7 @@ pub(crate) fn suggestions(
         .map(|row| {
             Ok(TagSuggestion {
                 category: None,
-                name: Tag::new(&row.name).map_err(invalid)?,
+                name: Tag::new(&row.name).map_err(|_| invalid())?,
                 post_count: row.count,
             })
         })

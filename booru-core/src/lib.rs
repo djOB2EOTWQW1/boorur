@@ -3,6 +3,8 @@
 mod autocomplete;
 mod capabilities;
 mod download;
+mod errors;
+pub use errors::{Diagnostic, Operation, ResponseIssue, StoreIssue, TransportKind};
 mod facade;
 mod post;
 mod provider;

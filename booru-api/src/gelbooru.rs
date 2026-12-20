@@ -43,20 +43,20 @@ pub struct GelbooruSession {
     api_key: String,
 }
 
-fn transport(_: reqwest::Error) -> ProviderError {
-    ProviderError::Transport("Gelbooru request failed".into())
-}
-
 #[async_trait]
 impl GelbooruTransport for GelbooruSession {
     async fn get_response(&self, mut url: Url) -> Result<Response, ProviderError> {
         if url.origin() != request::endpoint().origin() || url.path() != "/index.php" {
-            return Err(ProviderError::AccessDenied);
+            return Err(ProviderError::AccessDenied { status: None });
         }
         url.query_pairs_mut()
             .append_pair("user_id", &self.user_id)
             .append_pair("api_key", &self.api_key);
-        self.client.get(url).send().await.map_err(transport)
+        self.client
+            .get(url)
+            .send()
+            .await
+            .map_err(crate::error::provider_transport)
     }
 }
 
@@ -74,7 +74,7 @@ impl GelbooruProvider {
             || api_key.is_empty()
             || !api_key.bytes().all(|b| b.is_ascii_alphanumeric())
         {
-            return Err(ProviderError::AccessDenied);
+            return Err(ProviderError::AccessDenied { status: None });
         }
         let client = Client::builder()
             .user_agent(concat!("boorur/", env!("CARGO_PKG_VERSION")))
@@ -82,7 +82,7 @@ impl GelbooruProvider {
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .build()
-            .map_err(transport)?;
+            .map_err(crate::error::provider_transport)?;
         Ok(Self::with_transport(GelbooruSession {
             client,
             user_id: user_id.into(),
@@ -99,7 +99,9 @@ impl<T: GelbooruTransport> GelbooruProvider<T> {
         }
     }
     async fn body(&self, url: Url) -> Result<Vec<u8>, ProviderError> {
-        let bytes = crate::response::body(self.transport.get_response(url).await?).await?;
+        let response = self.transport.get_response(url).await?;
+        let status = Some(response.status().as_u16());
+        let bytes = crate::response::body(response).await?;
         // DAPI may return a plain-text authentication failure with HTTP 200.
         if let Ok(reason) = std::str::from_utf8(&bytes)
             && !reason.trim_start().starts_with('{')
@@ -112,7 +114,7 @@ impl<T: GelbooruTransport> GelbooruProvider<T> {
             .iter()
             .any(|s| reason.to_ascii_lowercase().contains(s))
         {
-            return Err(ProviderError::AccessDenied);
+            return Err(ProviderError::AccessDenied { status });
         }
         Ok(bytes)
     }

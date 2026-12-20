@@ -25,7 +25,7 @@ impl DanbooruSession {
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|e| ProviderError::Transport(e.to_string()))?;
+            .map_err(crate::error::provider_transport)?;
         Ok(Self {
             client,
             credentials,
@@ -47,7 +47,7 @@ impl DanbooruTransport for DanbooruSession {
         self.request(url)
             .send()
             .await
-            .map_err(|e| ProviderError::Transport(e.without_url().to_string()))
+            .map_err(crate::error::provider_transport)
     }
 }
 
@@ -64,8 +64,7 @@ pub(super) async fn profile(
         #[serde(flatten)]
         fields: serde_json::Map<String, serde_json::Value>,
     }
-    let profile: Profile = serde_json::from_slice(&bytes)
-        .map_err(|_| ProviderError::InvalidResponse("invalid Danbooru profile".into()))?;
+    let profile: Profile = serde_json::from_slice(&bytes).map_err(crate::response::json_error)?;
     let access = match profile.level_string.as_deref() {
         Some("Member" | "Restricted") => AccountAccess::Member,
         Some(
@@ -86,9 +85,9 @@ pub(super) async fn profile(
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .and_then(std::num::NonZeroU32::new)
-                .ok_or_else(|| {
-                    ProviderError::InvalidResponse("invalid profile tag_query_limit".into())
-                })?;
+                .ok_or(ProviderError::InvalidResponse(
+                    booru_core::ResponseIssue::Invalid,
+                ))?;
             SearchTagLimit::Maximum(maximum)
         };
     }

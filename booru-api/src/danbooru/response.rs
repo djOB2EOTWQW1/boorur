@@ -41,7 +41,7 @@ pub(super) fn suggestions(
     prefix: &str,
     limit: NonZeroU32,
 ) -> Result<Vec<TagSuggestion>, ProviderError> {
-    let rows: Vec<TagRow> = serde_json::from_slice(bytes).map_err(response::invalid)?;
+    let rows: Vec<TagRow> = serde_json::from_slice(bytes).map_err(response::json_error)?;
     response::suggestions(
         rows.into_iter().map(|row| TagFields {
             name: row.name,

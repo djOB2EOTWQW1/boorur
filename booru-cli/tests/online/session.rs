@@ -376,11 +376,8 @@ async fn eof_reports_missing_failed_and_cache_write_errors() {
     let card = &output.cards()[0];
     assert_eq!(card["state"], "ready");
     assert_eq!(card["size"], 9);
-    assert!(
-        card["cache_errors"][0]
-            .as_str()
-            .unwrap()
-            .contains("test write failure")
-    );
+    let message = card["cache_errors"][0].as_str().unwrap();
+    assert!(message.contains("SQLite"));
+    assert!(!message.contains("test write failure"));
     assert_eq!(*media.requests.lock().unwrap(), ["/other", "/one"]);
 }

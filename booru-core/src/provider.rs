@@ -58,12 +58,17 @@ pub enum ProviderError {
     },
     #[error("provider rate limit reached")]
     RateLimited { retry_after: Option<Duration> },
+    #[error("provider returned HTTP {status}")]
+    Http {
+        status: u16,
+        retry_after: Option<Duration>,
+    },
     #[error("provider denied access")]
-    AccessDenied,
+    AccessDenied { status: Option<u16> },
     #[error("transport error: {0}")]
-    Transport(String),
+    Transport(crate::TransportKind),
     #[error("invalid provider response: {0}")]
-    InvalidResponse(String),
+    InvalidResponse(crate::ResponseIssue),
 }
 
 #[async_trait]

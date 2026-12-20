@@ -132,7 +132,7 @@ impl Provider for GalleryProvider {
             return Ok(PostPage::default());
         }
         if tag == "retry" && n == 2 && !self.failed.swap(true, Ordering::Relaxed) {
-            return Err(ProviderError::Transport("offline".into()));
+            return Err(ProviderError::Transport(booru_core::TransportKind::Other));
         }
         let base = if self.site_id().as_str() != "yande.re" {
             Rating::General

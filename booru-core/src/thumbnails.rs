@@ -16,9 +16,18 @@ const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 #[non_exhaustive]
 pub enum ThumbnailError {
     #[error("thumbnail request failed: {0}")]
-    Transport(String),
+    Transport(crate::TransportKind),
     #[error("unexpected thumbnail HTTP status {0}")]
     HttpStatus(u16),
+    #[error("thumbnail returned HTTP {status} with Retry-After {retry_after:?}")]
+    RetryAfter {
+        status: u16,
+        retry_after: std::time::Duration,
+    },
+    #[error("invalid thumbnail URL")]
+    InvalidUrl,
+    #[error("invalid thumbnail: {0}")]
+    InvalidResponse(crate::ResponseIssue),
     #[error("empty thumbnail")]
     Empty,
     #[error("thumbnail exceeds the size limit")]
@@ -28,9 +37,9 @@ pub enum ThumbnailError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ThumbnailCacheError {
     #[error("could not read thumbnail cache: {0}")]
-    Read(String),
+    Read(crate::StoreIssue),
     #[error("could not write thumbnail cache: {0}")]
-    Write(String),
+    Write(crate::StoreIssue),
 }
 
 /// Identifies one load attempt, including across a change back to an old URL.

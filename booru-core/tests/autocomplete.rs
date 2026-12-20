@@ -160,7 +160,10 @@ async fn invalid_input_clears_and_cancels_the_timer() {
 
 #[tokio::test(start_paused = true)]
 async fn old_success_or_failure_cannot_replace_newer_or_cleared_input() {
-    for old in [Ok(vec![]), Err(ProviderError::AccessDenied)] {
+    for old in [
+        Ok(vec![]),
+        Err(ProviderError::AccessDenied { status: None }),
+    ] {
         for clear in [true, false] {
             let mut field = Field::new(SiteCapabilities::default());
             field.input("la");
@@ -320,7 +323,7 @@ async fn errors_are_delivered_and_only_explicit_input_retries() {
             retry_after: Some(Duration::from_secs(1)),
         },
         ProviderError::RateLimited { retry_after: None },
-        ProviderError::Transport("offline".to_owned()),
+        ProviderError::Transport(booru_core::TransportKind::Other),
     ] {
         field.input("retry");
         field

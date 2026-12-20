@@ -90,7 +90,9 @@ impl DownloadStore for DiskDownloadStore {
     async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError> {
         let mut metadata = self.metadata.clone().lock_owned().await;
         let post = post.clone();
-        task::spawn_blocking(move || metadata.save(&post)).await??;
+        task::spawn_blocking(move || metadata.save(&post))
+            .await?
+            .map_err(|error| error.issue().with_source(error))?;
         Ok(())
     }
 }
