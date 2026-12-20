@@ -356,3 +356,39 @@ fn dangling_links_must_not_reset_or_replace_a_profile() {
         fs::remove_file(file).unwrap();
     }
 }
+
+#[test]
+fn unload_settings_round_trip_and_can_be_disabled_independently() {
+    let (_root, p) = sandbox();
+    let mut store = PreferenceStore::open(&p).unwrap();
+    assert_eq!(
+        store.snapshot().preferences.unload_policy(),
+        booru_core::UnloadPolicy::default()
+    );
+    store
+        .apply(0, |prefs| {
+            prefs.unload_minutes = None;
+            prefs.unload_memory_bytes = std::num::NonZeroU64::new(700);
+        })
+        .unwrap();
+    let policy = PreferenceStore::open(&p)
+        .unwrap()
+        .snapshot()
+        .preferences
+        .unload_policy();
+    assert_eq!(policy.idle, None);
+    assert_eq!(policy.memory_bytes, Some(700));
+    store
+        .apply(1, |prefs| {
+            prefs.unload_minutes = std::num::NonZeroU32::new(23);
+            prefs.unload_memory_bytes = None;
+        })
+        .unwrap();
+    let policy = PreferenceStore::open(&p)
+        .unwrap()
+        .snapshot()
+        .preferences
+        .unload_policy();
+    assert_eq!(policy.idle, Some(std::time::Duration::from_secs(1380)));
+    assert_eq!(policy.memory_bytes, None);
+}

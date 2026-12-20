@@ -260,3 +260,73 @@ async fn profile_after_exit() {
         }
     }
 }
+
+#[tokio::test]
+async fn restored_hidden_panel_retains_only_identity_and_requires_new_permission() {
+    use booru_core::blacklist::*;
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let state = SessionState::new(&p);
+    let mut a = app(&p, &Media::new());
+    let (id, old) = loaded(&mut a, false).await;
+    a.session(id).unwrap().reveal_filtered(false);
+    a.background_session(id);
+    let policy = UnloadPolicy {
+        memory_bytes: Some(10),
+        idle: None,
+    };
+    assert_eq!(state.tick(&mut a, policy, 11).unwrap(), Some(id));
+    assert_eq!(state.tick(&mut a, policy, 11).unwrap(), None);
+    let rule = Rule {
+        id: RuleId(1),
+        scope: Scope::Global,
+        enabled: true,
+        except: Default::default(),
+        expression: Expression::parse("night").unwrap().unwrap(),
+    };
+    let rules = ActiveRules::new(old.post().id.site.clone(), true, &[rule]);
+    let s = a
+        .activate_session(id, AccountScope::Anonymous, rules, NonZeroU32::MIN, |_| {
+            Ok(Catalog::new())
+        })
+        .unwrap();
+    assert!(s.view.panel_open);
+    assert_eq!(s.selected_post(), Some(&old.post().id));
+    assert!(s.feed().hidden(&old.post().id));
+    assert!(s.feed().visible().next().is_none());
+    s.reveal_filtered(true);
+    let new = s.feed().visible().next().unwrap();
+    assert!(a.session_download(id, &old).is_err());
+    assert!(a.session_download(id, &new).is_ok());
+}
+
+#[tokio::test]
+async fn authenticated_results_do_not_cross_process_or_account_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let state = SessionState::new(&p);
+    let mut a = app(&p, &Media::new());
+    let site = SiteId::new("one").unwrap();
+    let id = a.create_session(
+        site.clone(),
+        SearchQuery::new(vec![Tag::new("skyline").unwrap()]),
+    );
+    let s = a
+        .activate_session(
+            id,
+            AccountScope::Authenticated(12),
+            ActiveRules::new(site, true, &[]),
+            NonZeroU32::MIN,
+            |_| Ok(Catalog::new()),
+        )
+        .unwrap();
+    let result = s.request_filtered().unwrap().await;
+    s.finish_filtered(result).unwrap();
+    state.unload(&mut a, id).unwrap();
+    state.save(&a, &[id], RestoreSession).unwrap();
+    let ids = state
+        .restore(&mut a, RestoreSession, |_| Some(RatingSelection::Default))
+        .unwrap();
+    assert_eq!(a.tab_phase(ids[0]), Some(TabPhase::Draft));
+    assert!(activate(&mut a, id).feed().visible().next().is_none());
+}
