@@ -9,13 +9,14 @@ use booru_api::{
 use booru_core::{AppFacade, Provider, SiteId};
 use booru_storage::{
     AppConfig, AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache,
+    open_profile,
 };
 use booru_storage::{CredentialError, SiteCredentials};
 
 use crate::{application::Application, protocol::Error};
 
 pub fn application() -> Result<Application, Box<dyn std::error::Error>> {
-    with_providers(&AppPaths::discover()?, open)
+    with_providers(&open_profile(&AppPaths::discover()?)?, open)
 }
 
 fn with_providers(

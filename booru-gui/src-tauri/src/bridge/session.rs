@@ -19,7 +19,9 @@ use booru_core::{
     SearchPage, SearchQuery, SelectedPost, SiteSession, Tag,
 };
 #[cfg(not(feature = "bridge-offline"))]
-use booru_storage::{AppConfig, AppPaths, CachePolicy, CacheStore, DiskThumbnailCache};
+use booru_storage::{
+    AppConfig, AppPaths, CachePolicy, CacheStore, DiskThumbnailCache, open_profile,
+};
 use booru_storage::{DiskDownloadStore, FileStore};
 use tauri::ipc::Channel;
 use tokio::{sync::watch, task::JoinHandle};
@@ -28,7 +30,8 @@ pub type Previews = Arc<Mutex<Registry>>;
 
 #[cfg(not(feature = "bridge-offline"))]
 pub fn online(previews: Previews) -> Result<Session> {
-    let paths = AppPaths::discover().map_err(|_| Error::Unavailable)?;
+    let defaults = AppPaths::discover().map_err(|_| Error::Unavailable)?;
+    let paths = open_profile(&defaults).map_err(|_| Error::Unavailable)?;
     from_paths(previews, &paths)
 }
 
