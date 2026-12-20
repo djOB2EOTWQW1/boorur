@@ -61,6 +61,10 @@ impl AppPaths {
         self.config_dir.join("window-state.json")
     }
 
+    pub fn session_file(&self) -> PathBuf {
+        self.data_dir.join("session.json")
+    }
+
     pub fn history_file(&self) -> PathBuf {
         self.data_dir.join("history.sqlite3")
     }

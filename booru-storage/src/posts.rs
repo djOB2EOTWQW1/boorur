@@ -96,7 +96,7 @@ impl MetadataStore {
     }
 }
 
-fn rating_name(rating: Rating) -> &'static str {
+pub(crate) fn rating_name(rating: Rating) -> &'static str {
     match rating {
         Rating::Safe => "safe",
         Rating::General => "general",
@@ -106,7 +106,7 @@ fn rating_name(rating: Rating) -> &'static str {
     }
 }
 
-fn parse_rating(name: &str) -> Result<Rating, StorageError> {
+pub(crate) fn parse_rating(name: &str) -> Result<Rating, StorageError> {
     match name {
         "safe" => Ok(Rating::Safe),
         "general" => Ok(Rating::General),
@@ -117,7 +117,7 @@ fn parse_rating(name: &str) -> Result<Rating, StorageError> {
     }
 }
 
-fn kind_name(kind: MediaKind) -> &'static str {
+pub(crate) fn kind_name(kind: MediaKind) -> &'static str {
     match kind {
         MediaKind::Image => "image",
         MediaKind::Animation => "animation",
@@ -125,7 +125,7 @@ fn kind_name(kind: MediaKind) -> &'static str {
     }
 }
 
-fn parse_kind(kind: &str) -> Result<MediaKind, StorageError> {
+pub(crate) fn parse_kind(kind: &str) -> Result<MediaKind, StorageError> {
     match kind {
         "image" => Ok(MediaKind::Image),
         "animation" => Ok(MediaKind::Animation),
@@ -135,7 +135,7 @@ fn parse_kind(kind: &str) -> Result<MediaKind, StorageError> {
 }
 
 // Prefix raw site codes so that e.g. Other("general") cannot become General.
-fn category_name(category: &TagCategory) -> String {
+pub(crate) fn category_name(category: &TagCategory) -> String {
     match category {
         TagCategory::Artist => "artist".into(),
         TagCategory::Character => "character".into(),
@@ -146,7 +146,7 @@ fn category_name(category: &TagCategory) -> String {
     }
 }
 
-fn parse_category(value: &str) -> Result<TagCategory, StorageError> {
+pub(crate) fn parse_category(value: &str) -> Result<TagCategory, StorageError> {
     Ok(match value {
         "artist" => TagCategory::Artist,
         "character" => TagCategory::Character,
@@ -162,7 +162,7 @@ fn parse_category(value: &str) -> Result<TagCategory, StorageError> {
     })
 }
 
-fn format_name(format: &MediaFormat) -> String {
+pub(crate) fn format_name(format: &MediaFormat) -> String {
     match format {
         MediaFormat::Jpeg => "jpeg".into(),
         MediaFormat::Png => "png".into(),
@@ -174,7 +174,7 @@ fn format_name(format: &MediaFormat) -> String {
     }
 }
 
-fn parse_format(value: &str) -> Result<MediaFormat, StorageError> {
+pub(crate) fn parse_format(value: &str) -> Result<MediaFormat, StorageError> {
     Ok(match value {
         "jpeg" => MediaFormat::Jpeg,
         "png" => MediaFormat::Png,

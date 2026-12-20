@@ -31,3 +31,5 @@ mod rules;
 pub use rules::{RuleDocument, RuleStore, RulesError};
 mod history;
 pub use history::{History, RecentSearch};
+mod session_state;
+pub use session_state::SessionState;

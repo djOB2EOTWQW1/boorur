@@ -1,152 +1,25 @@
 use std::{
     fs,
     num::NonZeroU32,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
-use async_trait::async_trait;
 use booru_core::{
     AppFacade, AutocompleteState, CancelResult, DownloadError, DownloadJob, DownloadState, JobId,
-    Original, OriginalBody, OriginalError, OriginalSource, PageRequest, Post, PostId, PostPage,
-    Provider, ProviderError, Rating, SearchQuery, SelectedPost, SiteId, SiteSession, Tag,
-    TagSuggestion, ThumbnailError, ThumbnailSource, ThumbnailState,
+    PageRequest, Provider, SearchQuery, SelectedPost, SiteId, SiteSession, Tag, ThumbnailState,
 };
 use booru_storage::{
-    AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache, FileStore,
-    MetadataStore,
+    CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache, FileStore, MetadataStore,
 };
 use rusqlite::Connection;
-use tokio::{
-    sync::{Semaphore, watch},
-    time::timeout,
-};
+use tokio::{sync::watch, time::timeout};
 
 const WAIT: Duration = Duration::from_secs(5);
 
-struct Catalog(Post);
-impl Catalog {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(Post::new(
-            PostId {
-                site: SiteId::new("one").unwrap(),
-                number: 7,
-            },
-            ["skyline", "night", "skyline"]
-                .map(|s| Tag::new(s).unwrap())
-                .into(),
-            Rating::General,
-            Some("preview".into()),
-            Some("original".into()),
-        )))
-    }
-}
-
-#[async_trait]
-impl Provider for Catalog {
-    fn site_id(&self) -> &SiteId {
-        &self.0.id.site
-    }
-    async fn suggest_tags(
-        &self,
-        prefix: &str,
-        _: NonZeroU32,
-    ) -> Result<Vec<TagSuggestion>, ProviderError> {
-        assert_eq!(prefix, "sky");
-        Ok(vec![TagSuggestion {
-            category: None,
-            name: self.0.tags[0].name.clone(),
-            post_count: Some(5),
-        }])
-    }
-    async fn search(
-        &self,
-        query: &SearchQuery,
-        page: PageRequest,
-    ) -> Result<PostPage, ProviderError> {
-        assert_eq!(query.tags, std::slice::from_ref(&self.0.tags[0].name));
-        assert_eq!(page.number.get(), 1);
-        Ok(PostPage {
-            posts: vec![self.0.clone()],
-            ..Default::default()
-        })
-    }
-}
-
-struct Media {
-    thumbnails: AtomicUsize,
-    originals: AtomicUsize,
-    finish: Arc<Semaphore>,
-}
-impl Media {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            thumbnails: AtomicUsize::new(0),
-            originals: AtomicUsize::new(0),
-            finish: Arc::new(Semaphore::new(0)),
-        })
-    }
-}
-
-#[async_trait]
-impl ThumbnailSource for Media {
-    async fn fetch(&self, url: &str) -> Result<Vec<u8>, ThumbnailError> {
-        assert_eq!(url, "preview");
-        self.thumbnails.fetch_add(1, Ordering::Relaxed);
-        Ok(b"thumbnail".into())
-    }
-}
-
-struct Body {
-    chunks: std::array::IntoIter<&'static [u8], 2>,
-    finish: Arc<Semaphore>,
-}
-#[async_trait]
-impl OriginalBody for Body {
-    fn content_length(&self) -> Option<u64> {
-        Some(8)
-    }
-    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, OriginalError> {
-        if self.chunks.len() == 1 {
-            self.finish.acquire().await.unwrap().forget();
-        }
-        Ok(self.chunks.next().map(<[u8]>::to_vec))
-    }
-}
-#[async_trait]
-impl OriginalSource for Media {
-    async fn open(&self, url: &str) -> Result<Original, OriginalError> {
-        assert_eq!(url, "original");
-        self.originals.fetch_add(1, Ordering::Relaxed);
-        Ok(Original {
-            extension: Some("png".into()),
-            body: Box::new(Body {
-                chunks: [b"orig".as_slice(), b"inal"].into_iter(),
-                finish: self.finish.clone(),
-            }),
-        })
-    }
-}
-
-fn paths(root: &Path) -> AppPaths {
-    AppPaths::new(root.join("config"), root.join("data"), root.join("cache"))
-}
-
-fn app(paths: &AppPaths, media: &Arc<Media>) -> AppFacade {
-    let cache = DiskThumbnailCache::new(CacheStore::open(paths, CachePolicy::default()).unwrap());
-    let store = DiskDownloadStore::new(FileStore::new(paths), MetadataStore::open(paths).unwrap());
-    AppFacade::new(
-        media.clone(),
-        Arc::new(cache),
-        media.clone(),
-        Arc::new(store),
-    )
-}
-
+#[path = "support/catalog.rs"]
+mod catalog;
+use catalog::*;
 async fn select(site: &SiteSession, tag: Tag) -> SelectedPost {
     site.search(
         &SearchQuery::new(vec![tag]),

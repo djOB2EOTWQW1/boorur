@@ -338,7 +338,7 @@ pub struct AppFacade {
     store: Arc<dyn QueueDownloadStore>,
     queue: DownloadQueue,
     site: Option<SiteSession>,
-    tabs: HashMap<SessionId, Tab>,
+    pub(crate) tabs: HashMap<SessionId, Tab>,
     preview_budget: Arc<Semaphore>,
     cooldowns: HashMap<(SiteId, AccountScope), Arc<Cooldown>>,
 }
@@ -423,7 +423,7 @@ impl AppFacade {
         })
     }
 
-    fn image(s: &TabSession) -> FeedImage {
+    pub(crate) fn image(s: &TabSession) -> FeedImage {
         let state = s.site.filtered.as_ref().unwrap();
         FeedImage {
             posts: state.feed.posts(),
