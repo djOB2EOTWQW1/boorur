@@ -310,3 +310,27 @@ fn failed_write_keeps_previous_file_snapshot_and_revision() {
     assert_eq!(fs::read(paths.gui_file()).unwrap(), original);
     assert_eq!(fs::read_dir(paths.config_dir()).unwrap().count(), 1);
 }
+
+#[test]
+fn export_is_an_allowlist_independent_of_the_profile_document() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let saved = store
+        .apply(0, |p| {
+            p.welcome_completed = true;
+            p.default_site = site("gelbooru");
+            p.set_ratings(&site("gelbooru"), Some([General].into()));
+            p.theme = Theme::B1;
+            p.history = HistoryPolicy::Never;
+            p.startup = Startup::Empty;
+        })
+        .unwrap();
+    let export: serde_json::Value = serde_json::from_slice(&saved.export().unwrap()).unwrap();
+    assert_eq!(
+        export,
+        serde_json::json!({
+            "version":1, "language":"en", "theme":"B1", "density":"medium",
+            "startup":"empty", "history_policy":"never"
+        })
+    );
+}

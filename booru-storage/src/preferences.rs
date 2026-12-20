@@ -160,6 +160,28 @@ pub struct PreferenceSnapshot {
 }
 
 impl PreferenceSnapshot {
+    /// Portable settings only. Account, site, rating and onboarding state stay local.
+    pub fn export(&self) -> Result<Vec<u8>, serde_json::Error> {
+        #[derive(Serialize)]
+        struct Export {
+            version: u64,
+            language: Language,
+            theme: Theme,
+            density: Density,
+            startup: Startup,
+            history_policy: HistoryPolicy,
+        }
+        let p = &self.preferences;
+        serde_json::to_vec_pretty(&Export {
+            version: 1,
+            language: p.language,
+            theme: p.theme,
+            density: p.density,
+            startup: p.startup,
+            history_policy: p.history,
+        })
+    }
+
     /// Resolve only for display or a query. Never persist the computed fallback.
     pub fn ratings(&self, site: &SiteId, supported: &[Rating]) -> RatingSelection {
         match self.preferences.ratings.get(site.as_str()) {
