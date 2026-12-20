@@ -268,6 +268,29 @@ impl DownloadError {
                 StoreIssue::from_source(source.as_ref()).code("write"),
             ),
             Self::Unavailable(_) => Diagnostic::new(Operation::Original, "missing_original_url"),
+            Self::Plan(reason) => {
+                let (operation, code) = match reason {
+                    crate::DownloadPlanError::MissingOriginal => {
+                        (Operation::Original, "missing_original_url")
+                    }
+                    crate::DownloadPlanError::MissingSampleAndOriginal => {
+                        (Operation::Original, "missing_sample_and_original")
+                    }
+                    crate::DownloadPlanError::InvalidTemplate => {
+                        (Operation::SaveFile, "invalid_download_template")
+                    }
+                    crate::DownloadPlanError::DirectoryRequired => {
+                        (Operation::SaveFile, "download_directory_required")
+                    }
+                    crate::DownloadPlanError::LocalDateUnavailable => {
+                        (Operation::SaveFile, "local_download_date_unavailable")
+                    }
+                    crate::DownloadPlanError::UnsupportedDestination => {
+                        (Operation::SaveFile, "unsupported_download_destination")
+                    }
+                };
+                Diagnostic::new(operation, code)
+            }
             Self::Cancelled => Diagnostic::new(Operation::Original, "cancelled"),
         }
     }

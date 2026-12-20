@@ -8,8 +8,9 @@ use std::{
 use tokio::{sync::watch, task::AbortHandle, time::Instant};
 
 use crate::{
-    DownloadControl, DownloadError, DownloadedPost, OriginalError, OriginalSource, Post, PostId,
-    QueueDownloadStore, SavedFile, download::finish_download,
+    DownloadClock, DownloadControl, DownloadDestination, DownloadError, DownloadOptions,
+    DownloadPlanError, DownloadQuality, DownloadedPost, OriginalError, OriginalSource, Post,
+    PostId, QueueDownloadStore, SavedFile, Tag, TransportKind, download::finish_download,
 };
 
 /// Stable within the queue that issued it.
@@ -38,10 +39,12 @@ pub struct DownloadJob {
     pub id: JobId,
     pub post: PostId,
     pub state: DownloadState,
-    /// Network attempts started in this run. An explicit network retry starts a new run.
+    /// Transfer attempts started in this run. An explicit transfer retry starts a new run.
     pub attempt: u8,
     pub bytes_written: u64,
     pub total_bytes: Option<u64>,
+    pub quality: DownloadQuality,
+    pub destination: Option<DownloadDestination>,
     /// Retained across metadata-only retries.
     pub saved_file: Option<SavedFile>,
 }
@@ -63,12 +66,19 @@ pub enum RetryError {
     PostActive(JobId),
 }
 
+struct PendingPlan {
+    options: DownloadOptions,
+    query: Option<Vec<Tag>>,
+    clock: DownloadClock,
+}
+
 struct Entry {
     store: Arc<dyn QueueDownloadStore>,
     post: Arc<Post>,
     job: DownloadJob,
     control: Option<DownloadControl>,
     timer: Option<AbortHandle>,
+    pending_plan: Option<PendingPlan>,
 }
 
 struct Jobs {
@@ -168,10 +178,53 @@ impl DownloadQueue {
     }
 
     pub(crate) fn enqueue_to(&self, post: Post, store: Arc<dyn QueueDownloadStore>) -> JobId {
+        self.enqueue_with(post, store, None)
+            .expect("legacy submission is infallible")
+    }
+
+    pub fn enqueue_planned(
+        &self,
+        post: Post,
+        options: DownloadOptions,
+        query: Option<Vec<Tag>>,
+        clock: DownloadClock,
+    ) -> Result<JobId, DownloadPlanError> {
+        self.enqueue_planned_to(post, options, query, clock, self.inner.store.clone())
+    }
+
+    pub(crate) fn enqueue_planned_to(
+        &self,
+        post: Post,
+        options: DownloadOptions,
+        query: Option<Vec<Tag>>,
+        clock: DownloadClock,
+        store: Arc<dyn QueueDownloadStore>,
+    ) -> Result<JobId, DownloadPlanError> {
+        self.enqueue_with(
+            post,
+            store,
+            Some(PendingPlan {
+                options,
+                query,
+                clock,
+            }),
+        )
+    }
+
+    fn enqueue_with(
+        &self,
+        post: Post,
+        store: Arc<dyn QueueDownloadStore>,
+        pending_plan: Option<PendingPlan>,
+    ) -> Result<JobId, DownloadPlanError> {
         let mut jobs = self.inner.jobs.lock().unwrap();
         if let Some(id) = jobs.active_job(&post.id) {
-            return id;
+            return Ok(id);
         }
+        let quality = match &pending_plan {
+            Some(plan) => plan.options.rendition(&post)?.0,
+            None => DownloadQuality::Original,
+        };
         let id = JobId(jobs.entries.len());
         let job = DownloadJob {
             id,
@@ -180,6 +233,8 @@ impl DownloadQueue {
             attempt: 0,
             bytes_written: 0,
             total_bytes: None,
+            quality,
+            destination: None,
             saved_file: None,
         };
         jobs.view.send_modify(|view| view.push(job.clone()));
@@ -189,10 +244,11 @@ impl DownloadQueue {
             job,
             control: None,
             timer: None,
+            pending_plan,
         });
         jobs.ready.push_back(id);
         self.inner.start_ready(&mut jobs);
-        id
+        Ok(id)
     }
 
     /// Requested cancellation becomes terminal only after any outstanding disk work drains.
@@ -242,6 +298,22 @@ impl Queue {
                 break;
             };
             let entry = &mut jobs.entries[id.0];
+            if let Some(plan) = &entry.pending_plan {
+                match plan
+                    .options
+                    .destination(&entry.post.id, plan.query.as_deref(), || (plan.clock)())
+                {
+                    Ok(destination) => {
+                        entry.job.destination = Some(destination);
+                        entry.pending_plan = None;
+                    }
+                    Err(error) => {
+                        entry.job.state = DownloadState::Failed(Arc::new(error.into()));
+                        jobs.publish(id);
+                        continue;
+                    }
+                }
+            }
             let queue = Arc::downgrade(self);
             let control = DownloadControl::new(move |bytes, total| {
                 if let Some(queue) = queue.upgrade() {
@@ -262,11 +334,22 @@ impl Queue {
             entry.control = Some(control.clone());
             let post = entry.post.clone();
             let store = entry.store.clone();
+            let destination = entry.job.destination.clone();
+            let quality = entry.job.quality;
             jobs.running += 1;
             jobs.publish(id);
             let queue = self.clone();
             tokio::spawn(async move {
-                let result = queue.download(&post, file, &control, store.as_ref()).await;
+                let result = queue
+                    .download(
+                        &post,
+                        file,
+                        &control,
+                        store.as_ref(),
+                        destination.as_ref(),
+                        quality,
+                    )
+                    .await;
                 queue.finish(id, result);
             });
         }
@@ -278,6 +361,8 @@ impl Queue {
         saved: Option<SavedFile>,
         control: &DownloadControl,
         store: &dyn QueueDownloadStore,
+        destination: Option<&DownloadDestination>,
+        quality: DownloadQuality,
     ) -> Result<DownloadedPost, DownloadError> {
         let file = match saved {
             Some(file) => {
@@ -285,8 +370,22 @@ impl Queue {
                 file
             }
             None => {
-                let original = control.read(self.source.open(post.download_url()?)).await?;
-                store.save_controlled(&post.id, original, control).await?
+                let url = match quality {
+                    DownloadQuality::Original => post.download_url()?,
+                    DownloadQuality::Sample => post
+                        .sample_url()
+                        .ok_or(DownloadPlanError::MissingSampleAndOriginal)?,
+                };
+                let targeted_store = match destination {
+                    Some(destination) => Some(store.for_destination(destination).await?),
+                    None => None,
+                };
+                let original = control.read(self.source.open(url)).await?;
+                targeted_store
+                    .as_deref()
+                    .unwrap_or(store)
+                    .save_controlled(&post.id, original, control)
+                    .await?
             }
         };
         finish_download(post, store, file).await
@@ -305,7 +404,9 @@ impl Queue {
                 DownloadState::Succeeded
             }
             Err(error) => {
-                if let Some(delay) = retry_delay(&error, entry.job.attempt) {
+                if let Some(delay) =
+                    retry_delay(&error, entry.job.attempt, entry.job.destination.is_some())
+                {
                     self.schedule_retry(entry, delay);
                     DownloadState::WaitingRetry { delay }
                 } else {
@@ -347,8 +448,9 @@ impl Queue {
     }
 }
 
-fn retry_delay(error: &DownloadError, attempt: u8) -> Option<Duration> {
-    if attempt >= 3 {
+fn retry_delay(error: &DownloadError, attempt: u8, planned: bool) -> Option<Duration> {
+    let max_attempts = if planned { 4 } else { 3 };
+    if attempt >= max_attempts {
         return None;
     }
     let base = Duration::from_secs(u64::from(attempt));
@@ -356,6 +458,7 @@ fn retry_delay(error: &DownloadError, attempt: u8) -> Option<Duration> {
         return None;
     };
     let (status, delay) = match error {
+        OriginalError::Transport(TransportKind::Tls) if planned => return None,
         OriginalError::Transport(_) => return Some(base),
         OriginalError::HttpStatus(status) => (*status, base),
         OriginalError::RetryAfter {

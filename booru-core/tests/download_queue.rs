@@ -46,6 +46,14 @@ impl DownloadStore for Store {
 }
 #[async_trait]
 impl QueueDownloadStore for Store {
+    async fn for_destination(
+        &self,
+        _: &booru_core::DownloadDestination,
+    ) -> Result<Arc<dyn QueueDownloadStore>, DownloadError> {
+        Ok(Arc::new(Self {
+            published: self.published.clone(),
+        }))
+    }
     async fn save_controlled(
         &self,
         _: &PostId,
@@ -284,4 +292,90 @@ async fn publication_wins_cancel_race_and_missing_url_never_opens() {
     })
     .await;
     assert_eq!(done.bytes_written, done.saved_file.unwrap().bytes_written);
+}
+
+#[tokio::test(start_paused = true)]
+async fn planned_sample_uses_four_attempts_and_keeps_first_start_date() {
+    use booru_core::{
+        DownloadDate, DownloadOptions, DownloadQuality, DownloadRoot, DownloadTemplate,
+    };
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let (queue, mut requests) = setup();
+    let mut view = queue.subscribe();
+    queue.enqueue(post(1));
+    queue.enqueue(post(2));
+    let blocked = request(&mut requests, 1).await;
+    let _second = request(&mut requests, 2).await;
+    let day = Arc::new(AtomicU8::new(13));
+    let clock = {
+        let day = day.clone();
+        Arc::new(move || DownloadDate::new(2054, 2, day.load(Ordering::Relaxed)))
+    };
+    let options = DownloadOptions {
+        root: DownloadRoot::manual(std::env::temp_dir()).unwrap(),
+        quality: DownloadQuality::Sample,
+        template: DownloadTemplate::by_site_and_date(),
+    };
+    let with_sample = post(3).with_sample(Some("sample-url".into()));
+    let id = queue
+        .enqueue_planned(with_sample.clone(), options.clone(), None, clock.clone())
+        .unwrap();
+    day.store(14, Ordering::Relaxed);
+    assert_eq!(
+        queue
+            .enqueue_planned(
+                with_sample,
+                DownloadOptions {
+                    quality: DownloadQuality::Original,
+                    ..options
+                },
+                None,
+                clock
+            )
+            .unwrap(),
+        id
+    );
+    blocked
+        .send(Err(OriginalError::HttpStatus(404)))
+        .ok()
+        .unwrap();
+    for attempt in 1..=4 {
+        let (url, tx) = requests.recv().await.unwrap();
+        assert_eq!(url, "sample-url");
+        tx.send(Err(OriginalError::HttpStatus(503))).ok().unwrap();
+        let state = job(&mut view, id, |j| {
+            j.attempt == attempt
+                && matches!(
+                    j.state,
+                    DownloadState::WaitingRetry { .. } | DownloadState::Failed(_)
+                )
+        })
+        .await;
+        assert_eq!(state.quality, DownloadQuality::Sample);
+        assert!(
+            state
+                .destination
+                .unwrap()
+                .folders()
+                .ends_with("one/14.02.2054")
+        );
+        day.store(15, Ordering::Relaxed);
+        if attempt < 4 {
+            assert!(matches!(state.state, DownloadState::WaitingRetry { .. }));
+            advance(Duration::from_secs(attempt.into())).await;
+        } else {
+            assert!(matches!(state.state, DownloadState::Failed(_)));
+        }
+    }
+    queue.retry(id).unwrap();
+    let (url, _) = requests.recv().await.unwrap();
+    assert_eq!(url, "sample-url");
+    let state = job(&mut view, id, |j| j.attempt == 1).await;
+    assert!(
+        state
+            .destination
+            .unwrap()
+            .folders()
+            .ends_with("one/14.02.2054")
+    );
 }

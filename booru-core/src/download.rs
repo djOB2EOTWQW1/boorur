@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio::sync::watch;
 
-use crate::{DownloadUnavailable, Post, PostId};
+use crate::{DownloadDestination, DownloadPlanError, DownloadUnavailable, Post, PostId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedFile {
@@ -48,6 +48,8 @@ pub enum DownloadError {
     Unavailable(#[from] DownloadUnavailable),
     #[error(transparent)]
     Original(#[from] OriginalError),
+    #[error(transparent)]
+    Plan(#[from] DownloadPlanError),
     #[error("could not save original: {}", crate::StoreIssue::from_source(.0.as_ref()))]
     File(#[source] DownloadStoreError),
     #[error("original saved, but metadata failed: {}", crate::StoreIssue::from_source(.source.as_ref()))]
@@ -163,6 +165,14 @@ impl DownloadControl {
 /// and claim publication before making the final name visible.
 #[async_trait]
 pub trait QueueDownloadStore: DownloadStore {
+    /// Prepare a store bound to a resolved directory and filename before opening the media.
+    async fn for_destination(
+        &self,
+        _destination: &DownloadDestination,
+    ) -> Result<Arc<dyn QueueDownloadStore>, DownloadError> {
+        Err(DownloadPlanError::UnsupportedDestination.into())
+    }
+
     async fn save_controlled(
         &self,
         id: &PostId,

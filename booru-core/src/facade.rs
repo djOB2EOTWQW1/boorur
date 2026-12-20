@@ -18,11 +18,21 @@ use std::{
 use tokio::sync::{Semaphore, watch};
 
 use crate::{
-    AutocompleteSession, AutocompleteState, CancelResult, DownloadError, DownloadJob,
-    DownloadQueue, DownloadedPost, JobId, OriginalSource, PageRequest, Post, Provider,
-    ProviderError, QueueDownloadStore, RetryError, SearchQuery, SkippedPost, ThumbnailCache,
-    ThumbnailCard, ThumbnailSession, ThumbnailSource, download_post, search_posts,
+    AutocompleteSession, AutocompleteState, CancelResult, DownloadClock, DownloadDate,
+    DownloadError, DownloadJob, DownloadOptions, DownloadPlanError, DownloadPreview, DownloadQueue,
+    DownloadedPost, JobId, OriginalSource, PageRequest, Post, Provider, ProviderError,
+    QueueDownloadStore, RetryError, SearchQuery, SkippedPost, ThumbnailCache, ThumbnailCard,
+    ThumbnailSession, ThumbnailSource, download_post, search_posts,
 };
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SessionDownloadError {
+    #[error(transparent)]
+    Selection(#[from] HiddenSelection),
+    #[error(transparent)]
+    Plan(#[from] DownloadPlanError),
+}
 
 /// An owned post from a client-filtered search page. The client can inspect it for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -654,6 +664,34 @@ impl AppFacade {
     ) -> Result<JobId, HiddenSelection> {
         let (_, post) = self.tab_selection(id, selection)?;
         Ok(self.enqueue(&post))
+    }
+
+    pub fn session_enqueue_planned(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        options: DownloadOptions,
+        clock: DownloadClock,
+    ) -> Result<JobId, SessionDownloadError> {
+        let (_, post) = self.tab_selection(id, selection)?;
+        Ok(self.queue.enqueue_planned_to(
+            post.0,
+            options,
+            self.download_query(id),
+            clock,
+            self.store.clone(),
+        )?)
+    }
+
+    pub fn session_download_preview(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        options: &DownloadOptions,
+        date: Option<DownloadDate>,
+    ) -> Result<DownloadPreview, SessionDownloadError> {
+        let (_, post) = self.tab_selection(id, selection)?;
+        Ok(options.preview(post.post(), self.download_query(id).as_deref(), date)?)
     }
 
     pub fn session_download(

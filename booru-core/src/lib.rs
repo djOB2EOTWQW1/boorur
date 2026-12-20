@@ -4,6 +4,11 @@ mod autocomplete;
 pub mod blacklist;
 mod capabilities;
 mod download;
+mod download_plan;
+pub use download_plan::{
+    DownloadClock, DownloadDate, DownloadDestination, DownloadOptions, DownloadPlanError,
+    DownloadPreview, DownloadQuality, DownloadRoot, DownloadTemplate,
+};
 mod errors;
 pub use errors::{Diagnostic, Operation, ResponseIssue, StoreIssue, TransportKind};
 mod facade;
@@ -23,7 +28,7 @@ pub use download::{
 };
 pub use facade::{
     AppFacade, FilteredPage, FilteredPageSummary, FilteredSample, FilteredSearchError,
-    HiddenSelection, SearchPage, SelectedPost, SiteSession,
+    HiddenSelection, SearchPage, SelectedPost, SessionDownloadError, SiteSession,
 };
 pub use post::{DownloadUnavailable, MediaFormat, MediaKind, MediaMetadata, Post, PostId};
 pub use provider::{
