@@ -21,8 +21,8 @@ pub use download::{
     OriginalBody, OriginalError, OriginalSource, QueueDownloadStore, SavedFile, download_post,
 };
 pub use facade::{
-    AppFacade, FilteredPage, FilteredPageSummary, FilteredSearchError, HiddenSelection, SearchPage,
-    SelectedPost, SiteSession,
+    AppFacade, FilteredPage, FilteredPageSummary, FilteredSample, FilteredSearchError,
+    HiddenSelection, SearchPage, SelectedPost, SiteSession,
 };
 pub use post::{DownloadUnavailable, MediaFormat, MediaKind, MediaMetadata, Post, PostId};
 pub use provider::{

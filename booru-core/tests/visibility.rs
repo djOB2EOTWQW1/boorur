@@ -74,3 +74,39 @@ fn intersections_dedupe_and_reveal_in_source_order() {
     assert!(feed.resolve(&choice).is_none());
     assert!(feed.resolve(&retained).is_some());
 }
+
+#[test]
+fn replacing_rules_preserves_other_visible_selections_and_site_boundaries() {
+    let site = SiteId::new("one").unwrap();
+    let other = SiteId::new("two").unwrap();
+    let old = ActiveRules::new(site.clone(), true, &[]);
+    let mut feed = Feed::new(old.clone(), RatingSelection::Default);
+    assert_eq!(
+        feed.append(PostPage {
+            posts: vec![
+                post(&other, 1, Rating::Safe, &["cat"]),
+                post(&site, 1, Rating::Safe, &["cat"]),
+                post(&site, 2, Rating::Safe, &["dog"]),
+            ],
+            ..Default::default()
+        }),
+        2
+    );
+    let shown = feed.visible().collect::<Vec<_>>();
+    let rule = Rule {
+        id: RuleId(1),
+        scope: Scope::Global,
+        enabled: true,
+        except: Default::default(),
+        expression: Expression::parse("cat").unwrap().unwrap(),
+    };
+    assert!(!feed.replace_rules(ActiveRules::new(other, true, std::slice::from_ref(&rule))));
+    assert!(feed.replace_rules(ActiveRules::new(site, true, &[rule])));
+    assert!(feed.resolve(&shown[0]).is_none());
+    assert!(feed.resolve(&shown[1]).is_some());
+    assert_eq!(feed.matched_count(), 1);
+    assert!(feed.replace_rules(old));
+    assert!(feed.resolve(&shown[0]).is_none());
+    assert_eq!(feed.matched_count(), 0);
+    assert_eq!(feed.visible().count(), 2);
+}

@@ -1,5 +1,6 @@
 //! Local blacklist language. No provider query syntax is interpreted here.
-use crate::PostTag;
+use crate::{PostTag, SiteId};
+use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 const MAX_ELEMENTS: usize = 256;
@@ -53,6 +54,17 @@ impl Expression {
         Ok(Some(Self(parser.ops)))
     }
     pub fn matches(&self, tags: &[PostTag]) -> bool {
+        self.evaluate(
+            |name| tags.iter().any(|tag| tag.as_str() == name),
+            |mask| tags.iter().any(|tag| glob(mask, tag.as_str())),
+        )
+    }
+
+    fn evaluate<'a>(
+        &'a self,
+        exact: impl Fn(&str) -> bool,
+        mut masked: impl FnMut(&'a str) -> bool,
+    ) -> bool {
         let mut stack = [false; MAX_ELEMENTS];
         let mut len = 0;
         for op in &self.0 {
@@ -66,12 +78,12 @@ impl Expression {
                         stack[len - 1] |= stack[len]
                     }
                 }
-                Op::Tag(name) | Op::Mask(name) => {
-                    stack[len] = if matches!(op, Op::Tag(_)) {
-                        tags.iter().any(|t| t.as_str() == name)
-                    } else {
-                        tags.iter().any(|t| glob(name, t.as_str()))
-                    };
+                Op::Tag(name) => {
+                    stack[len] = exact(name);
+                    len += 1;
+                }
+                Op::Mask(mask) => {
+                    stack[len] = masked(mask);
                     len += 1;
                 }
             }
@@ -148,7 +160,7 @@ impl Parser<'_> {
             if let Some(after) = self.rest.strip_prefix(word)
                 && (after.is_empty()
                     || after.starts_with(char::is_whitespace)
-                    || after.starts_with([')', '#']))
+                    || after.starts_with(['(', ')', '#']))
             {
                 return Some(op);
             }
@@ -179,8 +191,8 @@ impl Parser<'_> {
             if !separated {
                 return Err(self.error("expected a separator"));
             }
+            self.count()?;
             let op = if let Some(op) = self.operator() {
-                self.count()?;
                 self.take(if op == Op::And { "AND" } else { "OR" });
                 self.space();
                 op
@@ -192,7 +204,6 @@ impl Parser<'_> {
         }
     }
     fn operand(&mut self, depth: usize) -> Result<(), SyntaxError> {
-        self.count()?;
         let negative = self.take("-");
         if negative {
             self.count()?;
@@ -205,6 +216,7 @@ impl Parser<'_> {
             self.space();
             self.group(depth + 1)?;
         } else if self.take("\"") {
+            self.count()?;
             let mut name = String::new();
             loop {
                 let Some((part, tail)) = self.rest.split_once('"') else {
@@ -222,6 +234,7 @@ impl Parser<'_> {
             }
             self.ops.push(Op::Tag(name));
         } else {
+            self.count()?;
             // Parentheses after the first character are part of a balanced tag.
             let mut nested = 0;
             let mut bytes = 0;
@@ -253,9 +266,6 @@ impl Parser<'_> {
         Ok(())
     }
 }
-
-use crate::SiteId;
-use std::collections::{HashMap, HashSet};
 
 /// Stable across reordering and scoped text edits. Unique across a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -318,9 +328,28 @@ impl ActiveRules {
         &self.site
     }
     pub fn matches(&self, tags: &[PostTag]) -> Vec<RuleId> {
+        if self.rules.len() <= 1 {
+            return self
+                .rules
+                .iter()
+                .filter_map(|(id, expr)| expr.matches(tags).then_some(*id))
+                .collect();
+        }
+        let names: HashSet<_> = tags.iter().map(PostTag::as_str).collect();
+        let mut masks = HashMap::new();
         self.rules
             .iter()
-            .filter_map(|(id, expr)| expr.matches(tags).then_some(*id))
+            .filter_map(|(id, expr)| {
+                expr.evaluate(
+                    |name| names.contains(name),
+                    |mask| {
+                        *masks
+                            .entry(mask)
+                            .or_insert_with(|| names.iter().any(|name| glob(mask, name)))
+                    },
+                )
+                .then_some(*id)
+            })
             .collect()
     }
 }

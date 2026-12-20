@@ -79,6 +79,9 @@ pub enum FilteredSearchError {
 #[error("post selection is no longer visible")]
 pub struct HiddenSelection;
 
+/// Empty if a filter change revoked the selection during loading.
+pub type FilteredSample = Option<Result<Vec<u8>, crate::ThumbnailError>>;
+
 impl SiteSession {
     /// Begin an opt-in filtered search. Pass resolved site ratings in the query.
     /// The caller can retain temporary show across searches when configured.
@@ -229,10 +232,13 @@ impl SiteSession {
         }
     }
 
-    /// Submit visible results from this session in display order.
+    /// Submit a legacy viewport before starting filtered search.
+    /// A filtered session uses only set_filtered_visible and filtered media methods.
     pub fn set_visible(&mut self, posts: &[SelectedPost]) {
-        self.thumbnails
-            .set_visible_posts(posts.iter().map(SelectedPost::post));
+        if self.filtered.is_none() {
+            self.thumbnails
+                .set_visible_posts(posts.iter().map(SelectedPost::post));
+        }
     }
 
     pub fn thumbnails(&self) -> watch::Receiver<Vec<ThumbnailCard>> {
@@ -301,10 +307,7 @@ impl AppFacade {
     pub fn filtered_sample(
         &self,
         selection: &VisiblePost,
-    ) -> Result<
-        Option<impl Future<Output = Option<Result<Vec<u8>, crate::ThumbnailError>>> + Send + use<>>,
-        HiddenSelection,
-    > {
+    ) -> Result<Option<impl Future<Output = FilteredSample> + Send + use<>>, HiddenSelection> {
         let selected = self.resolve_filtered(selection)?;
         let mut revoked = selection.revoked();
         Ok(self.sample(&selected).map(|sample| async move {

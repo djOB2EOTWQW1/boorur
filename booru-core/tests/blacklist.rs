@@ -47,6 +47,8 @@ fn literals_masks_and_comments() {
     ));
     assert!(matches(r#""OR" "a#b" "(cat)" "-dog""#, "OR a#b (cat) -dog"));
     assert!(matches("bad_*", "bad_"));
+    assert!(matches("cat OR(dog)", "dog"));
+    assert!(matches(r#"cat "OR(dog)""#, "cat OR(dog)"));
     assert!(matches("*a*б**z", "яяaббz"));
     assert!(!matches("bad_*", "Bad_1 xbad_"));
     assert!(!matches(r#""bad_*""#, "bad_1"));
@@ -76,7 +78,8 @@ fn errors_and_bounds() {
     assert_eq!(Expression::parse("ёж AND )").unwrap_err().column, 8);
     for (good, bad) in [
         ("я".repeat(2048), "я".repeat(2049)),
-        ("a ".repeat(256), "a ".repeat(257)),
+        ("a ".repeat(128), "a ".repeat(129)),
+        (vec!["a"; 128].join(" AND "), vec!["a"; 129].join(" AND ")),
         (
             format!("{}x{}", "(".repeat(32), ")".repeat(32)),
             format!("{}x{}", "(".repeat(33), ")".repeat(33)),

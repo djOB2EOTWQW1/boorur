@@ -374,6 +374,8 @@ async fn blacklist_gates_viewport_sample_and_new_downloads() {
     );
     let query = SearchQuery::new(vec![]);
     let site = app.open_site(provider.clone());
+    let legacy = site.search(&query, page(2)).await.unwrap();
+    provider.searches.lock().unwrap().clear();
     site.start_filtered(
         SearchQuery {
             ratings: RatingSelection::Explicit(Default::default()),
@@ -399,6 +401,8 @@ async fn blacklist_gates_viewport_sample_and_new_downloads() {
     assert!(!summary.has_next && summary.newly_visible == 0);
     assert_eq!(site.filtered().unwrap().matched_count(), 2);
     assert_eq!(site.filtered().unwrap().visible().count(), 0);
+    site.set_visible(&legacy.posts);
+    assert!(site.thumbnails().borrow().is_empty());
     assert!(previews.try_recv().is_err());
     site.reveal_filtered(true);
     let shown = site.filtered().unwrap().visible().collect::<Vec<_>>();
