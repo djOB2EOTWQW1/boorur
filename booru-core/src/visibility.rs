@@ -18,6 +18,9 @@ impl VisiblePost {
     pub fn post(&self) -> &Post {
         &self.post
     }
+    pub(crate) fn same_permission(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.permission, &other.permission)
+    }
     pub(crate) fn revoked(&self) -> watch::Receiver<()> {
         self.permission.subscribe()
     }
@@ -102,6 +105,9 @@ impl Feed {
         for entry in &mut self.entries {
             entry.update(temporary || entry.matches.is_empty())
         }
+    }
+    pub(crate) fn rules(&self) -> &ActiveRules {
+        &self.rules
     }
     pub fn temporary(&self) -> bool {
         self.temporary

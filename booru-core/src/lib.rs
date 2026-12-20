@@ -11,6 +11,7 @@ mod post;
 mod provider;
 mod rating;
 mod search;
+mod sessions;
 mod site;
 mod tag;
 
@@ -30,6 +31,7 @@ pub use provider::{
 };
 pub use rating::{Rating, RatingSelection};
 pub use search::{SearchQuery, search_posts};
+pub use sessions::{AccountScope, SessionDraft, SessionError, SessionId, TabSession};
 pub use site::{InvalidSiteId, SiteId};
 pub use tag::{PostTag, Tag, TagCategory, TagError};
 

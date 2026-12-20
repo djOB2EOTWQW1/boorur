@@ -441,3 +441,160 @@ async fn blacklist_gates_viewport_sample_and_new_downloads() {
     assert!(!site.filtered().unwrap().temporary());
     assert!(site.finish_filtered(fresh.await).is_ok());
 }
+
+fn open_tab(app: &mut AppFacade, provider: Arc<dyn Provider>) -> booru_core::SessionId {
+    let site = provider.site_id().clone();
+    let id = app.create_session(site.clone(), SearchQuery::new(vec![]));
+    app.activate_session(
+        id,
+        booru_core::AccountScope::Anonymous,
+        booru_core::blacklist::ActiveRules::new(site, true, &[]),
+        page(1).size,
+        |_| Ok(provider),
+    )
+    .unwrap();
+    id
+}
+
+#[tokio::test(start_paused = true)]
+async fn tab_pages_and_permissions_are_local_and_jobs_outlive_tabs() {
+    let Client {
+        mut app,
+        mut originals,
+        ..
+    } = client();
+    let (one, _) = Catalog::new("one");
+    let (two, _) = Catalog::new("two");
+    let draft = app.create_session(one.site.clone(), SearchQuery::new(vec![]));
+    assert!(app.session(draft).is_none());
+    assert_eq!(app.session_draft(draft).unwrap().site, one.site);
+    assert!(one.searches.lock().unwrap().is_empty());
+
+    let a = open_tab(&mut app, one.clone());
+    let b = open_tab(&mut app, two);
+    let same_site = open_tab(&mut app, one);
+    let ra = app.session(a).unwrap().request_filtered().unwrap();
+    let rb = app.session(b).unwrap().request_filtered().unwrap().await;
+    assert!(app.session(a).unwrap().finish_filtered(rb).is_err());
+    let rb = app.session(b).unwrap().request_filtered().unwrap().await;
+    app.session(b).unwrap().finish_filtered(rb).unwrap();
+    app.session(a).unwrap().finish_filtered(ra.await).unwrap();
+    let rc = app
+        .session(same_site)
+        .unwrap()
+        .request_filtered()
+        .unwrap()
+        .await;
+    app.session(same_site).unwrap().finish_filtered(rc).unwrap();
+
+    for id in [a, b, same_site] {
+        let session = app.session(id).unwrap();
+        let response = session.request_filtered().unwrap().await;
+        session.finish_filtered(response).unwrap();
+    }
+
+    let selection = |app: &mut AppFacade, id| {
+        let session = app.session(id).unwrap();
+        session.feed().visible().next().unwrap()
+    };
+    let sa = selection(&mut app, a);
+    let sb = selection(&mut app, b);
+    let sc = selection(&mut app, same_site);
+    assert_eq!(sa.post().id.number, sb.post().id.number);
+    assert_ne!(sa.post().id, sb.post().id);
+    assert_eq!(sa.post().id, sc.post().id);
+    assert!(app.session_enqueue(b, &sa).is_err());
+    assert!(app.session_enqueue(same_site, &sa).is_err());
+
+    let job_a = app.session_enqueue(a, &sa).unwrap();
+    assert_eq!(app.session_enqueue(same_site, &sc).unwrap(), job_a);
+    let job_b = app.session_enqueue(b, &sb).unwrap();
+    assert_ne!(job_a, job_b);
+    assert!(app.close_session(a));
+    assert!(app.close_session(b));
+    assert!(app.close_session(same_site));
+    assert!(app.close_session(draft));
+    assert!(app.session_enqueue(a, &sa).is_err());
+
+    let mut replies = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let (url, reply) = timeout(WAIT, originals.recv()).await.unwrap().unwrap();
+        replies.insert(url, reply);
+    }
+    for site in ["one", "two"] {
+        replies
+            .remove(&format!("{site}/original/9"))
+            .unwrap()
+            .send(vec![1])
+            .unwrap();
+    }
+    let mut downloads = app.downloads();
+    let jobs = timeout(
+        WAIT,
+        downloads.wait_for(|jobs| {
+            jobs.iter()
+                .all(|job| matches!(job.state, DownloadState::Succeeded))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for job in jobs.iter() {
+        assert_eq!(
+            job.saved_file.as_ref().unwrap().path,
+            std::path::PathBuf::from(format!("{}-9", job.post.site))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rating_reset_and_account_invalidation_retire_old_generations() {
+    let Client { mut app, .. } = client();
+    let (one, _) = Catalog::new("one");
+    let (two, _) = Catalog::new("two");
+    let a = open_tab(&mut app, one.clone());
+    let b = open_tab(&mut app, one.clone());
+    let other = open_tab(&mut app, two);
+    let before = app.session(a).unwrap().generation();
+    let other_generation = app.session(other).unwrap().generation();
+    let stale = app.session(a).unwrap().request_filtered().unwrap();
+    assert_eq!(
+        app.set_site_ratings(&one.site, RatingSelection::Explicit(Default::default())),
+        2
+    );
+    assert!(app.session(a).unwrap().generation() > before);
+    assert_eq!(app.session(other).unwrap().generation(), other_generation);
+    assert!(
+        app.session(a)
+            .unwrap()
+            .finish_filtered(stale.await)
+            .is_err()
+    );
+    let empty = app.session(a).unwrap().request_filtered().unwrap().await;
+    assert!(
+        !app.session(a)
+            .unwrap()
+            .finish_filtered(empty)
+            .unwrap()
+            .has_next
+    );
+    assert!(one.searches.lock().unwrap().is_empty());
+    assert_eq!(
+        app.invalidate_account(&one.site, booru_core::AccountScope::Anonymous),
+        2
+    );
+    assert!(app.session(a).is_none());
+    assert!(app.session(b).is_none());
+    assert!(app.session(other).is_some());
+    assert_eq!(app.session_draft(a).unwrap().site, one.site);
+    let session = app
+        .activate_session(
+            a,
+            booru_core::AccountScope::Authenticated(1),
+            booru_core::blacklist::ActiveRules::new(one.site.clone(), true, &[]),
+            page(1).size,
+            |_| Ok(one),
+        )
+        .unwrap();
+    assert!(session.generation() > before);
+}

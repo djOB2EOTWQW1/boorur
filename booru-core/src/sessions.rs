@@ -1,0 +1,214 @@
+//! Application-owned tabs. A draft can exist without a provider or media workers.
+
+use std::{
+    num::NonZeroU32,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use tokio::sync::watch;
+
+use crate::{
+    AutocompleteState, FilteredPage, FilteredPageSummary, FilteredSearchError, HiddenSelection,
+    ProviderError, SearchQuery, SiteId, SiteSession, ThumbnailCard,
+    blacklist::ActiveRules,
+    visibility::{Feed, VisiblePost},
+};
+
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SessionId(u64);
+
+impl SessionId {
+    pub(crate) fn new() -> Self {
+        Self(
+            NEXT_SESSION
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                .expect("session identifiers exhausted"),
+        )
+    }
+}
+
+/// A process-local identity supplied by the caller. Authenticated identities
+/// use an opaque number and never contain account credentials.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum AccountScope {
+    Anonymous,
+    Authenticated(u64),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionDraft {
+    pub site: SiteId,
+    pub query: SearchQuery,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("unknown session")]
+    Unknown,
+    #[error("site does not match the session")]
+    WrongSite,
+    #[error("invalidate the previous account before activating this session")]
+    AccountChanged,
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
+}
+
+pub(crate) struct Tab {
+    pub draft: SessionDraft,
+    pub generation: u64,
+    pub session: Option<TabSession>,
+}
+
+impl Tab {
+    pub fn invalidate(&mut self) {
+        if let Some(session) = self.session.take() {
+            self.draft.query = session.site.filtered_query().clone();
+            self.generation = self
+                .generation
+                .checked_add(1)
+                .expect("session generations exhausted");
+        }
+    }
+}
+
+/// A live tab exposes the filtered API only. Its permissions cannot be used in a different tab.
+pub struct TabSession {
+    pub(crate) site: SiteSession,
+    pub(crate) account: AccountScope,
+    generation: u64,
+    foreground: bool,
+    focus: Option<VisiblePost>,
+    focus_revocation: watch::Sender<()>,
+}
+
+impl TabSession {
+    pub(crate) fn new(site: SiteSession, account: AccountScope, generation: u64) -> Self {
+        Self {
+            site,
+            account,
+            generation,
+            foreground: true,
+            focus: None,
+            focus_revocation: watch::channel(()).0,
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn feed(&self) -> &Feed {
+        self.site
+            .filtered()
+            .expect("a tab always has a filtered feed")
+    }
+
+    pub fn start_filtered(
+        &mut self,
+        query: SearchQuery,
+        rules: ActiveRules,
+        size: NonZeroU32,
+        reset_temporary: bool,
+    ) -> Result<(), FilteredSearchError> {
+        self.site
+            .start_filtered(query, rules, size, reset_temporary)?;
+        self.clear_focus();
+        Ok(())
+    }
+
+    pub fn request_filtered(
+        &mut self,
+    ) -> Option<impl Future<Output = FilteredPage> + Send + use<>> {
+        self.site.request_filtered()
+    }
+
+    pub fn finish_filtered(
+        &mut self,
+        page: FilteredPage,
+    ) -> Result<FilteredPageSummary, FilteredSearchError> {
+        self.site.finish_filtered(page)
+    }
+
+    pub fn reveal_filtered(&mut self, temporary: bool) {
+        self.site.reveal_filtered(temporary);
+    }
+
+    pub fn replace_filtered_rules(&mut self, rules: ActiveRules) -> bool {
+        self.site.replace_filtered_rules(rules)
+    }
+
+    pub fn set_input(&mut self, prefix: &str, limit: Option<NonZeroU32>) {
+        self.site.set_input(prefix, limit);
+    }
+
+    pub fn suggestions(&self) -> watch::Receiver<AutocompleteState> {
+        self.site.suggestions()
+    }
+
+    pub fn thumbnails(&self) -> watch::Receiver<Vec<ThumbnailCard>> {
+        self.site.thumbnails()
+    }
+
+    pub fn set_filtered_visible(&mut self, posts: &[VisiblePost]) -> Result<(), HiddenSelection> {
+        if !self.foreground && !posts.is_empty() {
+            return Err(HiddenSelection);
+        }
+        self.site.set_filtered_visible(posts)
+    }
+
+    pub fn set_focus(&mut self, selection: Option<&VisiblePost>) -> Result<(), HiddenSelection> {
+        if let Some(selection) = selection {
+            self.feed().resolve(selection).ok_or(HiddenSelection)?;
+            if self
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.same_permission(selection))
+            {
+                return Ok(());
+            }
+        }
+        self.clear_focus();
+        self.focus = selection.cloned();
+        Ok(())
+    }
+
+    fn clear_focus(&mut self) {
+        self.focus = None;
+        self.focus_revocation.send_replace(());
+    }
+
+    pub(crate) fn focus_lease(
+        &self,
+        selection: &VisiblePost,
+    ) -> Result<watch::Receiver<()>, HiddenSelection> {
+        if self.foreground
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.same_permission(selection))
+        {
+            Ok(self.focus_revocation.subscribe())
+        } else {
+            Err(HiddenSelection)
+        }
+    }
+
+    pub(crate) fn background(&mut self) {
+        self.foreground = false;
+        self.focus_revocation.send_replace(());
+        self.site
+            .set_filtered_visible(&[])
+            .expect("a tab always has a filtered feed");
+    }
+
+    pub(crate) fn foreground(&mut self) {
+        self.foreground = true;
+    }
+
+    pub(crate) fn set_generation(&mut self, generation: u64) {
+        self.generation = generation;
+        self.clear_focus();
+    }
+}

@@ -1,11 +1,14 @@
-//! Application entry points for a client with one active site/account and a shared download queue.
+//! Application entry points for isolated site sessions and a shared download queue.
 
 use crate::{
-    PostPage,
+    AccountScope, PostPage, RatingSelection, SessionDraft, SessionError, SessionId, SiteId,
+    TabSession,
     blacklist::ActiveRules,
+    sessions::Tab,
     visibility::{Feed, VisiblePost},
 };
 use std::{
+    collections::HashMap,
     num::NonZeroU32,
     sync::{Arc, Weak},
 };
@@ -49,13 +52,15 @@ struct FilteredSearch {
     feed: Feed,
     page: Option<PageRequest>,
     pending: Weak<()>,
+    lifetime: watch::Sender<()>,
+    size: NonZeroU32,
     viewport: Vec<VisiblePost>,
 }
 
 /// One provider result awaiting application to the search that requested it.
 pub struct FilteredPage {
     request: Arc<()>,
-    result: Result<PostPage, ProviderError>,
+    result: Option<Result<PostPage, ProviderError>>,
 }
 
 #[derive(Debug)]
@@ -83,6 +88,39 @@ pub struct HiddenSelection;
 pub type FilteredSample = Option<Result<Vec<u8>, crate::ThumbnailError>>;
 
 impl SiteSession {
+    fn new(
+        provider: Arc<dyn Provider>,
+        source: Arc<dyn ThumbnailSource>,
+        cache: Arc<dyn ThumbnailCache>,
+    ) -> Self {
+        Self {
+            autocomplete: AutocompleteSession::new(provider.clone()),
+            provider,
+            filtered: None,
+            thumbnails: ThumbnailSession::new(source, cache),
+        }
+    }
+
+    pub(crate) fn filtered_query(&self) -> &SearchQuery {
+        &self
+            .filtered
+            .as_ref()
+            .expect("a tab always has a filtered feed")
+            .query
+    }
+
+    fn reset_ratings(&mut self, ratings: RatingSelection) {
+        let state = self
+            .filtered
+            .as_ref()
+            .expect("a tab always has a filtered feed");
+        let mut query = state.query.clone();
+        query.ratings = ratings;
+        self.start_filtered(query, state.feed.rules().clone(), state.size, true)
+            .expect("current rules belong to the same site");
+        self.autocomplete = AutocompleteSession::new(self.provider.clone());
+    }
+
     /// Begin an opt-in filtered search. Pass resolved site ratings in the query.
     /// The caller can retain temporary show across searches when configured.
     pub fn start_filtered(
@@ -106,6 +144,8 @@ impl SiteSession {
                 size,
             }),
             pending: Weak::new(),
+            lifetime: watch::channel(()).0,
+            size,
             viewport: Vec::new(),
         });
         self.thumbnails.set_visible(&[]);
@@ -129,8 +169,13 @@ impl SiteSession {
         state.pending = Arc::downgrade(&request);
         let provider = Arc::clone(&self.provider);
         let query = state.query.clone();
+        let mut lifetime = state.lifetime.subscribe();
         Some(async move {
-            let result = search_posts(provider.as_ref(), &query, page).await;
+            let result = tokio::select! {
+                biased;
+                _ = lifetime.changed() => None,
+                result = search_posts(provider.as_ref(), &query, page) => Some(result),
+            };
             FilteredPage { request, result }
         })
     }
@@ -148,7 +193,7 @@ impl SiteSession {
         }
         state.pending = Weak::new();
         let mut page = state.page.ok_or(FilteredSearchError::StalePage)?;
-        let result = response.result?;
+        let result = response.result.ok_or(FilteredSearchError::StalePage)??;
         state.page = if result.has_next {
             page.number.checked_add(1).map(|number| {
                 page.number = number;
@@ -246,7 +291,7 @@ impl SiteSession {
     }
 }
 
-/// Owns the current site session and a queue which survives site and account changes.
+/// Owns site sessions and a queue which survives site and account changes.
 /// Create in-memory or disk-backed adapters before construction. Submit work on a Tokio runtime.
 pub struct AppFacade {
     thumbnail_source: Arc<dyn ThumbnailSource>,
@@ -255,6 +300,7 @@ pub struct AppFacade {
     store: Arc<dyn QueueDownloadStore>,
     queue: DownloadQueue,
     site: Option<SiteSession>,
+    tabs: HashMap<SessionId, Tab>,
 }
 
 impl AppFacade {
@@ -272,17 +318,192 @@ impl AppFacade {
             store,
             queue,
             site: None,
+            tabs: HashMap::new(),
         }
     }
 
     /// Replace the current input and viewport, including when switching accounts on one site.
     pub fn open_site(&mut self, provider: Arc<dyn Provider>) -> &mut SiteSession {
-        self.site.insert(SiteSession {
-            autocomplete: AutocompleteSession::new(provider.clone()),
+        self.site.insert(SiteSession::new(
             provider,
-            filtered: None,
-            thumbnails: ThumbnailSession::new(self.thumbnail_source.clone(), self.cache.clone()),
+            self.thumbnail_source.clone(),
+            self.cache.clone(),
+        ))
+    }
+
+    /// Keep a background tab without constructing its provider or touching storage.
+    pub fn create_session(&mut self, site: SiteId, query: SearchQuery) -> SessionId {
+        let id = SessionId::new();
+        self.tabs.insert(
+            id,
+            Tab {
+                draft: SessionDraft { site, query },
+                generation: 1,
+                session: None,
+            },
+        );
+        id
+    }
+
+    pub fn session_draft(&self, id: SessionId) -> Option<SessionDraft> {
+        let tab = self.tabs.get(&id)?;
+        Some(SessionDraft {
+            site: tab.draft.site.clone(),
+            query: tab.session.as_ref().map_or_else(
+                || tab.draft.query.clone(),
+                |session| session.site.filtered_query().clone(),
+            ),
         })
+    }
+
+    /// Activate a draft without starting its first page. The caller constructs the provider
+    /// on demand and supplies the resolved ratings in the draft and the site's active rules.
+    /// Calling this for an existing tab resumes its viewport without reopening its provider.
+    pub fn activate_session(
+        &mut self,
+        id: SessionId,
+        account: AccountScope,
+        rules: ActiveRules,
+        size: NonZeroU32,
+        provider: impl FnOnce(&SiteId) -> Result<Arc<dyn Provider>, ProviderError>,
+    ) -> Result<&mut TabSession, SessionError> {
+        let tab = self.tabs.get_mut(&id).ok_or(SessionError::Unknown)?;
+        if rules.site() != &tab.draft.site {
+            return Err(SessionError::WrongSite);
+        }
+        if tab.session.is_none() {
+            let provider = provider(&tab.draft.site)?;
+            if provider.site_id() != &tab.draft.site {
+                return Err(SessionError::WrongSite);
+            }
+            let mut site =
+                SiteSession::new(provider, self.thumbnail_source.clone(), self.cache.clone());
+            site.start_filtered(tab.draft.query.clone(), rules, size, true)
+                .expect("provider and rules belong to the tab site");
+            tab.session = Some(TabSession::new(site, account, tab.generation));
+        }
+        let session = tab.session.as_mut().expect("tab has been activated");
+        if session.account != account {
+            return Err(SessionError::AccountChanged);
+        }
+        session.foreground();
+        Ok(session)
+    }
+
+    pub fn session(&mut self, id: SessionId) -> Option<&mut TabSession> {
+        self.tabs.get_mut(&id)?.session.as_mut()
+    }
+
+    pub fn background_session(&mut self, id: SessionId) -> bool {
+        if let Some(session) = self.session(id) {
+            session.background();
+            return true;
+        }
+        false
+    }
+
+    pub fn close_session(&mut self, id: SessionId) -> bool {
+        self.tabs.remove(&id).is_some()
+    }
+
+    /// Apply a resolved rating policy to all tabs of this site before any new page is published.
+    pub fn set_site_ratings(&mut self, site: &SiteId, ratings: RatingSelection) -> usize {
+        let mut changed = 0;
+        for tab in self.tabs.values_mut().filter(|tab| &tab.draft.site == site) {
+            let current = tab
+                .session
+                .as_ref()
+                .map_or(&tab.draft.query.ratings, |session| {
+                    &session.site.filtered_query().ratings
+                });
+            if current == &ratings {
+                continue;
+            }
+            tab.draft.query.ratings = ratings.clone();
+            if let Some(session) = &mut tab.session {
+                tab.generation = tab
+                    .generation
+                    .checked_add(1)
+                    .expect("session generations exhausted");
+                session.site.reset_ratings(ratings.clone());
+                session.set_generation(tab.generation);
+            }
+            changed += 1;
+        }
+        changed
+    }
+
+    /// Return the affected tabs to drafts before opening a replacement account.
+    pub fn invalidate_account(&mut self, site: &SiteId, account: AccountScope) -> usize {
+        let mut changed = 0;
+        for tab in self.tabs.values_mut().filter(|tab| &tab.draft.site == site) {
+            if tab
+                .session
+                .as_ref()
+                .is_some_and(|session| session.account == account)
+            {
+                tab.invalidate();
+                changed += 1;
+            }
+        }
+        changed
+    }
+
+    fn tab_selection(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+    ) -> Result<(&TabSession, SelectedPost), HiddenSelection> {
+        let session = self
+            .tabs
+            .get(&id)
+            .and_then(|tab| tab.session.as_ref())
+            .ok_or(HiddenSelection)?;
+        let post = session
+            .feed()
+            .resolve(selection)
+            .cloned()
+            .ok_or(HiddenSelection)?;
+        Ok((session, SelectedPost(post)))
+    }
+
+    pub fn session_enqueue(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+    ) -> Result<JobId, HiddenSelection> {
+        let (_, post) = self.tab_selection(id, selection)?;
+        Ok(self.enqueue(&post))
+    }
+
+    pub fn session_download(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+    ) -> Result<
+        impl Future<Output = Result<DownloadedPost, DownloadError>> + Send + use<>,
+        HiddenSelection,
+    > {
+        let (_, post) = self.tab_selection(id, selection)?;
+        Ok(self.download(&post))
+    }
+
+    pub fn session_sample(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+    ) -> Result<Option<impl Future<Output = FilteredSample> + Send + use<>>, HiddenSelection> {
+        let (session, post) = self.tab_selection(id, selection)?;
+        let mut focus = session.focus_lease(selection)?;
+        let mut revoked = selection.revoked();
+        Ok(self.sample(&post).map(|sample| async move {
+            tokio::select! {
+                biased;
+                _ = focus.changed() => None,
+                _ = revoked.changed() => None,
+                result = sample => Some(result),
+            }
+        }))
     }
 
     pub fn site(&mut self) -> Option<&mut SiteSession> {
