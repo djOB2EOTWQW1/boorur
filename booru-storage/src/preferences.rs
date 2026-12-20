@@ -3,8 +3,12 @@ use crate::{AppConfig, AppPaths, ConfigError, config::StoredRating};
 use booru_core::{Rating, RatingSelection, SiteId};
 use serde::de::{Error as _, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{collections::BTreeMap, fmt, fs, io};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, fs, io,
+};
 use thiserror::Error;
+use tokio::sync::watch;
 
 const VERSION: u64 = 1;
 
@@ -19,6 +23,10 @@ pub enum PreferenceError {
     Format(#[from] serde_json::Error),
     #[error("unsupported GUI preferences version {0}")]
     UnsupportedVersion(u64),
+    #[error("preferences changed, reload before editing")]
+    Conflict,
+    #[error("preferences revision exhausted")]
+    RevisionExhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +97,23 @@ impl Default for GuiPreferences {
     }
 }
 
+impl GuiPreferences {
+    /// None restores inheritance. Some(empty) blocks all ratings on this site.
+    pub fn set_ratings(&mut self, site: &SiteId, selected: Option<BTreeSet<Rating>>) {
+        match selected {
+            Some(set) => {
+                self.ratings.insert(
+                    site.as_str().to_owned(),
+                    set.into_iter().map(StoredRating).collect(),
+                );
+            }
+            None => {
+                self.ratings.remove(site.as_str());
+            }
+        }
+    }
+}
+
 mod site_key {
     use super::*;
     pub fn serialize<S: serde::Serializer>(
@@ -151,11 +176,10 @@ struct Header {
     version: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
-    #[serde(rename = "version")]
-    _version: u64,
+    version: u64,
     #[serde(deserialize_with = "preferences_object")]
     preferences: GuiPreferences,
 }
@@ -187,8 +211,11 @@ fn read_gui(paths: &AppPaths) -> Result<GuiPreferences, PreferenceError> {
     Ok(serde_json::from_slice::<Document>(&bytes)?.preferences)
 }
 
+/// Share one store across windows. Revisions identify snapshots within this
+/// process only. The on-disk schema version is independent of the revision.
 pub struct PreferenceStore {
-    current: PreferenceSnapshot,
+    paths: AppPaths,
+    current: watch::Sender<PreferenceSnapshot>,
 }
 
 impl PreferenceStore {
@@ -197,15 +224,54 @@ impl PreferenceStore {
         let inherited = AppConfig::load(paths)?.ratings;
         let preferences = read_gui(paths)?;
         Ok(Self {
-            current: PreferenceSnapshot {
+            paths: paths.clone(),
+            current: watch::Sender::new(PreferenceSnapshot {
                 revision: 0,
                 preferences,
                 inherited,
-            },
+            }),
         })
     }
 
     pub fn snapshot(&self) -> PreferenceSnapshot {
-        self.current.clone()
+        self.current.borrow().clone()
+    }
+
+    /// Clone the value and drop the watch borrow before applying an edit.
+    pub fn subscribe(&self) -> watch::Receiver<PreferenceSnapshot> {
+        self.current.subscribe()
+    }
+
+    /// Apply a typed edit under exclusive access. Recheck both input files
+    /// before writing, without claiming to lock out other processes.
+    pub fn apply(
+        &mut self,
+        expected_revision: u64,
+        edit: impl FnOnce(&mut GuiPreferences),
+    ) -> Result<PreferenceSnapshot, PreferenceError> {
+        let mut next = self.snapshot();
+        if expected_revision != next.revision {
+            return Err(PreferenceError::Conflict);
+        }
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or(PreferenceError::RevisionExhausted)?;
+        edit(&mut next.preferences);
+        let document = Document {
+            version: VERSION,
+            preferences: next.preferences.clone(),
+        };
+        let mut bytes = serde_json::to_vec_pretty(&document)?;
+        bytes.push(b'\n');
+
+        let inherited = AppConfig::load(&self.paths)?.ratings;
+        let saved = read_gui(&self.paths)?;
+        if inherited != next.inherited || saved != self.current.borrow().preferences {
+            return Err(PreferenceError::Conflict);
+        }
+        crate::config::replace_settings(&self.paths, &self.paths.gui_file(), &bytes)?;
+        self.current.send_replace(next.clone());
+        Ok(next)
     }
 }

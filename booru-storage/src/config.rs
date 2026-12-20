@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
@@ -53,16 +53,16 @@ impl AppConfig {
         })?;
         bytes.push(b'\n');
 
-        let io_error = |source| ConfigError::Io {
-            path: path.clone(),
-            source,
-        };
-        fs::create_dir_all(paths.config_dir()).map_err(io_error)?;
-        let mut temp = NamedTempFile::new_in(paths.config_dir()).map_err(io_error)?;
-        temp.write_all(&bytes).map_err(io_error)?;
-        temp.persist(&path).map_err(|e| io_error(e.error))?;
-        Ok(())
+        replace_settings(paths, &path, &bytes).map_err(|source| ConfigError::Io { path, source })
     }
+}
+
+pub(crate) fn replace_settings(paths: &AppPaths, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(paths.config_dir())?;
+    let mut temp = NamedTempFile::new_in(paths.config_dir())?;
+    temp.write_all(bytes)?;
+    temp.persist(path).map_err(|err| err.error)?;
+    Ok(())
 }
 
 // Serde's derived struct decoder also accepts positional arrays. Settings are a JSON object.

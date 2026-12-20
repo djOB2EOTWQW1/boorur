@@ -154,3 +154,159 @@ fn malformed_and_future_documents_are_preserved_and_block_startup() {
     ));
     assert_eq!(fs::read_to_string(paths.gui_file()).unwrap(), future);
 }
+
+#[test]
+fn one_edit_persists_only_the_override_and_survives_reopening() {
+    for legacy in [None, Some(r#"{"ratings":[]}"#)] {
+        let (_root, paths) = sandbox();
+        if let Some(old) = legacy {
+            fs::create_dir(paths.config_dir()).unwrap();
+            fs::write(paths.config_file(), old).unwrap();
+            fs::write(paths.window_state_file(), "untouched").unwrap();
+        }
+        let mut store = PreferenceStore::open(&paths).unwrap();
+        let initial = store.snapshot();
+        let danbooru = site("danbooru");
+        let updated = store
+            .apply(initial.revision, |prefs| {
+                prefs.welcome_completed = true;
+                prefs.default_site = danbooru.clone();
+                prefs.theme = Theme::B1;
+                prefs.set_ratings(&danbooru, Some([General, Sensitive].into()));
+            })
+            .unwrap();
+        assert_eq!(updated.revision, 1);
+        assert_eq!(store.snapshot(), updated);
+        let doc: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.gui_file()).unwrap()).unwrap();
+        assert_eq!(doc["version"], 1);
+        assert_eq!(
+            doc["preferences"]["ratings"],
+            serde_json::json!({"danbooru":["general","sensitive"]})
+        );
+        assert_eq!(
+            fs::read_to_string(paths.config_file()).ok().as_deref(),
+            legacy
+        );
+        assert_eq!(
+            fs::read_to_string(paths.window_state_file())
+                .ok()
+                .as_deref(),
+            legacy.map(|_| "untouched")
+        );
+        assert!(!paths.data_dir().exists() && !paths.cache_dir().exists());
+        let mut reopened = PreferenceStore::open(&paths).unwrap();
+        let loaded = reopened.snapshot();
+        assert_eq!(loaded.preferences, updated.preferences);
+        assert_eq!(
+            loaded.ratings(&danbooru, OTHER),
+            RatingSelection::Explicit([General, Sensitive].into())
+        );
+        let gelbooru = site("gelbooru");
+        assert_eq!(
+            loaded.ratings(&gelbooru, OTHER),
+            initial.ratings(&gelbooru, OTHER)
+        );
+        let blocked = reopened
+            .apply(loaded.revision, |p| {
+                p.set_ratings(&danbooru, Some(Default::default()))
+            })
+            .unwrap();
+        assert_eq!(
+            PreferenceStore::open(&paths)
+                .unwrap()
+                .snapshot()
+                .ratings(&danbooru, OTHER),
+            RatingSelection::Explicit(Default::default())
+        );
+        let reset = reopened
+            .apply(blocked.revision, |p| p.set_ratings(&danbooru, None))
+            .unwrap();
+        assert_eq!(
+            reset.ratings(&danbooru, OTHER),
+            initial.ratings(&danbooru, OTHER)
+        );
+    }
+}
+
+#[test]
+fn second_window_cannot_overwrite_a_committed_revision() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let mut listener = store.subscribe();
+    let old = store.snapshot();
+    let saved = store.apply(old.revision, |p| p.theme = Theme::B1).unwrap();
+    assert!(listener.has_changed().unwrap());
+    assert_eq!(*listener.borrow_and_update(), saved);
+    let bytes = fs::read(paths.gui_file()).unwrap();
+    assert!(matches!(
+        store.apply(old.revision, |p| p.welcome_completed = true),
+        Err(PreferenceError::Conflict)
+    ));
+    assert_eq!(fs::read(paths.gui_file()).unwrap(), bytes);
+    assert_eq!(store.snapshot(), saved);
+    assert!(!listener.has_changed().unwrap());
+}
+
+#[test]
+fn external_changes_and_future_versions_are_not_overwritten() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let listener = store.subscribe();
+    let old = store.snapshot();
+    fs::create_dir(paths.config_dir()).unwrap();
+    for document in [
+        r#"{"version":1,"preferences":{"theme":"B1"}}"#,
+        r#"{"version":9}"#,
+        "{",
+    ] {
+        fs::write(paths.gui_file(), document).unwrap();
+        assert!(
+            store
+                .apply(old.revision, |p| p.welcome_completed = true)
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(paths.gui_file()).unwrap(), document);
+    }
+    fs::remove_file(paths.gui_file()).unwrap();
+    fs::write(paths.config_file(), r#"{"ratings":[]}"#).unwrap();
+    assert!(matches!(
+        store.apply(old.revision, |p| p.welcome_completed = true),
+        Err(PreferenceError::Conflict)
+    ));
+    assert!(!paths.gui_file().exists());
+    assert_eq!(store.snapshot(), old);
+    assert!(!listener.has_changed().unwrap());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_write_keeps_previous_file_snapshot_and_revision() {
+    // Limit only the child process. The temporary file can be created but cannot be written.
+    const CHILD: &str = "BOORU_GUI_LIMITED_WRITE";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let paths = AppPaths::new(dir, "unused", "unused");
+        let mut store = PreferenceStore::open(&paths).unwrap();
+        let listener = store.subscribe();
+        let before = store.snapshot();
+        assert!(matches!(
+            store.apply(before.revision, |p| p.welcome_completed = true),
+            Err(PreferenceError::Io(_))
+        ));
+        assert_eq!(store.snapshot(), before);
+        assert!(!listener.has_changed().unwrap());
+        return;
+    }
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    store.apply(0, |p| p.theme = Theme::B1).unwrap();
+    let original = fs::read(paths.gui_file()).unwrap();
+    let output = std::process::Command::new("sh")
+        .args(["-c", r#"trap '' XFSZ && ulimit -f 0 && exec "$1" --exact failed_write_keeps_previous_file_snapshot_and_revision"#,"sh"])
+        .arg(std::env::current_exe().unwrap())
+        .env(CHILD, paths.config_dir())
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(paths.gui_file()).unwrap(), original);
+    assert_eq!(fs::read_dir(paths.config_dir()).unwrap().count(), 1);
+}
