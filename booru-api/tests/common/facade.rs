@@ -70,6 +70,12 @@ pub async fn check_page(
     let posts: Vec<_> = result.posts.iter().map(|p| &p.post().id).collect();
     assert!(posts.iter().all(|id| id.site == site_id));
     assert_eq!(posts.iter().map(|id| id.number).collect::<Vec<_>>(), ids);
+    // The recorded pages have no explicit format, dimensions, size or categories.
+    for selected in &result.posts {
+        let post = selected.post();
+        assert_eq!(post.media, booru_core::MediaMetadata::default());
+        assert!(post.tags.iter().all(|tag| tag.category.is_none()));
+    }
     assert!(result.skipped.is_empty());
     assert!(result.has_next);
     assert!(site.thumbnails().borrow().is_empty());

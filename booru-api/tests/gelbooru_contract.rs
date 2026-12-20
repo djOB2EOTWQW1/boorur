@@ -53,6 +53,13 @@ fn query() -> SearchQuery {
 async fn authenticated_search_and_media() {
     let provider = replay(SEARCH, POSTS);
     let result = search_posts(&provider, &query(), page()).await.unwrap();
+    assert_eq!(result.posts.len(), 2);
+    for (post, count) in result.posts.iter().zip([40, 46]) {
+        assert_eq!(post.tags.len(), count);
+        assert!(post.sample_url().is_some());
+        assert!(post.preview_url().is_some());
+        assert!(post.download_url().is_ok());
+    }
     let first = &result.posts[0];
     assert_eq!(first.rating, Rating::General);
     assert!(first.preview_url().unwrap().contains("/thumbnails/"));

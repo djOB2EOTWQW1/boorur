@@ -224,3 +224,72 @@ async fn facade_accepts_fake_provider_and_filters_its_page() {
     );
     common::facade::check_page(provider, &query, request, &[7]).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn metadata_survives_rating_checks_and_suggestion_cache_across_sites() {
+    use booru_core::{MediaKind, TagCategory};
+    let mut ids = std::collections::HashSet::new();
+    for (site, kind, category) in [
+        ("one", MediaKind::Image, TagCategory::Artist),
+        ("two", MediaKind::Video, TagCategory::Character),
+        (
+            "three",
+            MediaKind::Animation,
+            TagCategory::Other("7".into()),
+        ),
+    ] {
+        let mut provider = FakeProvider::new(SiteId::new(site).unwrap());
+        let query = SearchQuery::new(vec![tag("sky")]);
+        let mut post = Post::new(
+            PostId {
+                site: provider.site_id().clone(),
+                number: 42,
+            },
+            vec![tag("sky"), tag("sky")],
+            Rating::General,
+            None,
+            None,
+        );
+        post.media.kind = Some(kind);
+        post.tags[0].category = Some(category.clone());
+        let mut blocked = post.clone();
+        blocked.id.number = 43;
+        blocked.rating = Rating::Explicit;
+        provider.set_search(
+            query.clone(),
+            page(1, 2),
+            Ok(PostPage {
+                posts: vec![blocked, post],
+                ..Default::default()
+            }),
+        );
+        let result = search_posts(&provider, &query, page(1, 2)).await.unwrap();
+        let [visible] = result.posts.as_slice() else {
+            panic!("expected one visible post")
+        };
+        assert!(ids.insert(visible.id.clone()));
+        assert_eq!(visible.id.number, 42);
+        assert_eq!(visible.media.kind, Some(kind));
+        assert_eq!(visible.media.size_bytes, None);
+        assert_eq!(visible.tags[0].category, Some(category.clone()));
+        assert_eq!(visible.tags[1].category, None);
+        let suggestions = vec![
+            TagSuggestion {
+                name: tag("landscape"),
+                category: Some(category),
+                post_count: Some(0),
+            },
+            TagSuggestion {
+                name: tag("landsc"),
+                category: None,
+                post_count: None,
+            },
+        ];
+        provider.set_suggestions(
+            "landsc",
+            NonZeroU32::new(3).unwrap(),
+            Ok(suggestions.clone()),
+        );
+        common::check_autocomplete(provider, suggestions).await;
+    }
+}
