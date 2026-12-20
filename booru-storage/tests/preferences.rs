@@ -130,6 +130,7 @@ fn malformed_and_future_documents_are_preserved_and_block_startup() {
         r#"{"version":1,"preferences":{"theme":"A2"}}"#,
         r#"{"version":1,"preferences":{"default_site":"a/b"}}"#,
         r#"{"version":1,"preferences":{"unknown":true}}"#,
+        r#"{"version":1,"preferences":{"downloads":[]}}"#,
         r#"{"version":1,"preferences":{"ratings":null}}"#,
         r#"{"version":1,"preferences":{"ratings":{"danbooru":null}}}"#,
         r#"{"version":1,"preferences":{"ratings":{"a b":[]}}}"#,

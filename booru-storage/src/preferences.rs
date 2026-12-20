@@ -139,6 +139,10 @@ impl Default for DownloadPreferences {
 }
 
 impl DownloadPreferences {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
     pub fn new(
         directory: Option<PathBuf>,
         quality: DownloadQuality,
@@ -211,6 +215,10 @@ pub struct GuiPreferences {
     pub unload_minutes: Option<std::num::NonZeroU32>,
     pub unload_memory_bytes: Option<std::num::NonZeroU64>,
     pub welcome_completed: bool,
+    #[serde(
+        deserialize_with = "settings_object",
+        skip_serializing_if = "DownloadPreferences::is_default"
+    )]
     pub downloads: DownloadPreferences,
     #[serde(deserialize_with = "read_ratings")]
     ratings: BTreeMap<String, Vec<StoredRating>>,
@@ -347,23 +355,27 @@ struct Header {
 #[serde(deny_unknown_fields)]
 struct Document {
     version: u64,
-    #[serde(deserialize_with = "preferences_object")]
+    #[serde(deserialize_with = "settings_object")]
     preferences: GuiPreferences,
 }
 
 // Reject positional arrays even when every field has a default.
-fn preferences_object<'de, D: Deserializer<'de>>(d: D) -> Result<GuiPreferences, D::Error> {
-    struct Object;
-    impl<'de> Visitor<'de> for Object {
-        type Value = GuiPreferences;
+fn settings_object<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("a GUI preferences object")
         }
-        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
-            GuiPreferences::deserialize(MapAccessDeserializer::new(map))
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
         }
     }
-    d.deserialize_map(Object)
+    d.deserialize_map(Object(std::marker::PhantomData))
 }
 
 fn read_gui(paths: &AppPaths) -> Result<GuiPreferences, PreferenceError> {
