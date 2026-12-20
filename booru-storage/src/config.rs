@@ -109,8 +109,8 @@ fn present_ratings<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<StoredR
     Vec::deserialize(d).map(Some)
 }
 
-#[derive(Serialize, Deserialize)]
-struct StoredRating(#[serde(with = "RatingName")] Rating);
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StoredRating(#[serde(with = "RatingName")] pub(crate) Rating);
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "Rating", rename_all = "lowercase")]

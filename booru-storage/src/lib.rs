@@ -20,3 +20,9 @@ pub use paths::{AppPaths, ProjectDirsUnavailable};
 
 mod thumbnails;
 pub use thumbnails::DiskThumbnailCache;
+
+mod preferences;
+pub use preferences::{
+    Density, GuiPreferences, HistoryPolicy, Language, PreferenceError, PreferenceSnapshot,
+    PreferenceStore, Startup, Theme,
+};
