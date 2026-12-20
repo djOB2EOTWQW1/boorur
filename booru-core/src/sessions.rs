@@ -2,10 +2,14 @@
 
 use std::{
     num::NonZeroU32,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
 use crate::{
     AutocompleteState, FilteredPage, FilteredPageSummary, FilteredSearchError, HiddenSelection,
@@ -35,6 +39,41 @@ impl SessionId {
 pub enum AccountScope {
     Anonymous,
     Authenticated(u64),
+}
+
+#[derive(Default)]
+pub(crate) struct Cooldown(Mutex<Option<(Instant, Duration)>>);
+
+impl Cooldown {
+    fn remaining(value: Option<(Instant, Duration)>) -> Duration {
+        value.map_or(Duration::ZERO, |(start, duration)| {
+            duration.saturating_sub(start.elapsed())
+        })
+    }
+
+    pub fn blocked(&self) -> Option<ProviderError> {
+        let delay = Self::remaining(*self.0.lock().unwrap());
+        (!delay.is_zero()).then_some(ProviderError::RateLimited {
+            retry_after: Some(delay),
+        })
+    }
+
+    pub fn observe(&self, error: &ProviderError) {
+        let delay = match error {
+            ProviderError::RateLimited {
+                retry_after: Some(delay),
+            }
+            | ProviderError::Http {
+                retry_after: Some(delay),
+                ..
+            } => *delay,
+            _ => return,
+        };
+        let mut value = self.0.lock().unwrap();
+        if delay > Self::remaining(*value) {
+            *value = Some((Instant::now(), delay));
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

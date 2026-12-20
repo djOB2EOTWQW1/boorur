@@ -598,3 +598,288 @@ async fn rating_reset_and_account_invalidation_retire_old_generations() {
         .unwrap();
     assert!(session.generation() > before);
 }
+
+struct ControlledCatalog {
+    site: SiteId,
+    searches: mpsc::UnboundedSender<Request<Result<PostPage, ProviderError>>>,
+    suggestions: mpsc::UnboundedSender<Request<Result<Vec<TagSuggestion>, ProviderError>>>,
+}
+
+#[async_trait]
+impl Provider for ControlledCatalog {
+    fn site_id(&self) -> &SiteId {
+        &self.site
+    }
+
+    async fn search(&self, query: &SearchQuery, _: PageRequest) -> Result<PostPage, ProviderError> {
+        let (reply, result) = oneshot::channel();
+        self.searches
+            .send((query.tags[0].as_str().to_owned(), reply))
+            .unwrap();
+        result.await.unwrap()
+    }
+
+    async fn suggest_tags(
+        &self,
+        prefix: &str,
+        _: NonZeroU32,
+    ) -> Result<Vec<TagSuggestion>, ProviderError> {
+        let (reply, result) = oneshot::channel();
+        self.suggestions.send((prefix.to_owned(), reply)).unwrap();
+        result.await.unwrap()
+    }
+}
+
+fn activate_tab(
+    app: &mut AppFacade,
+    provider: Arc<dyn Provider>,
+    account: booru_core::AccountScope,
+) -> booru_core::SessionId {
+    let site = provider.site_id().clone();
+    let draft = app.create_session(
+        site.clone(),
+        SearchQuery::new(vec![Tag::new("tab").unwrap()]),
+    );
+    app.activate_session(
+        draft,
+        account,
+        booru_core::blacklist::ActiveRules::new(site, true, &[]),
+        page(1).size,
+        |_| Ok(provider),
+    )
+    .unwrap();
+    draft
+}
+
+#[tokio::test(start_paused = true)]
+async fn shared_cooldown_does_not_share_results_or_cross_accounts() {
+    use booru_core::AccountScope::{Anonymous, Authenticated};
+    let Client { mut app, .. } = client();
+    let (searches, mut search_requests) = mpsc::unbounded_channel();
+    let (suggestions, mut suggestion_requests) = mpsc::unbounded_channel();
+    let provider = Arc::new(ControlledCatalog {
+        site: SiteId::new("one").unwrap(),
+        searches: searches.clone(),
+        suggestions: suggestions.clone(),
+    });
+    let other_site = Arc::new(ControlledCatalog {
+        site: SiteId::new("two").unwrap(),
+        searches,
+        suggestions,
+    });
+    let a = activate_tab(&mut app, provider.clone(), Anonymous);
+    let b = activate_tab(&mut app, provider.clone(), Anonymous);
+    let another_account = activate_tab(&mut app, provider, Authenticated(1));
+    let another_site = activate_tab(&mut app, other_site, Anonymous);
+
+    let session = app.session(a).unwrap();
+    let mut updates = session.suggestions();
+    session.set_input("cat", None);
+    requested(&mut suggestion_requests, "cat")
+        .await
+        .send(Ok(vec![TagSuggestion {
+            name: Tag::new("cat").unwrap(),
+            category: None,
+            post_count: Some(1),
+        }]))
+        .unwrap();
+    updates
+        .wait_for(
+            |state| matches!(state, AutocompleteState::Ready(Ok(values)) if !values.is_empty()),
+        )
+        .await
+        .unwrap();
+
+    let page = app.session(a).unwrap().request_filtered().unwrap();
+    let request = tokio::spawn(page);
+    let delay = Duration::from_secs(8);
+    requested(&mut search_requests, "tab")
+        .await
+        .send(Err(ProviderError::RateLimited {
+            retry_after: Some(delay),
+        }))
+        .unwrap();
+    assert!(
+        app.session(a)
+            .unwrap()
+            .finish_filtered(request.await.unwrap())
+            .is_err()
+    );
+
+    let session = app.session(b).unwrap();
+    session.set_input("cat", None);
+    assert!(matches!(
+        &*session.suggestions().borrow(),
+        AutocompleteState::Ready(Err(ProviderError::RateLimited { .. }))
+    ));
+    let blocked = session.request_filtered().unwrap().await;
+    assert!(matches!(
+        session.finish_filtered(blocked),
+        Err(booru_core::FilteredSearchError::Provider(
+            ProviderError::RateLimited { .. }
+        ))
+    ));
+    assert!(search_requests.try_recv().is_err());
+    assert!(suggestion_requests.try_recv().is_err());
+
+    let session = app.session(a).unwrap();
+    session.set_input("cat", None);
+    assert!(
+        matches!(&*session.suggestions().borrow(), AutocompleteState::Ready(Ok(values)) if values.len() == 1)
+    );
+
+    for id in [another_account, another_site] {
+        let session = app.session(id).unwrap();
+        let request = tokio::spawn(session.request_filtered().unwrap());
+        requested(&mut search_requests, "tab")
+            .await
+            .send(Ok(PostPage::default()))
+            .unwrap();
+        session.finish_filtered(request.await.unwrap()).unwrap();
+    }
+
+    tokio::time::advance(delay).await;
+    let session = app.session(b).unwrap();
+    session.set_input("cat", None);
+    requested(&mut suggestion_requests, "cat")
+        .await
+        .send(Err(ProviderError::Http {
+            status: 503,
+            retry_after: Some(delay),
+        }))
+        .unwrap();
+    let mut suggestions = session.suggestions();
+    suggestions
+        .wait_for(|value| matches!(value, AutocompleteState::Ready(Err(_))))
+        .await
+        .unwrap();
+    let session = app.session(a).unwrap();
+    let blocked = session.request_filtered().unwrap().await;
+    assert!(matches!(
+        session.finish_filtered(blocked),
+        Err(booru_core::FilteredSearchError::Provider(
+            ProviderError::RateLimited { .. }
+        ))
+    ));
+    assert!(search_requests.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn previews_share_four_slots_with_sample_and_queue_has_two_independent_slots() {
+    let Client {
+        mut app,
+        mut previews,
+        mut originals,
+    } = client();
+    let (searches, mut requests) = mpsc::unbounded_channel();
+    let (suggestions, _) = mpsc::unbounded_channel();
+    let provider = Arc::new(ControlledCatalog {
+        site: SiteId::new("one").unwrap(),
+        searches,
+        suggestions,
+    });
+    let (posts, _) = Catalog::new("one");
+    let a = activate_tab(
+        &mut app,
+        provider.clone(),
+        booru_core::AccountScope::Anonymous,
+    );
+    let b = activate_tab(&mut app, provider, booru_core::AccountScope::Anonymous);
+    for (id, numbers) in [(a, 1..4), (b, 4..7)] {
+        let session = app.session(id).unwrap();
+        let request = tokio::spawn(session.request_filtered().unwrap());
+        requested(&mut requests, "tab")
+            .await
+            .send(Ok(PostPage {
+                posts: numbers.map(|n| posts.post(n, Rating::Safe, true)).collect(),
+                ..Default::default()
+            }))
+            .unwrap();
+        session.finish_filtered(request.await.unwrap()).unwrap();
+    }
+
+    let a_posts: Vec<_> = app.session(a).unwrap().feed().visible().collect();
+    let b_posts: Vec<_> = app.session(b).unwrap().feed().visible().collect();
+    app.session(a)
+        .unwrap()
+        .set_focus(Some(&a_posts[0]))
+        .unwrap();
+    let sample = tokio::spawn(app.session_sample(a, &a_posts[0]).unwrap().unwrap());
+    let mut sample_reply = requested(&mut previews, "one/sample/1").await;
+    app.session(a)
+        .unwrap()
+        .set_filtered_visible(&a_posts)
+        .unwrap();
+    let mut a_replies = Vec::new();
+    for number in 1..4 {
+        a_replies.push(requested(&mut previews, &format!("one/preview/{number}")).await);
+    }
+    app.session(b)
+        .unwrap()
+        .set_filtered_visible(&b_posts)
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(10), previews.recv())
+            .await
+            .is_err()
+    );
+
+    let jobs: Vec<_> = b_posts
+        .iter()
+        .map(|post| app.session_enqueue(b, post).unwrap())
+        .collect();
+    let mut queue = app.downloads();
+    let mut original_replies = Vec::new();
+    for _ in 0..2 {
+        original_replies.push(timeout(WAIT, originals.recv()).await.unwrap().unwrap().1);
+    }
+    assert!(
+        timeout(Duration::from_millis(10), originals.recv())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        queue
+            .borrow()
+            .iter()
+            .filter(|job| matches!(job.state, DownloadState::Running))
+            .count(),
+        2
+    );
+
+    let a_updates = app.session(a).unwrap().thumbnails();
+    assert!(app.background_session(a));
+    assert!(a_updates.borrow().is_empty());
+    assert!(app.session_sample(a, &a_posts[0]).is_err());
+    timeout(WAIT, sample_reply.closed()).await.unwrap();
+    assert!(sample.await.unwrap().is_none());
+    for reply in &mut a_replies {
+        timeout(WAIT, reply.closed()).await.unwrap();
+    }
+    for number in 4..7 {
+        requested(&mut previews, &format!("one/preview/{number}"))
+            .await
+            .send(vec![1])
+            .unwrap();
+    }
+
+    assert!(app.close_session(b));
+    original_replies.pop().unwrap().send(vec![1]).unwrap();
+    requested(&mut originals, "one/original/6")
+        .await
+        .send(vec![1])
+        .unwrap();
+    original_replies.pop().unwrap().send(vec![1]).unwrap();
+    timeout(
+        WAIT,
+        queue.wait_for(|all| {
+            all.len() == jobs.len()
+                && all
+                    .iter()
+                    .all(|job| matches!(job.state, DownloadState::Succeeded))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}

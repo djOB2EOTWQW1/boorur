@@ -4,13 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
 use crate::{Post, PostId};
 
 pub const MAX_THUMBNAIL_BYTES: usize = 8 * 1024 * 1024;
-const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
+pub(crate) const DEFAULT_CONCURRENCY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -128,6 +128,7 @@ struct Loader {
     source: Arc<dyn ThumbnailSource>,
     cache: Arc<dyn ThumbnailCache>,
     limit: NonZeroUsize,
+    budget: Option<Arc<Semaphore>>,
     queue: Mutex<Queue>,
     changed: Notify,
 }
@@ -148,11 +149,21 @@ impl ThumbnailSession {
         cache: Arc<dyn ThumbnailCache>,
         limit: NonZeroUsize,
     ) -> Self {
+        Self::with_budget(source, cache, limit, None)
+    }
+
+    pub(crate) fn with_budget(
+        source: Arc<dyn ThumbnailSource>,
+        cache: Arc<dyn ThumbnailCache>,
+        limit: NonZeroUsize,
+        budget: Option<Arc<Semaphore>>,
+    ) -> Self {
         Self {
             loader: Arc::new(Loader {
                 source,
                 cache,
                 limit,
+                budget,
                 queue: Mutex::new(Queue {
                     view: watch::Sender::new(Vec::new()),
                     running: HashMap::new(),
@@ -234,6 +245,7 @@ impl Drop for ThumbnailSession {
     fn drop(&mut self) {
         let mut queue = self.loader.queue.lock().unwrap();
         queue.closed = true;
+        queue.view.send_replace(Vec::new());
         for (_, running) in queue.running.drain() {
             running.cancel();
         }
@@ -285,6 +297,13 @@ impl Loader {
     }
 
     async fn run(self: Arc<Self>, request: ThumbnailRequest) {
+        let _slot = match &self.budget {
+            Some(budget) => Some(budget.acquire().await.expect("preview budget stays open")),
+            None => None,
+        };
+        if !request.is_current() {
+            return;
+        }
         let mut errors = Vec::new();
         if let Some(state) = self.load(&request, &mut errors).await {
             let mut queue = self.queue.lock().unwrap();

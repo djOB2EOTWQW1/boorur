@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
-use crate::{Provider, ProviderError, Tag, TagSuggestion};
+use crate::{Provider, ProviderError, Tag, TagSuggestion, sessions::Cooldown};
 
 const DEFAULT_LIMIT: NonZeroU32 = NonZeroU32::new(10).unwrap();
 const MAX_LIMIT: NonZeroU32 = NonZeroU32::new(20).unwrap();
@@ -39,7 +39,8 @@ struct State {
     timer: Option<JoinHandle<()>>,
     requests: HashMap<Key, JoinHandle<()>>,
     cache: VecDeque<Entry>, // Least recently used first.
-    cooldown: Option<(Instant, Duration)>,
+    cooldown: Arc<Cooldown>,
+    closed: bool,
 }
 
 impl State {
@@ -71,20 +72,10 @@ impl State {
         Some(suggestions)
     }
 
-    fn remaining_cooldown(&self) -> Duration {
-        self.cooldown.map_or(Duration::ZERO, |(start, duration)| {
-            duration.saturating_sub(start.elapsed())
-        })
-    }
-
-    fn blocked(&self) -> Option<ProviderError> {
-        let remaining = self.remaining_cooldown();
-        (!remaining.is_zero()).then_some(ProviderError::RateLimited {
-            retry_after: Some(remaining),
-        })
-    }
-
     fn finish(&mut self, key: Key, result: Result<Vec<TagSuggestion>, ProviderError>) {
+        if self.closed {
+            return;
+        }
         self.requests.remove(&key);
         match &result {
             Ok(suggestions) => {
@@ -98,14 +89,7 @@ impl State {
                     received: Instant::now(),
                 });
             }
-            Err(ProviderError::RateLimited {
-                retry_after: Some(delay),
-            }) => {
-                if *delay > self.remaining_cooldown() {
-                    self.cooldown = Some((Instant::now(), *delay));
-                }
-            }
-            Err(_) => {}
+            Err(error) => self.cooldown.observe(error),
         }
         if self.current.as_ref() == Some(&key) {
             self.publish(result);
@@ -122,6 +106,10 @@ pub struct AutocompleteSession {
 
 impl AutocompleteSession {
     pub fn new(provider: Arc<dyn Provider>) -> Self {
+        Self::with_cooldown(provider, Arc::default())
+    }
+
+    pub(crate) fn with_cooldown(provider: Arc<dyn Provider>, cooldown: Arc<Cooldown>) -> Self {
         Self {
             provider,
             state: Arc::new(Mutex::new(State {
@@ -130,7 +118,8 @@ impl AutocompleteSession {
                 timer: None,
                 requests: HashMap::new(),
                 cache: VecDeque::new(),
-                cooldown: None,
+                cooldown,
+                closed: false,
             })),
         }
     }
@@ -176,7 +165,7 @@ impl AutocompleteSession {
             }
             return;
         }
-        if let Some(error) = state.blocked() {
+        if let Some(error) = state.cooldown.blocked() {
             state.cancel_timer();
             state.publish(Err(error));
             return;
@@ -208,7 +197,7 @@ async fn fetch_after(
             return;
         }
         let task = state.timer.take().unwrap();
-        if let Some(error) = state.blocked() {
+        if let Some(error) = state.cooldown.blocked() {
             state.publish(Err(error));
             return;
         }
@@ -221,6 +210,8 @@ async fn fetch_after(
 impl Drop for AutocompleteSession {
     fn drop(&mut self) {
         let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        state.publish(Ok(vec![]));
         state.cancel_timer();
         for (_, task) in state.requests.drain() {
             task.abort();

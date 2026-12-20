@@ -4,7 +4,8 @@ use crate::{
     AccountScope, PostPage, RatingSelection, SessionDraft, SessionError, SessionId, SiteId,
     TabSession,
     blacklist::ActiveRules,
-    sessions::Tab,
+    sessions::{Cooldown, Tab},
+    thumbnails::DEFAULT_CONCURRENCY,
     visibility::{Feed, VisiblePost},
 };
 use std::{
@@ -13,7 +14,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 use crate::{
     AutocompleteSession, AutocompleteState, CancelResult, DownloadError, DownloadJob,
@@ -45,6 +46,7 @@ pub struct SiteSession {
     autocomplete: AutocompleteSession,
     thumbnails: ThumbnailSession,
     filtered: Option<FilteredSearch>,
+    cooldown: Arc<Cooldown>,
 }
 
 struct FilteredSearch {
@@ -92,12 +94,20 @@ impl SiteSession {
         provider: Arc<dyn Provider>,
         source: Arc<dyn ThumbnailSource>,
         cache: Arc<dyn ThumbnailCache>,
+        preview_budget: Arc<Semaphore>,
+        cooldown: Arc<Cooldown>,
     ) -> Self {
         Self {
-            autocomplete: AutocompleteSession::new(provider.clone()),
+            autocomplete: AutocompleteSession::with_cooldown(provider.clone(), cooldown.clone()),
             provider,
             filtered: None,
-            thumbnails: ThumbnailSession::new(source, cache),
+            thumbnails: ThumbnailSession::with_budget(
+                source,
+                cache,
+                DEFAULT_CONCURRENCY,
+                Some(preview_budget),
+            ),
+            cooldown,
         }
     }
 
@@ -118,7 +128,8 @@ impl SiteSession {
         query.ratings = ratings;
         self.start_filtered(query, state.feed.rules().clone(), state.size, true)
             .expect("current rules belong to the same site");
-        self.autocomplete = AutocompleteSession::new(self.provider.clone());
+        self.autocomplete =
+            AutocompleteSession::with_cooldown(self.provider.clone(), self.cooldown.clone());
     }
 
     /// Begin an opt-in filtered search. Pass resolved site ratings in the query.
@@ -170,11 +181,25 @@ impl SiteSession {
         let provider = Arc::clone(&self.provider);
         let query = state.query.clone();
         let mut lifetime = state.lifetime.subscribe();
+        let cooldown = self.cooldown.clone();
+        let search = async move {
+            if matches!(&query.ratings, RatingSelection::Explicit(ratings) if ratings.is_empty()) {
+                return Ok(PostPage::default());
+            }
+            if let Some(error) = cooldown.blocked() {
+                return Err(error);
+            }
+            let result = search_posts(provider.as_ref(), &query, page).await;
+            if let Err(error) = &result {
+                cooldown.observe(error);
+            }
+            result
+        };
         Some(async move {
             let result = tokio::select! {
                 biased;
                 _ = lifetime.changed() => None,
-                result = search_posts(provider.as_ref(), &query, page) => Some(result),
+                result = search => Some(result),
             };
             FilteredPage { request, result }
         })
@@ -301,6 +326,8 @@ pub struct AppFacade {
     queue: DownloadQueue,
     site: Option<SiteSession>,
     tabs: HashMap<SessionId, Tab>,
+    preview_budget: Arc<Semaphore>,
+    cooldowns: HashMap<(SiteId, AccountScope), Arc<Cooldown>>,
 }
 
 impl AppFacade {
@@ -319,6 +346,8 @@ impl AppFacade {
             queue,
             site: None,
             tabs: HashMap::new(),
+            preview_budget: Arc::new(Semaphore::new(DEFAULT_CONCURRENCY.get())),
+            cooldowns: HashMap::new(),
         }
     }
 
@@ -328,6 +357,8 @@ impl AppFacade {
             provider,
             self.thumbnail_source.clone(),
             self.cache.clone(),
+            self.preview_budget.clone(),
+            Arc::default(),
         ))
     }
 
@@ -376,8 +407,20 @@ impl AppFacade {
             if provider.site_id() != &tab.draft.site {
                 return Err(SessionError::WrongSite);
             }
-            let mut site =
-                SiteSession::new(provider, self.thumbnail_source.clone(), self.cache.clone());
+            self.cooldowns.retain(|_, cooldown| {
+                Arc::strong_count(cooldown) > 1 || cooldown.blocked().is_some()
+            });
+            let cooldown = self
+                .cooldowns
+                .entry((tab.draft.site.clone(), account))
+                .or_default();
+            let mut site = SiteSession::new(
+                provider,
+                self.thumbnail_source.clone(),
+                self.cache.clone(),
+                self.preview_budget.clone(),
+                cooldown.clone(),
+            );
             site.start_filtered(tab.draft.query.clone(), rules, size, true)
                 .expect("provider and rules belong to the tab site");
             tab.session = Some(TabSession::new(site, account, tab.generation));
@@ -564,7 +607,17 @@ impl AppFacade {
     ) -> Option<impl Future<Output = Result<Vec<u8>, crate::ThumbnailError>> + Send + use<>> {
         let url = selected.post().sample_url()?.to_owned();
         let source = self.thumbnail_source.clone();
-        Some(async move { source.fetch(&url).await })
+        let budget = self.preview_budget.clone();
+        Some(async move {
+            let _slot = budget.acquire().await.expect("preview budget stays open");
+            match source.fetch(&url).await? {
+                bytes if bytes.is_empty() => Err(crate::ThumbnailError::Empty),
+                bytes if bytes.len() > crate::MAX_THUMBNAIL_BYTES => {
+                    Err(crate::ThumbnailError::TooLarge)
+                }
+                bytes => Ok(bytes),
+            }
+        })
     }
 
     /// A started download owns its selection and can outlive the site session.
