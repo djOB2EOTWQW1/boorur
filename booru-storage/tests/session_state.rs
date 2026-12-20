@@ -330,3 +330,71 @@ async fn authenticated_results_do_not_cross_process_or_account_boundaries() {
     assert_eq!(a.tab_phase(ids[0]), Some(TabPhase::Draft));
     assert!(activate(&mut a, id).feed().visible().next().is_none());
 }
+
+#[tokio::test]
+async fn duplicates_never_inherit_temporary_reveal() {
+    use booru_core::blacklist::*;
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let state = SessionState::new(&p);
+    let mut a = app(&p, &Media::new());
+    let (id, old) = loaded(&mut a, false).await;
+    let rule = Rule {
+        id: RuleId(1),
+        scope: Scope::Global,
+        enabled: true,
+        except: Default::default(),
+        expression: Expression::parse("night").unwrap().unwrap(),
+    };
+    let rules = ActiveRules::new(old.post().id.site.clone(), true, &[rule]);
+    a.session(id).unwrap().replace_filtered_rules(rules.clone());
+    for suspended in [false, true] {
+        if suspended {
+            state.unload(&mut a, id).unwrap();
+        }
+        let copy = a.duplicate_session(id).unwrap();
+        let s = a
+            .activate_session(
+                copy,
+                AccountScope::Anonymous,
+                rules.clone(),
+                NonZeroU32::MIN,
+                |_| Ok(Catalog::new()),
+            )
+            .unwrap();
+        assert!(s.feed().hidden(&old.post().id));
+        assert_eq!(s.selected_post(), Some(&old.post().id));
+    }
+    let s = a
+        .activate_session(id, AccountScope::Anonymous, rules, NonZeroU32::MIN, |_| {
+            Ok(Catalog::new())
+        })
+        .unwrap();
+    assert!(s.feed().temporary());
+    assert_eq!(s.feed().visible().count(), 1);
+}
+
+#[tokio::test]
+async fn dormant_ordinary_results_can_be_evicted_before_first_activation() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let state = SessionState::new(&p);
+    let mut a = app(&p, &Media::new());
+    let (id, post) = loaded(&mut a, false).await;
+    let copy = a.duplicate_session(id).unwrap();
+    assert!(state.unload(&mut a, copy).unwrap());
+    state.save(&a, &[id], RestoreSession).unwrap();
+    let ids = state
+        .restore(&mut a, RestoreSession, |_| Some(RatingSelection::Default))
+        .unwrap();
+    let policy = UnloadPolicy {
+        memory_bytes: Some(10),
+        idle: None,
+    };
+    assert_eq!(state.tick(&mut a, policy, 11).unwrap(), Some(ids[0]));
+    assert_eq!(state.tick(&mut a, policy, 11).unwrap(), None);
+    for id in [copy, ids[0]] {
+        assert_eq!(a.tab_phase(id), Some(TabPhase::Unloaded));
+        assert_eq!(activate(&mut a, id).selected_post(), Some(&post.post().id));
+    }
+}

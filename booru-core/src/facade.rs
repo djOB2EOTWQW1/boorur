@@ -411,7 +411,7 @@ impl AppFacade {
     }
     pub fn tab_phase(&self, id: SessionId) -> Option<TabPhase> {
         let t = self.tabs.get(&id)?;
-        Some(if t.session.is_some() {
+        Some(if t.can_unload() {
             if t.background_since.is_some() {
                 TabPhase::Background
             } else {
@@ -445,16 +445,25 @@ impl AppFacade {
 
     pub fn duplicate_session(&mut self, id: SessionId) -> Option<SessionId> {
         let tab = self.tabs.get(&id)?;
-        let saved = tab
+        let mut saved = tab
             .session
             .as_ref()
             .map(|s| Suspended {
                 account: s.account,
                 data: Arc::new(Self::image(s)),
+                keep_reveal: false,
+                pending_eviction: tab.privacy == Privacy::Normal,
             })
             .or_else(|| tab.suspended.clone());
         let copy = self.child_session(id, self.session_draft(id)?.query.tags)?;
-        self.tabs.get_mut(&copy)?.suspended = saved;
+        let t = self.tabs.get_mut(&copy)?;
+        if let Some(snapshot) = &mut saved {
+            snapshot.keep_reveal = false;
+            if snapshot.pending_eviction {
+                t.background_since = Some(tokio::time::Instant::now());
+            }
+        }
+        t.suspended = saved;
         Some(copy)
     }
 
@@ -528,7 +537,7 @@ impl AppFacade {
                     if let Some(next) = state.page {
                         state.size = next.size;
                     }
-                    state.feed.reveal(image.temporary);
+                    state.feed.reveal(saved.keep_reveal && image.temporary);
                     state.feed.append(PostPage {
                         posts: image.posts,
                         ..Default::default()

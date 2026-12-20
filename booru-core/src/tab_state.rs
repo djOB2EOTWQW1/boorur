@@ -47,6 +47,9 @@ impl SavedFeed for FeedImage {
 pub(crate) struct Suspended {
     pub account: AccountScope,
     pub data: Arc<dyn SavedFeed>,
+    pub keep_reveal: bool,
+    /// Ordinary copies and startup feeds can be evicted before activation.
+    pub pending_eviction: bool,
 }
 
 pub struct OrdinaryTab {
@@ -85,7 +88,11 @@ impl AppFacade {
     pub fn restore_tab(&mut self, tab: OrdinaryTab) -> SessionId {
         let id = self.create_session(tab.draft.site, tab.draft.query);
         if let Some(feed) = tab.feed {
-            self.tabs.get_mut(&id).unwrap().suspended = Some(Suspended {
+            let tab = self.tabs.get_mut(&id).unwrap();
+            tab.background_since = Some(tokio::time::Instant::now());
+            tab.suspended = Some(Suspended {
+                keep_reveal: false,
+                pending_eviction: true,
                 account: AccountScope::Anonymous,
                 data: Arc::new(feed),
             });
@@ -103,6 +110,17 @@ impl AppFacade {
         let Some(tab) = self.tabs.get_mut(&id) else {
             return Ok(false);
         };
+        if tab.privacy == Privacy::Normal
+            && let Some(s) = tab.suspended.as_mut().filter(|s| s.pending_eviction)
+        {
+            let Some(image) = s.data.read() else {
+                return Ok(false);
+            };
+            s.data = save(&image)?;
+            s.pending_eviction = false;
+            tab.background_since = None;
+            return Ok(true);
+        }
         let Some(session) = tab.session.as_ref() else {
             return Ok(false);
         };
@@ -112,6 +130,8 @@ impl AppFacade {
             Privacy::Normal => save(&image)?,
         };
         tab.suspended = Some(Suspended {
+            keep_reveal: true,
+            pending_eviction: false,
             account: session.account,
             data,
         });
@@ -150,7 +170,7 @@ impl AppFacade {
             .iter()
             .filter_map(|(&id, tab)| {
                 let since = tab.background_since?;
-                (tab.session.is_some() && policy.due(since.elapsed(), used)).then_some((since, id))
+                (tab.can_unload() && policy.due(since.elapsed(), used)).then_some((since, id))
             })
             .min_by_key(|(since, _)| *since)
             .map(|(_, id)| id)
@@ -158,7 +178,7 @@ impl AppFacade {
     pub fn loaded_except(&self, keep: SessionId) -> Vec<SessionId> {
         self.tabs
             .iter()
-            .filter_map(|(&id, t)| (id != keep && t.session.is_some()).then_some(id))
+            .filter_map(|(&id, t)| (id != keep && t.can_unload()).then_some(id))
             .collect()
     }
 
@@ -170,7 +190,7 @@ impl AppFacade {
             }
             return self.close_session(id);
         }
-        if self.tabs.get(&id).is_none_or(|t| t.session.is_some()) {
+        if self.tabs.get(&id).is_none_or(|t| t.can_unload()) {
             return false;
         }
         self.closed.push_front(self.tabs.remove(&id).unwrap());

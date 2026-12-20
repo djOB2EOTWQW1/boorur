@@ -104,6 +104,9 @@ pub(crate) struct Tab {
 }
 
 impl Tab {
+    pub fn can_unload(&self) -> bool {
+        self.session.is_some() || self.suspended.as_ref().is_some_and(|s| s.pending_eviction)
+    }
     pub fn invalidate(&mut self) {
         if let Some(session) = self.session.take() {
             self.draft.query = session.site.filtered_query().clone();
