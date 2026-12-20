@@ -1,5 +1,10 @@
 //! Downloaded files, filesystem paths, user settings, SQLite metadata, and disk cache.
 
+mod bookmark_exchange;
+mod bookmark_media;
+mod bookmarks;
+pub use bookmark_media::BookmarkThumbnail;
+pub use bookmarks::{BookmarkError, BookmarkFolder, BookmarkView};
 mod cache;
 mod config;
 mod credentials;

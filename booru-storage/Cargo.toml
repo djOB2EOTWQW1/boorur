@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+base64 = "0.23.1"
+infer = { version = "0.22.0", default-features = false }
 tokio = { workspace = true, features = ["rt", "sync"] }
 booru-core = { path = "../booru-core" }
 directories = "6.0"

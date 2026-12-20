@@ -6,6 +6,7 @@ use thiserror::Error;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_initial.sql"),
     include_str!("../migrations/002_post_metadata.sql"),
+    include_str!("../migrations/003_bookmarks.sql"),
 ];
 
 #[derive(Debug, Error)]

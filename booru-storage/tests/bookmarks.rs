@@ -1,0 +1,285 @@
+use booru_core::{Post, PostId, Rating, RatingSelection, SiteId, Tag};
+use booru_storage::{AppPaths, BookmarkView, MetadataStore};
+
+fn paths(root: &tempfile::TempDir) -> AppPaths {
+    AppPaths::new(
+        root.path().join("config"),
+        root.path().join("data"),
+        root.path().join("cache"),
+    )
+}
+
+fn post(site: &str, rating: Rating) -> Post {
+    Post::new(
+        PostId {
+            site: SiteId::new(site).unwrap(),
+            number: u64::MAX,
+        },
+        ["one", "two", "one"]
+            .map(|tag| Tag::new(tag).unwrap())
+            .to_vec(),
+        rating,
+        Some("https://example.invalid/preview?private".into()),
+        Some("https://example.invalid/original?private".into()),
+    )
+}
+
+// A synthetic 1×1 GIF header and image.
+const PREVIEW: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+
+fn defaults(_: &SiteId) -> RatingSelection {
+    RatingSelection::Default
+}
+
+#[test]
+fn nested_membership_survives_restart_and_folder_deletion() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let parent = store.create_bookmark_folder(None, "Parent").unwrap();
+    let child = store
+        .create_bookmark_folder(Some(parent), "日本語")
+        .unwrap();
+    let post = post("a", Rating::Safe);
+    assert!(store.move_bookmark_folder(parent, Some(child), 0).is_err());
+    assert!(
+        store
+            .save_bookmark(&post, &[parent, child], Some(PREVIEW))
+            .unwrap()
+    );
+    assert!(!store.save_bookmark(&post, &[parent, child], None).unwrap());
+    store.set_bookmark_cover(child, Some(&post.id)).unwrap();
+    drop(store);
+    let mut store = MetadataStore::open(&paths).unwrap();
+    assert_eq!(
+        store
+            .bookmark_cover(child, defaults)
+            .unwrap()
+            .unwrap()
+            .bytes,
+        PREVIEW
+    );
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::All, defaults)
+            .unwrap()
+            .len(),
+        1
+    );
+    store.delete_bookmark_folder(parent).unwrap();
+    assert_eq!(store.bookmark_folders().unwrap()[0].parent, None);
+    assert_eq!(
+        store
+            .bookmark_list(BookmarkView::Folder(child), defaults)
+            .unwrap()
+            .len(),
+        1
+    );
+    store.delete_bookmark_folder(child).unwrap();
+    let unsorted = store
+        .bookmark_list(BookmarkView::Unsorted, defaults)
+        .unwrap();
+    assert_eq!(
+        unsorted[0]
+            .tags
+            .iter()
+            .map(|tag| tag.as_str())
+            .collect::<Vec<_>>(),
+        ["one", "two", "one"]
+    );
+    assert_eq!(
+        store
+            .bookmark_thumbnail(&post.id, defaults)
+            .unwrap()
+            .unwrap()
+            .bytes,
+        PREVIEW
+    );
+}
+
+#[test]
+fn invalid_preview_or_missing_folder_rolls_back_and_site_policy_applies_to_media() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = MetadataStore::open(&paths(&root)).unwrap();
+    let folder = store.create_bookmark_folder(None, "Art").unwrap();
+    let a = post("a", Rating::Explicit);
+    let b = post("b", Rating::Safe);
+    assert!(store.save_bookmark(&b, &[folder], Some(b"<html>")).is_err());
+    assert!(
+        store
+            .bookmark_list(BookmarkView::All, defaults)
+            .unwrap()
+            .is_empty()
+    );
+    let missing = booru_core::BookmarkFolderId::parse("00000000000000000000000000000000").unwrap();
+    assert!(
+        store
+            .save_bookmark(&b, &[folder, missing], Some(PREVIEW))
+            .is_err()
+    );
+    assert!(
+        store
+            .bookmark_list(BookmarkView::All, defaults)
+            .unwrap()
+            .is_empty()
+    );
+    store.save_bookmark(&a, &[folder], Some(PREVIEW)).unwrap();
+    store.save_bookmark(&b, &[folder], None).unwrap();
+    store.set_bookmark_cover(folder, Some(&a.id)).unwrap();
+    let policy = |site: &SiteId| {
+        if site == &a.id.site {
+            RatingSelection::Explicit([Rating::Explicit].into())
+        } else {
+            RatingSelection::Explicit(Default::default())
+        }
+    };
+    assert!(store.bookmark_cover(folder, defaults).unwrap().is_none());
+    assert!(store.bookmark_thumbnail(&a.id, defaults).unwrap().is_none());
+    assert_eq!(
+        store.bookmark_cover(folder, policy).unwrap().unwrap().bytes,
+        PREVIEW
+    );
+    assert_eq!(
+        store.bookmark_list(BookmarkView::All, policy).unwrap()[0].id,
+        a.id
+    );
+    assert!(store.bookmark_thumbnail(&b.id, defaults).unwrap().is_none());
+}
+
+#[test]
+fn export_restores_order_bytes_and_rules_without_replacing_existing_posts() {
+    use booru_core::BookmarkRule;
+    let root = tempfile::tempdir().unwrap();
+    let mut origin = MetadataStore::open(&paths(&root)).unwrap();
+    let folder = origin.create_bookmark_folder(None, "日本語").unwrap();
+    let nested = origin
+        .create_bookmark_folder(Some(folder), "Nested")
+        .unwrap();
+    let a = post("a", Rating::Safe);
+    let b = post("b", Rating::General);
+    origin.save_bookmark(&a, &[nested], Some(PREVIEW)).unwrap();
+    origin.save_bookmark(&b, &[nested, folder], None).unwrap();
+    origin.reorder_bookmark(&b.id, Some(nested), 0).unwrap();
+    origin.set_bookmark_cover(nested, Some(&a.id)).unwrap();
+    origin
+        .set_bookmark_rule(
+            &BookmarkRule {
+                folder: nested,
+                site: Some(a.id.site.clone()),
+                tag: Tag::new("one").unwrap(),
+            },
+            true,
+        )
+        .unwrap();
+    let file = root.path().join("export.json");
+    origin.export_bookmarks(&file).unwrap();
+    let data = std::fs::read_to_string(&file).unwrap();
+    assert!(data.contains("18446744073709551615"));
+    assert!(!data.contains("example.invalid"));
+    assert!(origin.export_bookmarks(&file).is_err());
+    let other = tempfile::tempdir().unwrap();
+    let mut target = MetadataStore::open(&paths(&other)).unwrap();
+    target.import_bookmarks(&file).unwrap();
+    target.import_bookmarks(&file).unwrap();
+    assert_eq!(
+        target.bookmark_folders().unwrap(),
+        origin.bookmark_folders().unwrap()
+    );
+    assert_eq!(
+        target.bookmark_rules().unwrap(),
+        origin.bookmark_rules().unwrap()
+    );
+    let ids = target
+        .bookmark_list(BookmarkView::Folder(nested), defaults)
+        .unwrap()
+        .into_iter()
+        .map(|post| post.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [b.id.clone(), a.id.clone()]);
+    assert_eq!(
+        target
+            .bookmark_cover(nested, defaults)
+            .unwrap()
+            .unwrap()
+            .bytes,
+        PREVIEW
+    );
+
+    let filled = tempfile::tempdir().unwrap();
+    let mut target = MetadataStore::open(&paths(&filled)).unwrap();
+    let existing = post("a", Rating::Explicit);
+    target.save_bookmark(&existing, &[], None).unwrap();
+    target.import_bookmarks(&file).unwrap();
+    assert!(
+        target
+            .bookmark_thumbnail(&existing.id, defaults)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        target
+            .bookmark_list(BookmarkView::Folder(nested), defaults)
+            .unwrap()[0]
+            .id,
+        b.id
+    );
+    let explicit = |_: &SiteId| RatingSelection::Explicit([Rating::Explicit].into());
+    assert!(
+        target
+            .bookmark_thumbnail(&existing.id, explicit)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn malformed_exchange_and_failed_write_leave_destination_intact() {
+    let root = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let mut origin = MetadataStore::open(&paths(&src)).unwrap();
+    let parent = origin.create_bookmark_folder(None, "Parent").unwrap();
+    let child = origin
+        .create_bookmark_folder(Some(parent), "Child")
+        .unwrap();
+    let a = post("a", Rating::Safe);
+    origin.save_bookmark(&a, &[child], Some(PREVIEW)).unwrap();
+    let file = src.path().join("export.json");
+    origin.export_bookmarks(&file).unwrap();
+    let corrupted = src.path().join("corrupted.json");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let parent_record = data["folders"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["id"] == parent.to_string())
+        .unwrap();
+    parent_record["parent"] = child.to_string().into();
+    std::fs::write(&corrupted, serde_json::to_vec(&data).unwrap()).unwrap();
+    let paths = paths(&root);
+    let mut target = MetadataStore::open(&paths).unwrap();
+    let kept = target.create_bookmark_folder(None, "Keep").unwrap();
+    assert!(target.import_bookmarks(&corrupted).is_err());
+    let conn = rusqlite::Connection::open(paths.metadata_file()).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_member BEFORE INSERT ON bookmark_members
+                        BEGIN SELECT RAISE(ABORT, 'test'); END;",
+    )
+    .unwrap();
+    assert!(target.import_bookmarks(&file).is_err());
+    assert_eq!(
+        target
+            .bookmark_folders()
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect::<Vec<_>>(),
+        [kept]
+    );
+    assert!(
+        target
+            .bookmark_list(BookmarkView::All, defaults)
+            .unwrap()
+            .is_empty()
+    );
+}

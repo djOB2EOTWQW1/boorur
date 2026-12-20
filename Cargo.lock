@@ -391,9 +391,11 @@ name = "booru-storage"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "booru-api",
  "booru-core",
  "directories",
+ "infer",
  "keyring",
  "rusqlite",
  "serde",

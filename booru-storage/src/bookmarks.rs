@@ -1,0 +1,457 @@
+use crate::{
+    MetadataStore, StorageError,
+    bookmark_exchange::BookmarkMetadata,
+    bookmark_media::thumbnail_mime,
+    posts::{parse_rating, rating_name},
+};
+use booru_core::{BookmarkFolderId, BookmarkRule, Post, PostId, RatingSelection, SiteId, Tag};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::collections::HashSet;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum BookmarkError {
+    #[error("invalid bookmark data")]
+    InvalidData,
+    #[error("bookmark folder or post does not exist")]
+    Missing,
+    #[error("bookmark folder move would create a cycle")]
+    Cycle,
+    #[error("unsupported or oversized bookmark thumbnail")]
+    InvalidThumbnail,
+    #[error("bookmark storage error")]
+    Storage(#[from] StorageError),
+    #[error("bookmark database error")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("invalid bookmark document")]
+    Json(#[from] serde_json::Error),
+    #[error("bookmark file error")]
+    Io(#[from] std::io::Error),
+    #[error("unsupported bookmark exchange version {0}")]
+    Version(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkFolder {
+    pub id: BookmarkFolderId,
+    pub parent: Option<BookmarkFolderId>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkView {
+    All,
+    Unsorted,
+    Folder(BookmarkFolderId),
+}
+
+impl MetadataStore {
+    pub fn create_bookmark_folder(
+        &mut self,
+        parent: Option<BookmarkFolderId>,
+        name: &str,
+    ) -> Result<BookmarkFolderId, BookmarkError> {
+        let name = folder_name(name)?;
+        let tx = self.bookmark_write()?;
+        let parent = parent.map(|id| id.to_string());
+        if let Some(parent) = &parent {
+            require_folder(&tx, parent)?;
+        }
+        let id: String = tx.query_row(
+            "INSERT INTO bookmark_folders(id,parent,name,position)
+             VALUES(lower(hex(randomblob(16))),?1,?2,
+                (SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?1))
+             RETURNING id",
+            (parent, name),
+            |row| row.get(0),
+        )?;
+        let id = parse_folder(&id)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn rename_bookmark_folder(
+        &self,
+        id: BookmarkFolderId,
+        name: &str,
+    ) -> Result<(), BookmarkError> {
+        changed(self.connection.execute(
+            "UPDATE bookmark_folders SET name=?2 WHERE id=?1",
+            (id.to_string(), folder_name(name)?),
+        )?)
+    }
+
+    pub fn bookmark_folders(&self) -> Result<Vec<BookmarkFolder>, BookmarkError> {
+        all_folders(&self.connection)
+    }
+
+    pub fn move_bookmark_folder(
+        &mut self,
+        id: BookmarkFolderId,
+        parent: Option<BookmarkFolderId>,
+        index: usize,
+    ) -> Result<(), BookmarkError> {
+        let id = id.to_string();
+        let parent = parent.map(|id| id.to_string());
+        let tx = self.bookmark_write()?;
+        require_folder(&tx, &id)?;
+        if let Some(parent) = &parent {
+            require_folder(&tx, parent)?;
+            let cycle: bool = tx.query_row(
+                "WITH RECURSIVE ancestors(id) AS (
+                   SELECT ?1 UNION SELECT f.parent FROM bookmark_folders f JOIN ancestors a ON f.id=a.id
+                 ) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id=?2)", (parent, &id), |row| row.get(0),
+            )?;
+            if cycle {
+                return Err(BookmarkError::Cycle);
+            }
+        }
+        let mut siblings = siblings(&tx, parent.as_deref())?;
+        siblings.retain(|sibling| sibling != &id);
+        siblings.insert(index.min(siblings.len()), id);
+        place_folders(&tx, parent.as_deref(), &siblings)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_bookmark_folder(&mut self, id: BookmarkFolderId) -> Result<(), BookmarkError> {
+        let id = id.to_string();
+        let tx = self.bookmark_write()?;
+        let parent = tx
+            .query_row(
+                "SELECT parent FROM bookmark_folders WHERE id=?1",
+                [&id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .ok_or(BookmarkError::Missing)?;
+        let mut siblings = siblings(&tx, parent.as_deref())?;
+        let index = siblings
+            .iter()
+            .position(|sibling| sibling == &id)
+            .ok_or(BookmarkError::Missing)?;
+        siblings.splice(index..=index, self::siblings(&tx, Some(&id))?);
+        place_folders(&tx, parent.as_deref(), &siblings)?;
+        tx.execute("DELETE FROM bookmark_folders WHERE id=?1", [&id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Save a snapshot and replace its folder selection in one transaction.
+    /// Returns true only on the first insertion.
+    pub fn save_bookmark(
+        &mut self,
+        post: &Post,
+        folders: &[BookmarkFolderId],
+        thumbnail: Option<&[u8]>,
+    ) -> Result<bool, BookmarkError> {
+        let tx = self.bookmark_write()?;
+        let inserted = insert_post(&tx, post, thumbnail)?;
+        let key = (post.id.site.as_str(), post.id.number.to_be_bytes());
+        let desired: HashSet<_> = folders.iter().map(ToString::to_string).collect();
+        let mut query =
+            tx.prepare("SELECT folder FROM bookmark_members WHERE site=?1 AND number=?2")?;
+        let existing = query
+            .query_map(key, |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(query);
+        for folder in existing {
+            if !desired.contains(&folder) {
+                tx.execute(
+                    "DELETE FROM bookmark_members WHERE folder=?1 AND site=?2 AND number=?3",
+                    (folder, key.0, key.1),
+                )?;
+            }
+        }
+        for folder in folders {
+            insert_member(&tx, &folder.to_string(), &post.id)?;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    pub fn delete_bookmark(&self, id: &PostId) -> Result<(), BookmarkError> {
+        changed(self.connection.execute(
+            "DELETE FROM bookmark_posts WHERE site=?1 AND number=?2",
+            (id.site.as_str(), id.number.to_be_bytes()),
+        )?)
+    }
+
+    pub fn bookmark_list(
+        &self,
+        view: BookmarkView,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+    ) -> Result<Vec<Post>, BookmarkError> {
+        let (sql, folder) = match view {
+            BookmarkView::All => ("SELECT site,number,rating,metadata FROM bookmark_posts ORDER BY position,site,number", None),
+            BookmarkView::Unsorted => ("SELECT site,number,rating,metadata FROM bookmark_posts p
+                 WHERE NOT EXISTS(SELECT 1 FROM bookmark_members m WHERE m.site=p.site AND m.number=p.number)
+                 ORDER BY position,site,number", None),
+            BookmarkView::Folder(folder) => ("SELECT p.site,p.number,p.rating,p.metadata FROM bookmark_posts p
+                 JOIN bookmark_members m USING(site,number) WHERE m.folder=?1 ORDER BY m.position,p.site,p.number",
+                 Some(folder.to_string())),
+        };
+        let mut query = self.connection.prepare(sql)?;
+        let mut rows = query.query(rusqlite::params_from_iter(folder))?;
+        let mut posts = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id = post_key(row.get(0)?, row.get(1)?)?;
+            let rating = parse_rating(&row.get::<_, String>(2)?)?;
+            if ratings(&id.site).allows(rating) {
+                let metadata: BookmarkMetadata = serde_json::from_str(&row.get::<_, String>(3)?)?;
+                posts.push(metadata.into_post(id, rating)?);
+            }
+        }
+        Ok(posts)
+    }
+
+    /// Reorder the global list (also used by Unsorted) or a single folder.
+    pub fn reorder_bookmark(
+        &mut self,
+        id: &PostId,
+        folder: Option<BookmarkFolderId>,
+        index: usize,
+    ) -> Result<(), BookmarkError> {
+        let tx = self.bookmark_write()?;
+        let folder = folder.map(|id| id.to_string());
+        let (select, update) = if folder.is_some() {
+            (
+                "SELECT site,number FROM bookmark_members WHERE folder=?1 ORDER BY position,site,number",
+                "UPDATE bookmark_members SET position=?1 WHERE site=?2 AND number=?3 AND folder=?4",
+            )
+        } else {
+            (
+                "SELECT site,number FROM bookmark_posts ORDER BY position,site,number",
+                "UPDATE bookmark_posts SET position=?1 WHERE site=?2 AND number=?3",
+            )
+        };
+        let mut query = tx.prepare(select)?;
+        let mut keys = query
+            .query_map(rusqlite::params_from_iter(folder.iter()), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, [u8; 8]>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(query);
+        let old = keys
+            .iter()
+            .position(|key| key.0 == id.site.as_str() && key.1 == id.number.to_be_bytes())
+            .ok_or(BookmarkError::Missing)?;
+        let key = keys.remove(old);
+        keys.insert(index.min(keys.len()), key);
+        let mut statement = tx.prepare(update)?;
+        for (position, (site, number)) in (0_i64..).zip(keys) {
+            if let Some(folder) = &folder {
+                statement.execute((position, site, number, folder))?;
+            } else {
+                statement.execute((position, site, number))?;
+            }
+        }
+        drop(statement);
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_bookmark_cover(
+        &mut self,
+        folder: BookmarkFolderId,
+        post: Option<&PostId>,
+    ) -> Result<(), BookmarkError> {
+        let tx = self.bookmark_write()?;
+        write_cover(&tx, &folder.to_string(), post)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_bookmark_rule(
+        &self,
+        rule: &BookmarkRule,
+        enabled: bool,
+    ) -> Result<(), BookmarkError> {
+        let folder = rule.folder.to_string();
+        if enabled {
+            insert_rule(&self.connection, rule)?;
+        } else {
+            self.connection.execute(
+                "DELETE FROM bookmark_rules WHERE folder=?1 AND site=?2 AND tag=?3",
+                (folder, rule_site(rule), rule.tag.as_str()),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn bookmark_rules(&self) -> Result<Vec<BookmarkRule>, BookmarkError> {
+        all_rules(&self.connection)
+    }
+
+    pub(crate) fn bookmark_write(&mut self) -> Result<Transaction<'_>, BookmarkError> {
+        Ok(self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+}
+
+pub(crate) fn folder_name(name: &str) -> Result<&str, BookmarkError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err(BookmarkError::InvalidData);
+    }
+    Ok(name)
+}
+
+fn changed(count: usize) -> Result<(), BookmarkError> {
+    if count == 0 {
+        return Err(BookmarkError::Missing);
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_folder(value: &str) -> Result<BookmarkFolderId, BookmarkError> {
+    BookmarkFolderId::parse(value).map_err(|_| BookmarkError::InvalidData)
+}
+
+pub(crate) fn post_key(site: String, number: [u8; 8]) -> Result<PostId, BookmarkError> {
+    Ok(PostId {
+        site: SiteId::new(&site).map_err(|_| BookmarkError::InvalidData)?,
+        number: u64::from_be_bytes(number),
+    })
+}
+
+fn require_folder(conn: &Connection, folder: &str) -> Result<(), BookmarkError> {
+    conn.query_row(
+        "SELECT 1 FROM bookmark_folders WHERE id=?1",
+        [folder],
+        |_| Ok(()),
+    )
+    .optional()?
+    .ok_or(BookmarkError::Missing)
+}
+
+fn siblings(conn: &Connection, parent: Option<&str>) -> Result<Vec<String>, BookmarkError> {
+    Ok(conn
+        .prepare("SELECT id FROM bookmark_folders WHERE parent IS ?1 ORDER BY position,id")?
+        .query_map([parent], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+fn place_folders(
+    conn: &Connection,
+    parent: Option<&str>,
+    ids: &[String],
+) -> Result<(), BookmarkError> {
+    let mut statement =
+        conn.prepare("UPDATE bookmark_folders SET parent=?1, position=?2 WHERE id=?3")?;
+    for (position, id) in (0_i64..).zip(ids) {
+        statement.execute((parent, position, id))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn all_folders(conn: &Connection) -> Result<Vec<BookmarkFolder>, BookmarkError> {
+    let mut query =
+        conn.prepare("SELECT id,parent,name FROM bookmark_folders ORDER BY parent,position,id")?;
+    let mut rows = query.query([])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(BookmarkFolder {
+            id: parse_folder(&row.get::<_, String>(0)?)?,
+            parent: row
+                .get::<_, Option<String>>(1)?
+                .as_deref()
+                .map(parse_folder)
+                .transpose()?,
+            name: row.get(2)?,
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) fn insert_post(
+    conn: &Connection,
+    post: &Post,
+    thumbnail: Option<&[u8]>,
+) -> Result<bool, BookmarkError> {
+    let site = post.id.site.as_str();
+    let number = post.id.number.to_be_bytes();
+    let inserted = conn.execute(
+        "INSERT INTO bookmark_posts(site,number,position,rating,metadata)
+         VALUES(?1,?2,(SELECT COALESCE(MAX(position)+1,0) FROM bookmark_posts),?3,?4)
+         ON CONFLICT(site,number) DO NOTHING",
+        params![
+            site,
+            number,
+            rating_name(post.rating),
+            serde_json::to_string(&BookmarkMetadata::from(post))?
+        ],
+    )? == 1;
+    if let Some(bytes) = thumbnail {
+        thumbnail_mime(bytes)?;
+        conn.execute(
+            "INSERT INTO bookmark_media(site,number,bytes) VALUES(?1,?2,?3)
+             ON CONFLICT(site,number) DO NOTHING",
+            (site, number, bytes),
+        )?;
+    }
+    Ok(inserted)
+}
+
+pub(crate) fn insert_member(
+    conn: &Connection,
+    folder: &str,
+    id: &PostId,
+) -> Result<(), BookmarkError> {
+    conn.execute(
+        "INSERT INTO bookmark_members(folder,site,number,position)
+         VALUES(?1,?2,?3,(SELECT COALESCE(MAX(position)+1,0) FROM bookmark_members WHERE folder=?1))
+         ON CONFLICT(folder,site,number) DO NOTHING",
+        (folder, id.site.as_str(), id.number.to_be_bytes()),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_cover(
+    conn: &Connection,
+    folder: &str,
+    post: Option<&PostId>,
+) -> Result<(), BookmarkError> {
+    let key = post.map(|id| (id.site.as_str(), id.number.to_be_bytes()));
+    changed(conn.execute(
+        "UPDATE bookmark_folders SET cover_site=?2, cover_number=?3 WHERE id=?1
+         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM bookmark_members WHERE folder=?1 AND site=?2 AND number=?3))",
+        (folder, key.map(|(site, _)| site), key.map(|(_, number)| number)),
+    )?)
+}
+
+fn rule_site(rule: &BookmarkRule) -> &str {
+    rule.site.as_ref().map_or("", SiteId::as_str)
+}
+
+pub(crate) fn insert_rule(conn: &Connection, rule: &BookmarkRule) -> Result<(), BookmarkError> {
+    conn.execute(
+        "INSERT INTO bookmark_rules(folder,site,tag) VALUES(?1,?2,?3)
+                  ON CONFLICT(folder,site,tag) DO NOTHING",
+        (rule.folder.to_string(), rule_site(rule), rule.tag.as_str()),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn all_rules(conn: &Connection) -> Result<Vec<BookmarkRule>, BookmarkError> {
+    let mut query =
+        conn.prepare("SELECT folder,site,tag FROM bookmark_rules ORDER BY folder,site,tag")?;
+    let mut rows = query.query([])?;
+    let mut rules = Vec::new();
+    while let Some(row) = rows.next()? {
+        let site: String = row.get(1)?;
+        rules.push(BookmarkRule {
+            folder: parse_folder(&row.get::<_, String>(0)?)?,
+            site: if site.is_empty() {
+                None
+            } else {
+                Some(SiteId::new(&site).map_err(|_| BookmarkError::InvalidData)?)
+            },
+            tag: Tag::new(row.get::<_, String>(2)?.as_str())
+                .map_err(|_| BookmarkError::InvalidData)?,
+        });
+    }
+    Ok(rules)
+}

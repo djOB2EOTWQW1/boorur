@@ -28,7 +28,7 @@ fn first_open_creates_only_the_metadata_database() {
     assert!(!paths.config_dir().exists());
     assert!(!paths.cache_dir().exists());
     let conn = Connection::open(paths.metadata_file()).unwrap();
-    assert_eq!(version(&conn), 2);
+    assert_eq!(version(&conn), 3);
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
         .unwrap();
@@ -37,12 +37,23 @@ fn first_open_creates_only_the_metadata_database() {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(tables, ["post_tags", "posts"]);
+    assert_eq!(
+        tables,
+        [
+            "bookmark_folders",
+            "bookmark_media",
+            "bookmark_members",
+            "bookmark_posts",
+            "bookmark_rules",
+            "post_tags",
+            "posts"
+        ]
+    );
 }
 
 #[test]
 fn rejects_future_and_unversioned_databases_with_their_data_intact() {
-    for existing_version in [0, 3] {
+    for existing_version in [0, 4] {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(&root);
         fs::create_dir(paths.data_dir()).unwrap();
@@ -58,7 +69,7 @@ fn rejects_future_and_unversioned_databases_with_their_data_intact() {
         let error = MetadataStore::open(&paths).unwrap_err();
         match existing_version {
             0 => assert!(matches!(error, StorageError::UnversionedSchema)),
-            _ => assert!(matches!(error, StorageError::UnsupportedVersion(3))),
+            _ => assert!(matches!(error, StorageError::UnsupportedVersion(4))),
         }
         let conn = Connection::open(paths.metadata_file()).unwrap();
         assert_eq!(version(&conn), existing_version);
@@ -91,7 +102,7 @@ fn failed_migration_commit_rolls_back_schema_and_version_and_can_retry() {
         .unwrap();
     assert_eq!(count, 0);
     drop(MetadataStore::open(&paths).unwrap());
-    assert_eq!(version(&reader), 2);
+    assert_eq!(version(&reader), 3);
 }
 
 #[test]
@@ -109,7 +120,7 @@ fn existing_v1_posts_keep_site_number_order_and_unknown_fields() {
         INSERT INTO post_tags VALUES ('a',x'FFFFFFFFFFFFFFFF',2,'z'),('a',x'FFFFFFFFFFFFFFFF',1,'a'),('a',x'FFFFFFFFFFFFFFFF',0,'z');").unwrap();
     for _ in 0..2 {
         let mut store = MetadataStore::open(&paths).unwrap();
-        assert_eq!(version(&db), 2);
+        assert_eq!(version(&db), 3);
         let id = |site| PostId {
             site: SiteId::new(site).unwrap(),
             number: u64::MAX,
