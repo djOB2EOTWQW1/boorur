@@ -94,3 +94,28 @@ fn io_errors_include_the_config_path_and_failed_save_cleans_up() {
     assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
     assert_eq!(fs::read_dir(paths.config_dir()).unwrap().count(), 1);
 }
+
+#[test]
+fn legacy_config_ignores_gui_settings_and_preserves_them_on_save() {
+    let (_root, paths) = sandbox();
+    fs::create_dir(paths.config_dir()).unwrap();
+    let gui = br#"{"version":42,"preferences":{}}"#;
+    fs::write(paths.gui_file(), gui).unwrap();
+    for (input, expected) in [
+        ("{}", RatingSelection::Default),
+        (
+            r#"{"ratings":[]}"#,
+            RatingSelection::Explicit(Default::default()),
+        ),
+        (
+            r#"{"ratings":["safe"]}"#,
+            RatingSelection::Explicit([Rating::Safe].into()),
+        ),
+    ] {
+        fs::write(paths.config_file(), input).unwrap();
+        let config = AppConfig::load(&paths).unwrap();
+        assert_eq!(config.ratings, expected);
+        config.save(&paths).unwrap();
+        assert_eq!(fs::read(paths.gui_file()).unwrap(), gui);
+    }
+}

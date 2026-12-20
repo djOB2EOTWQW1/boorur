@@ -23,6 +23,7 @@ fn linux_directories_follow_xdg_without_creating_files() {
             assert_eq!(path, home.join(root).join("boorur"));
         }
         assert_eq!(paths.config_file(), paths.config_dir().join("config.json"));
+        assert_eq!(paths.gui_file(), paths.config_dir().join("gui.json"));
         assert_eq!(
             paths.window_state_file(),
             paths.config_dir().join("window-state.json")

@@ -49,6 +49,10 @@ impl AppPaths {
         &self.data_dir
     }
 
+    pub fn gui_file(&self) -> PathBuf {
+        self.config_dir.join("gui.json")
+    }
+
     pub fn window_state_file(&self) -> PathBuf {
         self.config_dir.join("window-state.json")
     }
