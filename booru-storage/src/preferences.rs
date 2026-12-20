@@ -1,11 +1,11 @@
 //! Versioned GUI settings. Keep the 5.7 configuration as a read-only fallback.
 use crate::{AppConfig, AppPaths, ConfigError, config::StoredRating};
 use booru_core::{Rating, RatingSelection, SiteId};
-use serde::de::{Error as _, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{Error as _, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt, fs, io,
+    fmt, io,
 };
 use thiserror::Error;
 use tokio::sync::watch;
@@ -67,15 +67,24 @@ pub enum HistoryPolicy {
     Forever,
 }
 
+fn enum_string<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    T::deserialize(String::deserialize(d)?.into_deserializer())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GuiPreferences {
+    #[serde(deserialize_with = "enum_string")]
     pub language: Language,
     #[serde(with = "site_key")]
     pub default_site: SiteId,
+    #[serde(deserialize_with = "enum_string")]
     pub startup: Startup,
+    #[serde(deserialize_with = "enum_string")]
     pub theme: Theme,
+    #[serde(deserialize_with = "enum_string")]
     pub density: Density,
+    #[serde(deserialize_with = "enum_string")]
     pub history: HistoryPolicy,
     pub welcome_completed: bool,
     #[serde(deserialize_with = "read_ratings")]
@@ -222,9 +231,8 @@ fn preferences_object<'de, D: Deserializer<'de>>(d: D) -> Result<GuiPreferences,
 }
 
 fn read_gui(paths: &AppPaths) -> Result<GuiPreferences, PreferenceError> {
-    let bytes = match fs::read(paths.gui_file()) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(GuiPreferences::default()),
-        result => result?,
+    let Some(bytes) = crate::config::read_settings(&paths.gui_file())? else {
+        return Ok(GuiPreferences::default());
     };
     let Header { version } = serde_json::from_slice(&bytes)?;
     if version != VERSION {

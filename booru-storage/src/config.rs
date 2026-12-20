@@ -1,6 +1,6 @@
 use crate::AppPaths;
 use booru_core::{Rating, RatingSelection};
-use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::de::{IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use std::fs;
@@ -30,10 +30,12 @@ impl AppConfig {
     /// Missing settings use domain defaults. Reading never creates application files.
     pub fn load(paths: &AppPaths) -> Result<Self, ConfigError> {
         let path = paths.config_file();
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(source) => return Err(ConfigError::Io { path, source }),
+        let Some(bytes) = read_settings(&path).map_err(|source| ConfigError::Io {
+            path: path.clone(),
+            source,
+        })?
+        else {
+            return Ok(Self::default());
         };
         serde_json::from_slice(&bytes).map_err(|source| ConfigError::Format { path, source })
     }
@@ -54,6 +56,19 @@ impl AppConfig {
         bytes.push(b'\n');
 
         replace_settings(paths, &path, &bytes).map_err(|source| ConfigError::Io { path, source })
+    }
+}
+
+/// A dangling symlink is an inaccessible profile, not a first launch.
+pub(crate) fn read_settings(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::symlink_metadata(path) {
+            Err(missing) if missing.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(other) => Err(other),
+            Ok(_) => Err(error),
+        },
+        Err(error) => Err(error),
     }
 }
 
@@ -110,7 +125,19 @@ fn present_ratings<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<StoredR
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StoredRating(#[serde(with = "RatingName")] pub(crate) Rating);
+pub(crate) struct StoredRating(
+    #[serde(
+        serialize_with = "RatingName::serialize",
+        deserialize_with = "rating_string"
+    )]
+    pub(crate) Rating,
+);
+
+// Serde also accepts externally tagged objects for unit variants. Only a
+// literal rating name may grant permission to display a post.
+fn rating_string<'de, D: Deserializer<'de>>(d: D) -> Result<Rating, D::Error> {
+    RatingName::deserialize(String::deserialize(d)?.into_deserializer())
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "Rating", rename_all = "lowercase")]

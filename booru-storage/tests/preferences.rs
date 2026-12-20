@@ -134,6 +134,8 @@ fn malformed_and_future_documents_are_preserved_and_block_startup() {
         r#"{"version":1,"preferences":{"ratings":{"danbooru":null}}}"#,
         r#"{"version":1,"preferences":{"ratings":{"a b":[]}}}"#,
         r#"{"version":1,"preferences":{"ratings":{"danbooru":["bad"]}}}"#,
+        r#"{"version":1,"preferences":{"ratings":{"danbooru":[{"explicit":null}]}}}"#,
+        r#"{"version":1,"preferences":{"theme":{"B1":null}}}"#,
         r#"{"version":1,"preferences":{"ratings":{"danbooru":[],"danbooru":["general"]}}}"#,
     ] {
         fs::write(paths.gui_file(), invalid).unwrap();
@@ -307,6 +309,10 @@ fn failed_write_keeps_previous_file_snapshot_and_revision() {
         .env(CHILD, paths.config_dir())
         .output().unwrap();
     assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+        "{output:?}"
+    );
     assert_eq!(fs::read(paths.gui_file()).unwrap(), original);
     assert_eq!(fs::read_dir(paths.config_dir()).unwrap().count(), 1);
 }
@@ -333,4 +339,20 @@ fn export_is_an_allowlist_independent_of_the_profile_document() {
             "startup":"empty", "history_policy":"never"
         })
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_links_must_not_reset_or_replace_a_profile() {
+    use std::os::unix::fs::symlink;
+    let (_root, paths) = sandbox();
+    fs::create_dir(paths.config_dir()).unwrap();
+    for file in [paths.config_file(), paths.gui_file()] {
+        let mut store = PreferenceStore::open(&paths).unwrap();
+        symlink("missing.json", &file).unwrap();
+        assert!(PreferenceStore::open(&paths).is_err(), "{file:?}");
+        assert!(store.apply(0, |p| p.welcome_completed = true).is_err());
+        assert!(file.is_symlink());
+        fs::remove_file(file).unwrap();
+    }
 }

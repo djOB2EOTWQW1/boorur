@@ -119,3 +119,16 @@ fn legacy_config_ignores_gui_settings_and_preserves_them_on_save() {
         assert_eq!(fs::read(paths.gui_file()).unwrap(), gui);
     }
 }
+
+#[test]
+fn legacy_ratings_must_be_strings_even_for_known_names() {
+    let (_root, paths) = sandbox();
+    fs::create_dir(paths.config_dir()).unwrap();
+    let input = r#"{"ratings":[{"explicit":null}]}"#;
+    fs::write(paths.config_file(), input).unwrap();
+    assert!(matches!(
+        AppConfig::load(&paths),
+        Err(ConfigError::Format { .. })
+    ));
+    assert_eq!(fs::read_to_string(paths.config_file()).unwrap(), input);
+}
