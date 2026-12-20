@@ -18,7 +18,6 @@ impl VisiblePost {
     pub fn post(&self) -> &Post {
         &self.post
     }
-    #[allow(dead_code)]
     pub(crate) fn revoked(&self) -> watch::Receiver<()> {
         self.permission.subscribe()
     }

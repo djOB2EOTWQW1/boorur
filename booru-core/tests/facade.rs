@@ -57,6 +57,7 @@ impl Catalog {
             Some(format!("{}/preview/{number}", self.site)),
             has_file.then(|| format!("{}/original/{number}", self.site)),
         )
+        .with_sample(Some(format!("{}/sample/{number}", self.site)))
     }
 }
 
@@ -349,4 +350,90 @@ async fn switching_site_retires_pending_views_and_retains_original_jobs() {
         (second_job, &page_two.posts[0].post().id)
     );
     assert_ne!(done[0].saved_file, done[1].saved_file);
+}
+
+#[tokio::test(start_paused = true)]
+async fn blacklist_gates_viewport_sample_and_new_downloads() {
+    use booru_core::blacklist::*;
+    let Client {
+        mut app,
+        mut previews,
+        mut originals,
+    } = client();
+    let (provider, _) = Catalog::new("one");
+    let rules = ActiveRules::new(
+        provider.site.clone(),
+        true,
+        &[Rule {
+            id: RuleId(1),
+            scope: Scope::Global,
+            enabled: true,
+            except: Default::default(),
+            expression: Expression::parse("-cat").unwrap().unwrap(),
+        }],
+    );
+    let query = SearchQuery::new(vec![]);
+    let site = app.open_site(provider.clone());
+    site.start_filtered(
+        SearchQuery {
+            ratings: RatingSelection::Explicit(Default::default()),
+            ..query.clone()
+        },
+        rules.clone(),
+        page(1).size,
+        true,
+    )
+    .unwrap();
+    let empty = site.request_filtered().unwrap().await;
+    assert!(!site.finish_filtered(empty).unwrap().has_next);
+    assert!(provider.searches.lock().unwrap().is_empty());
+    site.start_filtered(query.clone(), rules.clone(), page(1).size, true)
+        .unwrap();
+    let first = site.request_filtered().unwrap().await;
+    let summary = site.finish_filtered(first).unwrap();
+    assert!(summary.has_next && summary.newly_visible == 0);
+    assert_eq!(summary.skipped, [skipped()]);
+    assert_eq!(*provider.searches.lock().unwrap(), [page(1)]);
+    let second = site.request_filtered().unwrap().await;
+    let summary = site.finish_filtered(second).unwrap();
+    assert!(!summary.has_next && summary.newly_visible == 0);
+    assert_eq!(site.filtered().unwrap().matched_count(), 2);
+    assert_eq!(site.filtered().unwrap().visible().count(), 0);
+    assert!(previews.try_recv().is_err());
+    site.reveal_filtered(true);
+    let shown = site.filtered().unwrap().visible().collect::<Vec<_>>();
+    site.set_filtered_visible(&shown[..1]).unwrap();
+    let mut preview = requested(&mut previews, "one/preview/9").await;
+    let sample = app.filtered_sample(&shown[0]).unwrap().unwrap();
+    let (sample_result, ()) = tokio::join!(sample, async {
+        let mut sample = requested(&mut previews, "one/sample/9").await;
+        app.site().unwrap().reveal_filtered(false);
+        timeout(WAIT, preview.closed()).await.unwrap();
+        timeout(WAIT, sample.closed()).await.unwrap();
+    });
+    assert!(sample_result.is_none());
+    assert!(app.filtered_sample(&shown[0]).is_err());
+    assert!(app.filtered_download(&shown[0]).is_err());
+    assert!(app.filtered_enqueue(&shown[0]).is_err());
+    assert!(app.site().unwrap().set_filtered_visible(&shown).is_err());
+    assert!(originals.try_recv().is_err());
+    assert!(
+        app.site()
+            .unwrap()
+            .filtered()
+            .unwrap()
+            .hidden(&shown[0].post().id)
+    );
+
+    let site = app.site().unwrap();
+    site.start_filtered(query.clone(), rules.clone(), page(1).size, true)
+        .unwrap();
+    site.reveal_filtered(true);
+    let stale = site.request_filtered().unwrap();
+    site.start_filtered(query, rules, page(1).size, true)
+        .unwrap();
+    let fresh = site.request_filtered().unwrap();
+    assert!(site.finish_filtered(stale.await).is_err());
+    assert!(!site.filtered().unwrap().temporary());
+    assert!(site.finish_filtered(fresh.await).is_ok());
 }

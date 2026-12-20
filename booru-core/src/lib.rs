@@ -20,7 +20,10 @@ pub use download::{
     DownloadControl, DownloadError, DownloadStore, DownloadStoreError, DownloadedPost, Original,
     OriginalBody, OriginalError, OriginalSource, QueueDownloadStore, SavedFile, download_post,
 };
-pub use facade::{AppFacade, SearchPage, SelectedPost, SiteSession};
+pub use facade::{
+    AppFacade, FilteredPage, FilteredPageSummary, FilteredSearchError, HiddenSelection, SearchPage,
+    SelectedPost, SiteSession,
+};
 pub use post::{DownloadUnavailable, MediaFormat, MediaKind, MediaMetadata, Post, PostId};
 pub use provider::{
     PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,
