@@ -399,6 +399,13 @@ impl AppFacade {
         self.tabs.get_mut(&id).unwrap().privacy = Privacy::Private;
         id
     }
+    /// Query component for opt-in download naming. None always omits the component.
+    pub fn download_query(&self, id: SessionId) -> Option<Vec<crate::Tag>> {
+        if self.privacy(id)? == Privacy::Private {
+            return None;
+        }
+        Some(self.session_draft(id)?.query.tags)
+    }
     pub fn privacy(&self, id: SessionId) -> Option<Privacy> {
         Some(self.tabs.get(&id)?.privacy)
     }

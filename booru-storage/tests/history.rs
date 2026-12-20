@@ -13,7 +13,7 @@ fn favorites_survive_history_clear_and_policy_changes() {
         assert_eq!(h.favorites(&site).unwrap(), vec![tag.clone()]);
         h.clear().unwrap();
     }
-    let mut h = History::open(&p, Never, 0).unwrap();
+    let h = History::open(&p, Never, 0).unwrap();
     assert_eq!(h.favorites(&site).unwrap(), vec![tag.clone()]);
     h.favorite(&site, &tag, false).unwrap();
     assert!(h.favorites(&site).unwrap().is_empty());

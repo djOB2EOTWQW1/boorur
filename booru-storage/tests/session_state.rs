@@ -147,3 +147,116 @@ async fn failed_save_preserves_live_feed_and_private_unload_needs_no_files() {
     assert!(s.feed().resolve(&post).is_none());
     assert_eq!(s.selected_post(), Some(&post.post().id));
 }
+
+#[tokio::test]
+async fn explicit_job_survives_private_unload_and_last_close() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let state = SessionState::new(&p);
+    let media = Media::new();
+    let mut a = app(&p, &media);
+    let (id, post) = loaded(&mut a, true).await;
+    assert!(a.download_query(id).is_none());
+    let (normal, other) = loaded(&mut a, false).await;
+    assert_eq!(a.download_query(normal).unwrap()[0].as_str(), "skyline");
+    let mut rx = a.downloads();
+    let job = a.session_enqueue(id, &post).unwrap();
+    assert_eq!(a.session_enqueue(normal, &other).unwrap(), job);
+    assert_eq!(state.unload_others(&mut a, normal).unwrap(), 1);
+    assert!(a.session_enqueue(id, &post).is_err());
+    state.close(&mut a, id, 2).unwrap();
+    state.close(&mut a, normal, 2).unwrap();
+    media.finish.add_permits(1);
+    let jobs = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        rx.wait_for(|v| {
+            v.iter()
+                .any(|j| j.id == job && matches!(j.state, DownloadState::Succeeded))
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(jobs.len(), 1);
+    let path = &jobs[0].saved_file.as_ref().unwrap().path;
+    assert!(path.starts_with(p.downloads_dir()));
+    assert_eq!(std::fs::read(path).unwrap(), b"original");
+}
+
+fn contains_marker(path: &std::path::Path) -> bool {
+    if path.is_dir() {
+        return std::fs::read_dir(path)
+            .unwrap()
+            .any(|e| contains_marker(&e.unwrap().path()));
+    }
+    let marker = b"skyline";
+    std::fs::read(path)
+        .unwrap()
+        .windows(marker.len())
+        .any(|s| s == marker)
+}
+
+#[tokio::test]
+async fn profile_after_exit() {
+    use booru_storage::{History, HistoryPolicy};
+    use std::process::Command;
+    if let Some(dir) = std::env::var_os("BOORUR_TEST_TAB_CHILD") {
+        let p = paths(std::path::Path::new(&dir));
+        let state = SessionState::new(&p);
+        let mut a = app(&p, &Media::new());
+        let private = std::env::var_os("PRIVATE_TAB").is_some();
+        let (id, post) = loaded(&mut a, private).await;
+        let mut h = History::open(&p, HistoryPolicy::Forever, 1).unwrap();
+        h.record_search(&a, id, 1).unwrap();
+        let s = a.session(id).unwrap();
+        let mut rx = s.thumbnails();
+        s.set_filtered_visible(&[post]).unwrap();
+        drop(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                rx.wait_for(|v| {
+                    matches!(v.first().map(|c| &c.state), Some(ThumbnailState::Ready(_)))
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+        );
+        state.unload(&mut a, id).unwrap();
+        state.save(&a, &[id], RestoreSession).unwrap();
+        assert_ne!(contains_marker(dir.as_ref()), private);
+        if std::env::var_os("ABRUPT_EXIT").is_some() {
+            std::process::exit(73)
+        }
+        state.close(&mut a, id, 2).unwrap();
+        assert_eq!(a.reopen_closed().is_none(), private);
+        return;
+    }
+    for private in [false, true] {
+        for crash in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["--exact", "profile_after_exit"])
+                .env("BOORUR_TEST_TAB_CHILD", root.path())
+                .env("TMPDIR", root.path())
+                .env_remove("PRIVATE_TAB")
+                .env_remove("ABRUPT_EXIT");
+            if private {
+                child.env("PRIVATE_TAB", "1");
+            }
+            if crash {
+                child.env("ABRUPT_EXIT", "1");
+            }
+            assert_eq!(
+                child.status().unwrap().code(),
+                Some(if crash { 73 } else { 0 })
+            );
+            assert_ne!(contains_marker(root.path()), private);
+            let p = paths(root.path());
+            assert_eq!(p.session_file().exists(), !private);
+            let mut h = History::open(&p, HistoryPolicy::Forever, 2).unwrap();
+            assert_eq!(h.recent(2).unwrap().len(), usize::from(!private));
+        }
+    }
+}
