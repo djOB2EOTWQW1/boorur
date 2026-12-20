@@ -26,3 +26,6 @@ pub use preferences::{
     Density, GuiPreferences, HistoryPolicy, Language, PreferenceError, PreferenceSnapshot,
     PreferenceStore, Startup, Theme,
 };
+
+mod rules;
+pub use rules::{RuleDocument, RuleStore, RulesError};

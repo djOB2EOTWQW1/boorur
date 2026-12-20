@@ -49,6 +49,10 @@ impl AppPaths {
         &self.data_dir
     }
 
+    pub fn rules_file(&self) -> PathBuf {
+        self.config_dir.join("rules.json")
+    }
+
     pub fn gui_file(&self) -> PathBuf {
         self.config_dir.join("gui.json")
     }
