@@ -1,7 +1,7 @@
 //! Wire values contain no provider URLs. Decimal strings preserve u64 values in JS.
 use booru_core::{
     AutocompleteState, DownloadError, DownloadJob, DownloadState, PostId, ProviderError, Rating,
-    RatingSelection, RetryError, SavedFile, SelectedPost, SkipReason, SkippedPost,
+    RatingSelection, RetryError, SavedFile, SkipReason, SkippedPost, visibility::VisiblePost,
 };
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Resume,
     Open {
         site: String,
     },
@@ -66,6 +67,13 @@ pub enum Command {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Resumed {
+        context: String,
+        ratings: Ratings,
+        posts: Vec<Post>,
+        after: Option<u32>,
+        revision: u32,
+    },
     Folder {
         path: Option<String>,
         is_default: bool,
@@ -268,7 +276,7 @@ pub struct Post {
     has_original: bool,
 }
 impl Post {
-    pub fn new(selection: String, selected: &SelectedPost) -> Self {
+    pub fn new(selection: String, selected: &VisiblePost) -> Self {
         let p = selected.post();
         Self {
             selection,

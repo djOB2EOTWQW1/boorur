@@ -38,7 +38,15 @@ fn provider(name: &str) -> Result<Arc<dyn Provider>> {
     let page = PostPage {
         posts: vec![
             post(1, Rating::Explicit, true),
-            post(u64::MAX, Rating::Safe, true),
+            post(
+                u64::MAX,
+                if name == "yande.re" {
+                    Rating::Safe
+                } else {
+                    Rating::General
+                },
+                true,
+            ),
             post(3, Rating::General, false),
         ],
         skipped: vec![SkippedPost {
@@ -48,6 +56,8 @@ fn provider(name: &str) -> Result<Arc<dyn Provider>> {
         has_next: true,
     };
     for ratings in [
+        RatingSelection::Explicit([Rating::General].into()),
+        RatingSelection::Explicit([Rating::Safe].into()),
         RatingSelection::Default,
         RatingSelection::Explicit([Rating::Explicit].into()),
     ] {
@@ -314,12 +324,12 @@ pub fn start(previews: Previews) -> Result<Session> {
     );
     let mut session = Session::new(
         facade,
-        RatingSelection::Default,
+        &paths,
         store,
         paths.downloads_dir(),
         previews,
         provider,
-    );
+    )?;
     session.offline_root = Some(root);
     Ok(session)
 }

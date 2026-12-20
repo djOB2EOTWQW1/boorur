@@ -1,5 +1,7 @@
 use super::dto::{Card, CardState, Error, Result};
-use booru_core::{PostId, SelectedPost, ThumbnailCacheError, ThumbnailCard, ThumbnailState};
+use booru_core::{
+    PostId, ThumbnailCacheError, ThumbnailCard, ThumbnailState, visibility::VisiblePost,
+};
 use std::{collections::HashMap, sync::Arc};
 use tauri::http::{Method, Request, Response, header};
 
@@ -28,7 +30,7 @@ impl Registry {
     // Replace the authorization set synchronously, before acknowledging a viewport change.
     pub fn replace<'a>(
         &mut self,
-        posts: impl Iterator<Item = (&'a String, &'a SelectedPost)>,
+        posts: impl Iterator<Item = (&'a String, &'a VisiblePost)>,
     ) -> u64 {
         self.generation += 1;
         self.visible.clear();

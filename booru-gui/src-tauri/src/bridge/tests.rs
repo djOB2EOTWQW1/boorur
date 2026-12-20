@@ -597,3 +597,29 @@ async fn gelbooru_offline_uses_general_and_rejects_malformed_credentials() {
             .all(|p| p["post"]["site"] == "gelbooru" && p["rating"] == "general")
     );
 }
+
+#[tokio::test]
+async fn reconnect_retires_access_but_keeps_loaded_posts() {
+    let mut c = Client::new();
+    let ctx = c.open().await;
+    let page = c.page(&ctx, 1).await;
+    let sel = &page["posts"][0]["selection"];
+    let uri = c.ready(sel, 1).await;
+    let id = c
+        .bridge
+        .with_client(&c.id, |s| Ok(s.connect(Channel::new(|_| Ok(())))))
+        .unwrap();
+    assert_eq!(c.status(&uri), 404);
+    assert!(matches!(
+        c.call(json!({"op":"jobs"})).await,
+        Err(Error::Stale)
+    ));
+    c.id = id;
+    let resumed = c.call(json!({"op":"resume"})).await.unwrap();
+    assert_eq!(resumed["posts"][0]["post"], page["posts"][0]["post"]);
+    assert_ne!(&resumed["posts"][0]["selection"], sel);
+    assert!(matches!(
+        c.call(json!({"op":"enqueue","selection":sel})).await,
+        Err(Error::UnknownSelection)
+    ));
+}

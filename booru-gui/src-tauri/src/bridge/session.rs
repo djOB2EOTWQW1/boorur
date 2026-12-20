@@ -15,14 +15,13 @@ use booru_api::{
     yandere::YandereProvider,
 };
 use booru_core::{
-    AppFacade, CancelResult, DownloadJob, JobId, PageRequest, PostId, Provider, RatingSelection,
-    SearchPage, SearchQuery, SelectedPost, SiteSession, Tag,
+    AccountScope, AppFacade, CancelResult, DownloadJob, FilteredPage, FilteredSearchError, JobId,
+    PageRequest, PostId, Provider, Rating, RatingSelection, SearchQuery, SessionId, TabSession,
+    Tag, visibility::VisiblePost,
 };
+use booru_storage::{AppPaths, DiskDownloadStore, FileStore, PreferenceStore, RuleStore};
 #[cfg(not(feature = "bridge-offline"))]
-use booru_storage::{
-    AppConfig, AppPaths, CachePolicy, CacheStore, DiskThumbnailCache, open_profile,
-};
-use booru_storage::{DiskDownloadStore, FileStore};
+use booru_storage::{CachePolicy, CacheStore, DiskThumbnailCache, open_profile};
 use tauri::ipc::Channel;
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -37,7 +36,6 @@ pub fn online(previews: Previews) -> Result<Session> {
 
 #[cfg(not(feature = "bridge-offline"))]
 pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session> {
-    let config = AppConfig::load(paths).map_err(|_| Error::Unavailable)?;
     let cache = CacheStore::open(paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
     let store = Arc::new(DiskDownloadStore::from_paths(paths));
     let facade = AppFacade::new(
@@ -46,9 +44,9 @@ pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session
         Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
         store.clone(),
     );
-    Ok(Session::new(
+    Session::new(
         facade,
-        config.ratings,
+        paths,
         store,
         paths.downloads_dir(),
         previews,
@@ -65,7 +63,7 @@ pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session
             "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
             _ => Err(Error::UnknownSite),
         },
-    ))
+    )
 }
 
 // Replacing a subscription closes its old channel producer, including on reload.
@@ -100,34 +98,49 @@ fn subscribe<T: Send + Sync + Clone + 'static>(
     }))
 }
 
-#[derive(Clone)]
-struct Cursor {
-    revision: u32,
-    query: SearchQuery,
-    page: PageRequest,
+#[derive(Default)]
+struct Tab {
+    id: Option<SessionId>,
+    source: Option<Arc<dyn Provider>>,
+    private: bool,
+    size: Option<std::num::NonZeroU32>,
+    ratings: RatingSelection,
+    context: u64,
+    search_revision: u32,
+    next: Option<u32>,
+    pending: Option<u32>,
+    seen: HashSet<PostId>,
+    selected: HashMap<String, VisiblePost>,
+    sample: Option<Subscription>,
+    suggestions: Option<Subscription>,
+    thumbnails: Option<Subscription>,
+}
+
+fn supported(site: &str) -> &'static [Rating] {
+    use Rating::*;
+    if site == "yande.re" {
+        &[Safe, Questionable, Explicit]
+    } else {
+        &[General, Sensitive, Questionable, Explicit]
+    }
 }
 
 pub struct Session {
+    tab: Tab,
+    epoch: u64,
+    preferences: PreferenceStore,
+    rules: RuleStore,
+    account: u64,
     facade: AppFacade,
     pub(super) provider: fn(&str) -> Result<Arc<dyn Provider>>,
-    ratings: RatingSelection,
     default_store: Arc<DiskDownloadStore>,
     default_folder: PathBuf,
     folder: PathBuf,
     quitting: bool,
-    sample: Option<Subscription>,
     client: u64,
-    context: u64,
-    search_revision: u32,
-    next: Option<Cursor>,
-    pending: Option<(Cursor, bool)>,
-    seen: HashSet<PostId>,
-    selected: HashMap<String, SelectedPost>,
     previews: Previews,
     events: Option<Channel<Event>>,
     queue: Option<Subscription>,
-    suggestions: Option<Subscription>,
-    thumbnails: Option<Subscription>,
     jobs: watch::Receiver<Vec<DownloadJob>>,
     // The session owns cleanup, independently of any tasks that still hold media adapters.
     #[cfg(any(test, feature = "bridge-offline"))]
@@ -137,43 +150,45 @@ pub struct Session {
 impl Session {
     pub fn new(
         facade: AppFacade,
-        ratings: RatingSelection,
+        paths: &AppPaths,
         default_store: Arc<DiskDownloadStore>,
         default_folder: PathBuf,
         previews: Previews,
         provider: fn(&str) -> Result<Arc<dyn Provider>>,
-    ) -> Self {
+    ) -> Result<Self> {
         let jobs = facade.downloads();
-        Self {
+        let preferences = PreferenceStore::open(paths).map_err(|_| Error::Unavailable)?;
+        let ratings = booru_storage::AppConfig::load(paths)
+            .map_err(|_| Error::Unavailable)?
+            .ratings;
+        Ok(Self {
+            tab: Tab {
+                ratings,
+                ..Default::default()
+            },
+            epoch: 0,
+            account: 1,
+            preferences,
+            rules: RuleStore::open(paths).map_err(|_| Error::Unavailable)?,
             facade,
             provider,
-            ratings,
             default_store,
             folder: default_folder.clone(),
             default_folder,
             quitting: false,
-            sample: None,
             client: 0,
-            context: 0,
-            search_revision: 0,
-            next: None,
-            pending: None,
-            seen: HashSet::new(),
-            selected: HashMap::new(),
             previews,
             events: None,
             queue: None,
-            suggestions: None,
-            thumbnails: None,
+
             jobs,
             #[cfg(any(test, feature = "bridge-offline"))]
             offline_root: None,
-        }
+        })
     }
 
     pub fn connect(&mut self, events: Channel<Event>) -> String {
-        self.reset();
-        self.facade.close_site();
+        self.retire();
         self.client += 1;
         self.queue = Some(subscribe(self.jobs.clone(), events.clone(), |jobs| {
             Some(Event::Queue {
@@ -192,134 +207,181 @@ impl Session {
         }
     }
 
-    fn site(&mut self) -> Result<&mut SiteSession> {
-        self.facade.site().ok_or(Error::SiteRequired)
+    fn id(&self) -> Result<SessionId> {
+        self.tab.id.ok_or(Error::SiteRequired)
     }
-
-    fn clear_page(&mut self) {
-        self.sample = None;
-        self.thumbnails = None;
-        self.previews.lock().unwrap().replace(std::iter::empty());
-        self.selected.clear();
-        self.seen.clear();
-        self.next = None;
-        self.pending = None;
-        if let Some(site) = self.facade.site() {
-            site.set_visible(&[]);
+    fn site(&mut self) -> Result<&mut TabSession> {
+        self.facade.session(self.id()?).ok_or(Error::SiteRequired)
+    }
+    fn activate(&mut self, size: std::num::NonZeroU32) -> Result<()> {
+        let provider = self.tab.source.clone().ok_or(Error::SiteRequired)?;
+        let site = provider.site_id().clone();
+        if self.tab.size != Some(size) {
+            if let Some(id) = self.tab.id.take() {
+                self.facade.close_session(id);
+            }
+            let query = SearchQuery {
+                tags: vec![],
+                ratings: self.tab.ratings.clone(),
+            };
+            self.tab.id = Some(if self.tab.private {
+                self.facade.create_private_session(site.clone(), query)
+            } else {
+                self.facade.create_session(site.clone(), query)
+            });
+            self.tab.size = Some(size);
         }
+        let account = if site.as_str() == "gelbooru" {
+            AccountScope::Authenticated(self.account)
+        } else {
+            AccountScope::Anonymous
+        };
+        self.facade
+            .activate_session(
+                self.id()?,
+                account,
+                self.rules.current().active(&site),
+                size,
+                move |_| Ok(provider),
+            )
+            .map_err(|_| Error::Unavailable)?;
+        Ok(())
     }
-
-    fn reset(&mut self) {
-        self.clear_page();
-        self.suggestions = None;
-        if let Some(site) = self.facade.site() {
+    fn release(&mut self) {
+        self.tab.sample = None;
+        self.tab.thumbnails = None;
+        self.tab.suggestions = None;
+        self.previews.lock().unwrap().replace(std::iter::empty());
+        if let Ok(site) = self.site() {
+            let _ = site.set_focus(None);
+            let _ = site.set_filtered_visible(&[]);
             site.set_input("", None);
         }
-        self.context += 1;
-        self.search_revision = 0;
     }
-
+    fn retire(&mut self) {
+        self.release();
+        self.epoch += 1;
+        self.tab.context = self.epoch;
+        self.tab.pending = None;
+        self.tab.selected.clear();
+        self.tab.seen.clear();
+    }
+    fn reset(&mut self) {
+        self.retire();
+        if let Some(id) = self.tab.id.take() {
+            self.facade.close_session(id);
+        }
+        self.tab = Tab {
+            private: self.tab.private,
+            context: self.epoch,
+            ratings: self.tab.ratings.clone(),
+            ..Default::default()
+        };
+    }
     fn context(&self) -> Reply {
         Reply::Context {
-            context: self.context.to_string(),
-            ratings: (&self.ratings).into(),
+            context: self.tab.context.to_string(),
+            ratings: (&self.tab.ratings).into(),
         }
     }
-
+    fn collect_posts(&mut self) -> Vec<dto::Post> {
+        let mut posts = Vec::new();
+        if let Some(site) = self.tab.id.and_then(|id| self.facade.session(id)) {
+            for post in site.feed().visible() {
+                if self.tab.seen.insert(post.post().id.clone()) {
+                    let key = format!(
+                        "{}-{}-{}",
+                        self.tab.context,
+                        self.tab.search_revision,
+                        self.tab.seen.len()
+                    );
+                    posts.push(dto::Post::new(key.clone(), &post));
+                    self.tab.selected.insert(key, post);
+                }
+            }
+        }
+        posts
+    }
+    fn resume(&mut self) -> Reply {
+        self.tab.seen.clear();
+        Reply::Resumed {
+            posts: self.collect_posts(),
+            context: self.tab.context.to_string(),
+            ratings: (&self.tab.ratings).into(),
+            after: self.tab.next,
+            revision: self.tab.search_revision,
+        }
+    }
     pub fn search(
         &mut self,
         context: &str,
         revision: u32,
         tags: Vec<String>,
         page: PageRequest,
-    ) -> Result<impl Future<Output = Result<SearchPage>> + Send + use<>> {
-        if self.facade.site().is_none() {
-            return Err(Error::SiteRequired);
-        }
-        if self.context.to_string() != context || revision <= self.search_revision {
+    ) -> Result<impl Future<Output = Result<FilteredPage>> + Send + use<>> {
+        self.id()?;
+        if self.tab.context.to_string() != context || revision <= self.tab.search_revision {
             return Err(Error::Stale);
         }
-        self.search_revision = revision;
-        self.pending = None;
+        if page.number.get() != 1 {
+            return Err(Error::InvalidArguments);
+        }
         let tags = tags
             .iter()
             .map(|s| Tag::new(s))
             .collect::<std::result::Result<_, _>>()
             .map_err(|_| Error::InvalidArguments)?;
-        let query = SearchQuery {
-            tags,
-            ratings: self.ratings.clone(),
-        };
-        let request = self.site()?.search(&query, page);
-        self.pending = Some((
-            Cursor {
-                revision,
-                query,
-                page,
-            },
-            false,
-        ));
-        Ok(async move { Ok(request.await?) })
+        self.release();
+        self.tab.selected.clear();
+        self.tab.seen.clear();
+        self.tab.next = None;
+        self.activate(page.size)?;
+        self.site()?.start_search(tags, true);
+        self.request(revision)
     }
-
+    fn request(
+        &mut self,
+        revision: u32,
+    ) -> Result<impl Future<Output = Result<FilteredPage>> + Send + use<>> {
+        let request = self.site()?.request_filtered().ok_or(Error::Stale)?;
+        self.tab.search_revision = revision;
+        self.tab.pending = Some(revision);
+        Ok(async move { Ok(request.await) })
+    }
     pub fn load_more(
         &mut self,
         context: &str,
         revision: u32,
         after: u32,
-    ) -> Result<impl Future<Output = Result<SearchPage>> + Send + use<>> {
-        let next = self.next.as_ref().ok_or(Error::Stale)?;
-        if self.context.to_string() != context
-            || revision <= self.search_revision
-            || self.pending.is_some()
-            || after != next.revision
+    ) -> Result<impl Future<Output = Result<FilteredPage>> + Send + use<>> {
+        if self.tab.context.to_string() != context
+            || revision <= self.tab.search_revision
+            || self.tab.pending.is_some()
+            || self.tab.next != Some(after)
         {
             return Err(Error::Stale);
         }
-        let mut next = next.clone();
-        let request = self.site()?.search(&next.query, next.page);
-        self.search_revision = revision;
-        next.revision = revision;
-        self.pending = Some((next, true));
-        Ok(async move { Ok(request.await?) })
+        self.request(revision)
     }
-
     pub fn finish(
         &mut self,
         context: &str,
         revision: u32,
-        result: Result<SearchPage>,
+        result: Result<FilteredPage>,
     ) -> Result<Reply> {
-        if self.context.to_string() != context || revision != self.search_revision {
+        if self.tab.context.to_string() != context || self.tab.pending != Some(revision) {
             return Err(Error::Stale);
         }
-        // Commit the continuation only on success. A retry still targets the same page.
-        let (mut cursor, append) = self.pending.take().ok_or(Error::Stale)?;
-        let page = result?;
-        if !append {
-            self.clear_page();
-        }
-        self.next = if page.has_next {
-            cursor.page.number.checked_add(1).map(|number| {
-                cursor.page.number = number;
-                cursor
-            })
-        } else {
-            None
-        };
-        let mut posts = Vec::with_capacity(page.posts.len());
-        for (index, post) in page.posts.into_iter().enumerate() {
-            if !self.seen.insert(post.post().id.clone()) {
-                continue;
-            }
-            let key = format!("{context}-{revision}-{index}");
-            posts.push(dto::Post::new(key.clone(), &post));
-            self.selected.insert(key, post);
-        }
+        self.tab.pending = None;
+        let page = self.site()?.finish_filtered(result?).map_err(|e| match e {
+            FilteredSearchError::Provider(e) => Error::from(e),
+            _ => Error::Stale,
+        })?;
+        self.tab.next = page.has_next.then_some(revision);
         Ok(Reply::Page {
-            posts,
+            posts: self.collect_posts(),
             skipped: page.skipped.into_iter().map(Into::into).collect(),
-            has_next: self.next.is_some(),
+            has_next: page.has_next,
         })
     }
 
@@ -337,11 +399,26 @@ impl Session {
         }
         let posts = selections
             .iter()
-            .map(|s| self.selected.get(s).cloned().ok_or(Error::UnknownSelection))
+            .map(|s| {
+                self.tab
+                    .selected
+                    .get(s)
+                    .cloned()
+                    .ok_or(Error::UnknownSelection)
+            })
             .collect::<Result<Vec<_>>>()?;
         let events = self.events.clone().ok_or(Error::Stale)?;
         let previews = self.previews.clone();
-        self.site()?;
+        let site = self.site()?;
+        site.set_filtered_visible(&posts)
+            .map_err(|_| Error::UnknownSelection)?;
+        site.set_focus(
+            focus
+                .as_ref()
+                .and_then(|f| selections.iter().position(|k| k == f))
+                .map(|i| &posts[i]),
+        )
+        .map_err(|_| Error::UnknownSelection)?;
         // Change focus before replacing visibility. Otherwise eviction can clear
         // the old key before we notice that its in-flight request needs aborting.
         let (generation, change) = {
@@ -350,15 +427,18 @@ impl Session {
             (registry.replace(selections.iter().zip(&posts)), change)
         };
         if let Some(version) = change {
-            self.sample = None;
+            self.tab.sample = None;
             if let Some(selection) = focus {
-                let request = self.facade.sample(&self.selected[&selection]);
+                let request = self
+                    .facade
+                    .session_sample(self.id()?, &self.tab.selected[&selection])
+                    .map_err(|_| Error::UnknownSelection)?;
                 let registry = previews.clone();
                 let channel = events.clone();
-                self.sample = Some(Subscription(tokio::spawn(async move {
+                self.tab.sample = Some(Subscription(tokio::spawn(async move {
                     // A missing URL, fetch failure or rejected image ends the loading state too.
                     let uri = match request {
-                        Some(request) => request.await.ok().and_then(|bytes| {
+                        Some(request) => request.await.and_then(|r| r.ok()).and_then(|bytes| {
                             registry.lock().unwrap().sample(version, bytes.into())
                         }),
                         None => None,
@@ -372,16 +452,16 @@ impl Session {
             }
         }
         let site = self.site()?;
-        site.set_visible(&posts);
-        self.thumbnails = Some(subscribe(site.thumbnails(), events, move |cards| {
+
+        self.tab.thumbnails = Some(subscribe(site.thumbnails(), events, move |cards| {
             let cards = previews.lock().unwrap().snapshot(generation, cards)?;
             Some(Event::Thumbnails { revision, cards })
         }));
         Ok(())
     }
 
-    fn downloadable(&self, key: &str) -> Result<&SelectedPost> {
-        let post = self.selected.get(key).ok_or(Error::UnknownSelection)?;
+    fn downloadable(&self, key: &str) -> Result<&VisiblePost> {
+        let post = self.tab.selected.get(key).ok_or(Error::UnknownSelection)?;
         if self.quitting {
             return Err(Error::Stale);
         }
@@ -395,7 +475,10 @@ impl Session {
         &self,
         key: &str,
     ) -> Result<impl Future<Output = Result<Reply>> + Send + use<>> {
-        let request = self.facade.download(self.downloadable(key)?);
+        let request = self
+            .facade
+            .session_download(self.id()?, self.downloadable(key)?)
+            .map_err(|_| Error::UnknownSelection)?;
         Ok(async move {
             let saved = request.await.map_err(|e| Error::from(&e))?;
             Ok(Reply::Downloaded {
@@ -469,7 +552,14 @@ impl Session {
 
     pub(super) fn open(&mut self, provider: Arc<dyn Provider>) -> Reply {
         self.reset();
-        self.facade.open_site(provider);
+        let site = provider.site_id();
+        self.tab.ratings = self
+            .preferences
+            .snapshot()
+            .ratings(site, supported(site.as_str()));
+        self.tab.source = Some(provider);
+        self.activate(std::num::NonZeroU32::new(50).unwrap())
+            .expect("matching provider and rules");
         self.context()
     }
 
@@ -480,14 +570,23 @@ impl Session {
             }
             Command::Close => {
                 self.reset();
-                self.facade.close_site();
+
                 Ok(self.context())
             }
+            Command::Resume => Ok(self.resume()),
             Command::Ratings => Ok(self.context()),
             Command::SetRatings { ratings } => {
-                let ratings = ratings.try_into()?;
-                self.reset();
-                self.ratings = ratings;
+                let ratings: RatingSelection = ratings.try_into()?;
+                if let Some(provider) = self.tab.source.clone() {
+                    let site = provider.site_id();
+                    let ratings = ratings.for_site(supported(site.as_str()));
+                    self.retire();
+                    self.tab.next = None;
+                    self.facade.set_site_ratings(site, ratings.clone());
+                    self.tab.ratings = ratings;
+                } else {
+                    self.tab.ratings = ratings;
+                }
                 Ok(self.context())
             }
             Command::Suggest {
@@ -496,10 +595,10 @@ impl Session {
                 limit,
             } => {
                 let events = self.events.clone().ok_or(Error::Stale)?;
-                self.suggestions = None;
+                self.tab.suggestions = None;
                 let site = self.site()?;
                 site.set_input(&prefix, limit);
-                self.suggestions = Some(subscribe(site.suggestions(), events, move |state| {
+                self.tab.suggestions = Some(subscribe(site.suggestions(), events, move |state| {
                     Some(Event::Suggestions {
                         revision,
                         state: state.into(),
@@ -519,7 +618,10 @@ impl Session {
                 Ok(Reply::Done)
             }
             Command::Enqueue { selection } => {
-                let id = self.facade.enqueue(self.downloadable(&selection)?);
+                let id = self
+                    .facade
+                    .session_enqueue(self.id()?, self.downloadable(&selection)?)
+                    .map_err(|_| Error::UnknownSelection)?;
                 let index = self
                     .jobs
                     .borrow()
@@ -550,7 +652,7 @@ impl Session {
             }
             Command::Disconnect => {
                 self.reset();
-                self.facade.close_site();
+
                 self.events = None;
                 self.queue = None;
                 Ok(Reply::Done)
@@ -572,7 +674,7 @@ mod tests {
         let mut s = offline::start(Previews::default()).unwrap();
         s.connect(Channel::new(|_| Ok(())));
         s.open((s.provider)("yande.re").unwrap());
-        let context = s.context.to_string();
+        let context = s.tab.context.to_string();
         let page = s
             .search(
                 &context,
@@ -590,7 +692,7 @@ mod tests {
         };
         let key = posts[0].selection.clone();
         s.visible(1, vec![key.clone()], Some(key)).unwrap();
-        let task = s.sample.as_ref().unwrap().0.abort_handle();
+        let task = s.tab.sample.as_ref().unwrap().0.abort_handle();
         s.visible(2, vec![], None).unwrap();
         tokio::task::yield_now().await;
         assert!(task.is_finished());
