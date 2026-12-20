@@ -3,7 +3,10 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::{fs, io, path::PathBuf};
 use thiserror::Error;
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_initial.sql"),
+    include_str!("../migrations/002_post_metadata.sql"),
+];
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -24,6 +27,8 @@ pub enum StorageError {
     UnversionedSchema,
     #[error("invalid stored rating {0:?}")]
     InvalidRating(String),
+    #[error("invalid stored post metadata")]
+    InvalidMetadata,
     #[error("invalid stored tag: {0}")]
     InvalidTag(#[from] booru_core::TagError),
 }

@@ -28,7 +28,7 @@ fn first_open_creates_only_the_metadata_database() {
     assert!(!paths.config_dir().exists());
     assert!(!paths.cache_dir().exists());
     let conn = Connection::open(paths.metadata_file()).unwrap();
-    assert_eq!(version(&conn), 1);
+    assert_eq!(version(&conn), 2);
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
         .unwrap();
@@ -42,7 +42,7 @@ fn first_open_creates_only_the_metadata_database() {
 
 #[test]
 fn rejects_future_and_unversioned_databases_with_their_data_intact() {
-    for existing_version in [0, 2] {
+    for existing_version in [0, 3] {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(&root);
         fs::create_dir(paths.data_dir()).unwrap();
@@ -58,7 +58,7 @@ fn rejects_future_and_unversioned_databases_with_their_data_intact() {
         let error = MetadataStore::open(&paths).unwrap_err();
         match existing_version {
             0 => assert!(matches!(error, StorageError::UnversionedSchema)),
-            _ => assert!(matches!(error, StorageError::UnsupportedVersion(2))),
+            _ => assert!(matches!(error, StorageError::UnsupportedVersion(3))),
         }
         let conn = Connection::open(paths.metadata_file()).unwrap();
         assert_eq!(version(&conn), existing_version);
@@ -91,5 +91,42 @@ fn failed_migration_commit_rolls_back_schema_and_version_and_can_retry() {
         .unwrap();
     assert_eq!(count, 0);
     drop(MetadataStore::open(&paths).unwrap());
-    assert_eq!(version(&reader), 1);
+    assert_eq!(version(&reader), 2);
+}
+
+#[test]
+fn existing_v1_posts_keep_site_number_order_and_unknown_fields() {
+    use booru_core::{MediaMetadata, PostId, Rating, SiteId};
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    fs::create_dir(paths.data_dir()).unwrap();
+    let db = Connection::open(paths.metadata_file()).unwrap();
+    db.execute_batch(include_str!("../migrations/001_initial.sql"))
+        .unwrap();
+    db.execute_batch("PRAGMA user_version=1;
+        INSERT INTO posts VALUES ('a',x'FFFFFFFFFFFFFFFF','general','small','full');
+        INSERT INTO posts VALUES ('b',x'FFFFFFFFFFFFFFFF','safe',NULL,NULL);
+        INSERT INTO post_tags VALUES ('a',x'FFFFFFFFFFFFFFFF',2,'z'),('a',x'FFFFFFFFFFFFFFFF',1,'a'),('a',x'FFFFFFFFFFFFFFFF',0,'z');").unwrap();
+    for _ in 0..2 {
+        let mut store = MetadataStore::open(&paths).unwrap();
+        assert_eq!(version(&db), 2);
+        let id = |site| PostId {
+            site: SiteId::new(site).unwrap(),
+            number: u64::MAX,
+        };
+        let old = store.get_post(&id("a")).unwrap().unwrap();
+        assert_eq!(
+            old.tags.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
+            ["z", "a", "z"]
+        );
+        assert!(old.tags.iter().all(|t| t.category.is_none()));
+        assert_eq!(old.media, MediaMetadata::default());
+        assert_eq!(old.preview_url(), Some("small"));
+        assert_eq!(old.download_url(), Ok("full"));
+        assert_eq!(old.rating, Rating::General);
+        assert_eq!(
+            store.get_post(&id("b")).unwrap().unwrap().rating,
+            Rating::Safe
+        );
+    }
 }

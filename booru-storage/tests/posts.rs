@@ -163,3 +163,50 @@ fn schema_requires_an_eight_byte_blob_and_a_domain_rating() {
         );
     }
 }
+
+#[test]
+fn optional_metadata_survives_reopen_and_can_be_cleared() {
+    use booru_core::{MediaFormat, MediaKind, MediaMetadata, TagCategory};
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    let bare = post(
+        "a",
+        u64::MAX,
+        Rating::Safe,
+        &["x", "x", "y", "z", "a", "b", "c"],
+        None,
+        None,
+    );
+    for (format, kind, size) in [
+        (MediaFormat::Jpeg, MediaKind::Image, 0),
+        (MediaFormat::WebM, MediaKind::Video, u64::MAX),
+        (MediaFormat::Other("png".into()), MediaKind::Animation, 42),
+    ] {
+        let mut rich = bare.clone();
+        rich.media = MediaMetadata {
+            width: Some(u32::MAX),
+            height: None,
+            size_bytes: Some(size),
+            format: Some(format),
+            kind: Some(kind),
+        };
+        for (t, c) in rich.tags.iter_mut().zip([
+            TagCategory::Artist,
+            TagCategory::Other("general".into()),
+            TagCategory::General,
+            TagCategory::Character,
+            TagCategory::Copyright,
+            TagCategory::Meta,
+        ]) {
+            t.category = Some(c);
+        }
+        MetadataStore::open(&paths)
+            .unwrap()
+            .save_post(&rich)
+            .unwrap();
+        let mut store = MetadataStore::open(&paths).unwrap();
+        assert_eq!(store.get_post(&bare.id).unwrap(), Some(rich));
+        store.save_post(&bare).unwrap();
+        assert_eq!(store.get_post(&bare.id).unwrap().as_ref(), Some(&bare));
+    }
+}
