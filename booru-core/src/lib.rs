@@ -1,6 +1,8 @@
 //! Domain models shared by booru adapters and clients.
 
 mod autocomplete;
+mod bookmarks;
+pub use bookmarks::*;
 pub mod blacklist;
 mod capabilities;
 mod download;
