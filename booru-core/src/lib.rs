@@ -40,3 +40,5 @@ mod download_queue;
 pub use download_queue::{
     CancelResult, DownloadJob, DownloadQueue, DownloadState, JobId, RetryError,
 };
+
+pub mod visibility;
