@@ -738,3 +738,36 @@ async fn roles_reject_cross_window_calls_and_policy_retires_pending_work() {
         .unwrap();
     assert!(aux("settings", &settings, read).is_err());
 }
+
+#[tokio::test]
+async fn viewer_has_only_the_granted_focus_until_revocation() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let key = &page["posts"][0]["selection"];
+    let viewer = c
+        .bridge
+        .with_client(&c.id, |s| s.attach("viewer", Channel::new(|_| Ok(()))))
+        .unwrap();
+    let view = || {
+        c.bridge.aux(
+            "viewer",
+            &viewer,
+            serde_json::from_value(json!({"op":"view"})).unwrap(),
+        )
+    };
+    let grant = json!({"op":"grant_view","selection":key});
+    assert!(c.call(grant.clone()).await.is_err());
+    c.call(json!({"op":"visible","selections":[key],"focus":key,"revision":1}))
+        .await
+        .unwrap();
+    assert!(view().is_err());
+    c.call(grant).await.unwrap();
+    let result = serde_json::to_value(view().unwrap()).unwrap();
+    assert_eq!(result["post"], page["posts"][0]["post"]);
+    assert!(result.get("selection").is_none());
+    c.call(json!({"op":"visible","selections":[],"revision":2}))
+        .await
+        .unwrap();
+    assert!(view().is_err());
+}

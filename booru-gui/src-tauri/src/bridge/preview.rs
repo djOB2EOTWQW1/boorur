@@ -73,6 +73,9 @@ impl Registry {
     }
 
     fn register(&mut self, selection: &str, bytes: &Arc<[u8]>) -> Result<String> {
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err(Error::PreviewCapacity);
+        }
         if let Some(entry) = self.entries.get(selection)
             && Arc::ptr_eq(&entry.bytes, bytes)
         {
@@ -233,6 +236,11 @@ mod tests {
         ));
         store.replace(std::iter::empty());
         let mut large = PNG.to_vec();
+        large.resize(MAX_BYTES / 2 + 1, 0);
+        assert!(matches!(
+            store.register("oversize", &Arc::from(large.clone())),
+            Err(Error::PreviewCapacity)
+        ));
         large.resize(MAX_BYTES / 2, 0);
         let large = Arc::from(large);
         store.register("a", &large).unwrap();

@@ -5,6 +5,7 @@ use tauri::ipc::Channel;
 #[derive(Default)]
 pub(super) struct Windows {
     serial: u64,
+    grant: Option<(String, String)>,
     settings: Option<(String, Channel<Event>)>,
     viewer: Option<(String, Channel<Event>)>,
 }
@@ -35,7 +36,29 @@ impl Windows {
             Err(Error::Stale)
         }
     }
+    pub fn grant(&mut self, selection: String) -> Result<()> {
+        if self.viewer.is_none() {
+            return Err(Error::Stale);
+        }
+        self.revoke();
+        self.serial += 1;
+        self.grant = Some((self.serial.to_string(), selection));
+        Ok(())
+    }
+    pub fn view(&self) -> Result<&(String, String)> {
+        self.grant.as_ref().ok_or(Error::AccessDenied)
+    }
+    pub fn revoke(&mut self) {
+        if let Some((grant, _)) = self.grant.take()
+            && let Some((_, channel)) = &self.viewer
+        {
+            let _ = channel.send(Event::Revoked { grant });
+        }
+    }
     pub fn detach(&mut self, label: &str) {
+        if label == "viewer" {
+            self.revoke();
+        }
         if let Ok(slot) = self.slot(label)
             && let Some((_, events)) = slot.take()
         {

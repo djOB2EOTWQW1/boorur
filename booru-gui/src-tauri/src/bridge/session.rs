@@ -106,11 +106,13 @@ struct Tab {
     size: Option<std::num::NonZeroU32>,
     ratings: RatingSelection,
     context: u64,
+    feed_revision: u32,
     search_revision: u32,
     next: Option<u32>,
     pending: Option<u32>,
     seen: HashSet<PostId>,
     selected: HashMap<String, VisiblePost>,
+    focus: Option<String>,
     sample: Option<Subscription>,
     suggestions: Option<Subscription>,
     thumbnails: Option<Subscription>,
@@ -237,6 +239,14 @@ impl Session {
             (_, Command::Disconnect) => {
                 self.detach(label);
                 Ok(Reply::Done)
+            }
+            ("viewer", Command::View) => {
+                let (grant, key) = self.windows.view()?;
+                let post = self.tab.selected.get(key).ok_or(Error::Stale)?;
+                Ok(Reply::View {
+                    grant: grant.clone(),
+                    post: (&post.post().id).into(),
+                })
             }
             ("settings", Command::Policy { site }) => self.policy(&site, None),
             (
@@ -385,6 +395,8 @@ impl Session {
         Ok(())
     }
     fn release(&mut self) {
+        self.windows.revoke();
+        self.tab.focus = None;
         self.tab.sample = None;
         self.tab.thumbnails = None;
         self.tab.suggestions = None;
@@ -429,7 +441,7 @@ impl Session {
                     let key = format!(
                         "{}-{}-{}",
                         self.tab.context,
-                        self.tab.search_revision,
+                        self.tab.feed_revision,
                         self.tab.seen.len()
                     );
                     posts.push(dto::Post::new(key.clone(), &post));
@@ -478,6 +490,7 @@ impl Session {
         self.tab.selected.clear();
         self.tab.seen.clear();
         self.tab.next = None;
+        self.tab.feed_revision = revision;
         self.activate(page.size)?;
         self.site()?.start_search(tags, true);
         self.request(revision)
@@ -571,6 +584,8 @@ impl Session {
             (registry.replace(selections.iter().zip(&posts)), change)
         };
         if let Some(version) = change {
+            self.windows.revoke();
+            self.tab.focus = focus.clone();
             self.tab.sample = None;
             if let Some(selection) = focus {
                 let request = self
@@ -718,6 +733,14 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
+            Command::View => Err(Error::AccessDenied),
+            Command::GrantView { selection } => {
+                if self.tab.focus.as_ref() != Some(&selection) {
+                    return Err(Error::UnknownSelection);
+                }
+                self.windows.grant(selection)?;
+                Ok(Reply::Done)
+            }
             Command::Open { .. } | Command::SaveGelbooru { .. } => {
                 unreachable!("handled asynchronously")
             }

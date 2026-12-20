@@ -9,6 +9,10 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    GrantView {
+        selection: String,
+    },
+    View,
     Resume,
     NewTab {
         private: bool,
@@ -87,6 +91,10 @@ pub enum Command {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    View {
+        post: Id,
+        grant: String,
+    },
     Policy {
         ratings: Ratings,
         revision: String,
@@ -133,6 +141,9 @@ pub enum Reply {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    Revoked {
+        grant: String,
+    },
     Disconnected,
     Invalidated {
         context: String,
