@@ -96,3 +96,71 @@ fn online_browsing_and_queue_commands_use_only_config_and_cache_before_downloadi
     assert!(!root.path().join("cache/boorur/offline").exists());
     assert!(!root.path().join("data").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn gui_edits_never_change_terminal_ratings() {
+    use booru_core::{Rating, SiteId};
+    use booru_storage::{AppPaths, PreferenceStore};
+    use serde_json::{Value, json};
+    use std::{fs, io::Write, process::Stdio};
+
+    for (legacy, expected) in [
+        (None, json!("default")),
+        (Some(r#"{"ratings":[]}"#), json!([])),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        let paths = AppPaths::new(
+            base.join("config/boorur"),
+            base.join("data/boorur"),
+            base.join("cache/boorur"),
+        );
+        if let Some(input) = legacy {
+            fs::create_dir_all(paths.config_dir()).unwrap();
+            fs::write(paths.config_file(), input).unwrap();
+        }
+        let check = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_booru-cli"));
+            command.arg("session");
+            if !cfg!(feature = "offline") {
+                command.arg("--online");
+            }
+            // No site is opened. Only the local session policy is queried.
+            let mut child = command
+                .env("XDG_CONFIG_HOME", base.join("config"))
+                .env("XDG_CACHE_HOME", base.join("cache"))
+                .env("XDG_DATA_HOME", base.join("data"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"{\"id\":1,\"command\":\"ratings.get\"}\n")
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(reply["result"]["ratings"], expected);
+        };
+        check();
+        let mut gui = PreferenceStore::open(&paths).unwrap();
+        gui.apply(0, |p| {
+            p.set_ratings(
+                &SiteId::new("danbooru").unwrap(),
+                Some([Rating::General].into()),
+            )
+        })
+        .unwrap();
+        check();
+        fs::write(paths.gui_file(), "{").unwrap();
+        check();
+        assert_eq!(
+            fs::read_to_string(paths.config_file()).ok().as_deref(),
+            legacy
+        );
+    }
+}
