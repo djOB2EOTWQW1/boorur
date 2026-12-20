@@ -86,3 +86,38 @@ fn errors_and_bounds() {
         assert!(Expression::parse(&bad).is_err());
     }
 }
+
+use booru_core::SiteId;
+
+fn site(s: &str) -> SiteId {
+    SiteId::new(s).unwrap()
+}
+fn rule(id: u64, scope: Scope, s: &str) -> Rule {
+    Rule {
+        id: RuleId(id),
+        scope,
+        enabled: true,
+        except: Default::default(),
+        expression: Expression::parse(s).unwrap().unwrap(),
+    }
+}
+#[test]
+fn duplicates_are_advisory_and_scoped() {
+    let a = site("a");
+    let mut rules = vec![
+        rule(1, Scope::Global, "cat white"),
+        rule(2, Scope::Global, "cat AND (white) # other"),
+        rule(3, Scope::Site(a.clone()), "cat white"),
+        rule(4, Scope::Global, "white cat"),
+    ];
+    assert_eq!(duplicates(&rules), [(RuleId(1), RuleId(2))]);
+    rules[0].except.insert(a.clone());
+    rules[3].enabled = false;
+    let hits = |site: SiteId, globals| {
+        ActiveRules::new(site, globals, &rules).matches(&tags("cat white white"))
+    };
+    assert_eq!(hits(a.clone(), true), [RuleId(2), RuleId(3)]);
+    assert_eq!(hits(a, false), [RuleId(3)]);
+    assert_eq!(hits(site("b"), true), [RuleId(1), RuleId(2)]);
+    assert!(hits(site("b"), false).is_empty());
+}

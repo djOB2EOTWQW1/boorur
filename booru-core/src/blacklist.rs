@@ -253,3 +253,74 @@ impl Parser<'_> {
         Ok(())
     }
 }
+
+use crate::SiteId;
+use std::collections::{HashMap, HashSet};
+
+/// Stable across reordering and scoped text edits. Unique across a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RuleId(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    Global,
+    Site(SiteId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub id: RuleId,
+    pub scope: Scope,
+    pub enabled: bool,
+    /// Site exclusions on global rules.
+    pub except: HashSet<SiteId>,
+    pub expression: Expression,
+}
+
+pub const MAX_RULES: usize = 10_000;
+
+/// Return (first, duplicate) IDs. Keep both switches independent.
+pub fn duplicates(rules: &[Rule]) -> Vec<(RuleId, RuleId)> {
+    let mut first = HashMap::new();
+    let mut pairs = Vec::new();
+    for r in rules {
+        let id = first.entry((&r.scope, &r.expression)).or_insert(r.id);
+        if *id != r.id {
+            pairs.push((*id, r.id))
+        }
+    }
+    pairs
+}
+
+#[derive(Clone, Debug)]
+pub struct ActiveRules {
+    site: SiteId,
+    rules: Vec<(RuleId, Expression)>,
+}
+
+impl ActiveRules {
+    /// Compile one site's view of a validated document in document order.
+    pub fn new(site: SiteId, globals: bool, rules: &[Rule]) -> Self {
+        let rules = rules
+            .iter()
+            .filter(|r| {
+                r.enabled
+                    && match &r.scope {
+                        Scope::Global => globals && !r.except.contains(&site),
+                        Scope::Site(key) => key == &site,
+                    }
+            })
+            .map(|r| (r.id, r.expression.clone()))
+            .collect();
+        Self { site, rules }
+    }
+    pub fn site(&self) -> &SiteId {
+        &self.site
+    }
+    pub fn matches(&self, tags: &[PostTag]) -> Vec<RuleId> {
+        self.rules
+            .iter()
+            .filter_map(|(id, expr)| expr.matches(tags).then_some(*id))
+            .collect()
+    }
+}
