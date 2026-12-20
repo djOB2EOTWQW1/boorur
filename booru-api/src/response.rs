@@ -5,6 +5,7 @@ use booru_core::{
     Post, PostId, PostPage, ProviderError, SiteId, SkipReason, SkippedPost, Tag, TagSuggestion,
 };
 use reqwest::{Response, StatusCode, header::RETRY_AFTER};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::RatingMappingError;
@@ -59,9 +60,27 @@ fn retry_delay(value: &str) -> Option<Duration> {
     )
 }
 
+/// Use with serde(default). Only an absent key becomes None. A present
+/// value, including null, must deserialize as T without inspecting error text.
+#[derive(Default)]
+pub(crate) struct Required<T>(Option<T>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Required<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(|value| Self(Some(value)))
+    }
+}
+
+impl<T> Required<T> {
+    pub(crate) fn get(self) -> Result<T, ProviderError> {
+        self.0
+            .ok_or(ProviderError::InvalidResponse(ResponseIssue::MissingField))
+    }
+}
+
 pub(crate) struct PostFields {
     pub id: u64,
-    pub tags: String,
+    pub tags: Required<String>,
     pub preview_url: Option<String>,
     pub sample_url: Option<String>,
     pub file_url: Option<String>,
@@ -107,6 +126,9 @@ pub(crate) fn post_rows(
         ..PostPage::default()
     };
     for row in rows {
+        if !row.is_object() {
+            return Err(invalid());
+        }
         let code = row
             .get("rating")
             .ok_or(ProviderError::InvalidResponse(ResponseIssue::MissingField))?
@@ -128,6 +150,7 @@ pub(crate) fn post_rows(
         let fields = decode(row).map_err(json_error)?;
         let tags = fields
             .tags
+            .get()?
             .split_whitespace()
             .map(Tag::new)
             .collect::<Result<_, _>>()
@@ -145,7 +168,7 @@ pub(crate) fn post_rows(
 }
 
 pub(crate) struct TagFields {
-    pub name: String,
+    pub name: Required<String>,
     pub count: Option<u64>,
 }
 
@@ -154,14 +177,17 @@ pub(crate) fn suggestions(
     prefix: &str,
     limit: NonZeroU32,
 ) -> Result<Vec<TagSuggestion>, ProviderError> {
-    rows.filter(|row| row.name.starts_with(prefix))
-        .take(limit.get() as usize)
-        .map(|row| {
-            Ok(TagSuggestion {
+    let mut result = Vec::new();
+    for row in rows {
+        // Validate the entire response even when the visible prefix is full.
+        let name = row.name.get()?;
+        if result.len() < limit.get() as usize && name.starts_with(prefix) {
+            result.push(TagSuggestion {
                 category: None,
-                name: Tag::new(&row.name).map_err(|_| invalid())?,
+                name: Tag::new(&name).map_err(|_| invalid())?,
                 post_count: row.count,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(result)
 }

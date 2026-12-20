@@ -2,12 +2,13 @@ use booru_core::{PostPage, ProviderError, SiteId, TagSuggestion};
 use serde::Deserialize;
 use std::num::NonZeroU32;
 
-use crate::response::{self, PostFields, TagFields};
+use crate::response::{self, PostFields, Required, TagFields};
 
 #[derive(Deserialize)]
 struct PostRow {
     id: u64,
-    tag_string: String,
+    #[serde(default)]
+    tag_string: Required<String>,
     preview_file_url: Option<String>,
     large_file_url: Option<String>,
     file_url: Option<String>,
@@ -32,7 +33,8 @@ pub(super) fn posts(
 
 #[derive(Deserialize)]
 struct TagRow {
-    name: String,
+    #[serde(default)]
+    name: Required<String>,
     post_count: Option<u64>,
 }
 

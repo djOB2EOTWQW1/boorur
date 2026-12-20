@@ -462,3 +462,28 @@ async fn untrusted_response_causes_are_distinct() {
     assert_eq!(d.status, Some(503));
     assert_eq!(d.retry_after, Some(Duration::from_secs(3)));
 }
+
+#[tokio::test]
+async fn required_fields_are_distinct_from_invalid_values() {
+    use booru_core::ResponseIssue;
+    let mut posts: Value = serde_json::from_slice(POSTS).unwrap();
+    let mut tags: Value = serde_json::from_slice(TAGS).unwrap();
+    posts[0].as_object_mut().unwrap().remove("tags");
+    tags[0].as_object_mut().unwrap().remove("name");
+    for issue in [ResponseIssue::MissingField, ResponseIssue::Invalid] {
+        let adapter = replay(POST_URL, posts.to_string().into_bytes());
+        assert_eq!(
+            adapter.search(&search(), page(1, 2)).await,
+            Err(ProviderError::InvalidResponse(issue))
+        );
+        let adapter = replay(TAG_URL, tags.to_string().into_bytes());
+        assert_eq!(
+            adapter
+                .suggest_tags("landsc", NonZeroU32::new(3).unwrap())
+                .await,
+            Err(ProviderError::InvalidResponse(issue))
+        );
+        posts[0]["tags"] = Value::Null;
+        tags[0]["name"] = Value::Null;
+    }
+}

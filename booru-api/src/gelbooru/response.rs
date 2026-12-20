@@ -1,20 +1,21 @@
 use std::num::NonZeroU32;
 
-use crate::response::{self, PostFields, TagFields};
+use crate::response::{self, PostFields, Required, TagFields};
 use booru_core::{PageRequest, PostPage, ProviderError, SiteId, TagSuggestion};
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::Value;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Attributes {
-    count: u64,
-    offset: u64,
+    count: Required<u64>,
+    offset: Required<u64>,
 }
 
 #[derive(Deserialize)]
 struct Posts {
-    #[serde(rename = "@attributes")]
+    #[serde(default, rename = "@attributes")]
     meta: Attributes,
     #[serde(default)]
     post: Vec<Value>,
@@ -23,7 +24,8 @@ struct Posts {
 #[derive(Deserialize)]
 struct PostRow {
     id: u64,
-    tags: String,
+    #[serde(default)]
+    tags: Required<String>,
     preview_url: Option<String>,
     sample_url: Option<String>,
     file_url: Option<String>,
@@ -53,9 +55,11 @@ pub(super) fn posts(
     page: PageRequest,
 ) -> Result<PostPage, ProviderError> {
     let Posts { meta, post } = serde_json::from_slice(bytes).map_err(response::json_error)?;
+    let count = meta.count.get()?;
+    let offset = meta.offset.get()?;
     let len = post.len() as u64;
-    if meta.offset != u64::from(page.number.get() - 1) * u64::from(page.size.get())
-        || (len == 0 && meta.offset < meta.count)
+    if offset != u64::from(page.number.get() - 1) * u64::from(page.size.get())
+        || (len == 0 && offset < count)
     {
         return Err(invalid());
     }
@@ -69,20 +73,21 @@ pub(super) fn posts(
             file_url: media(row.file_url),
         })
     })?;
-    result.has_next = meta.offset.saturating_add(len) < meta.count;
+    result.has_next = offset.saturating_add(len) < count;
     Ok(result)
 }
 
 #[derive(Deserialize)]
 struct Tags {
-    #[serde(rename = "@attributes")]
+    #[serde(default, rename = "@attributes")]
     meta: Attributes,
     #[serde(default)]
     tag: Vec<TagRow>,
 }
 #[derive(Deserialize)]
 struct TagRow {
-    name: String,
+    #[serde(default)]
+    name: Required<String>,
     count: Option<u64>,
 }
 
@@ -92,7 +97,9 @@ pub(super) fn suggestions(
     limit: NonZeroU32,
 ) -> Result<Vec<TagSuggestion>, ProviderError> {
     let Tags { meta, tag } = serde_json::from_slice(bytes).map_err(response::json_error)?;
-    if tag.is_empty() && meta.count > 0 {
+    let count = meta.count.get()?;
+    meta.offset.get()?;
+    if tag.is_empty() && count > 0 {
         return Err(invalid());
     }
     response::suggestions(

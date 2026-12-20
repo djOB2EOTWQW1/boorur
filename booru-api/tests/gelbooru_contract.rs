@@ -193,3 +193,31 @@ async fn credentials_and_failures_are_scoped() {
         .unwrap_err();
     assert_eq!(error, ProviderError::AccessDenied { status: Some(200) });
 }
+
+#[tokio::test]
+async fn required_fields_are_distinct_from_invalid_values() {
+    let missing = ProviderError::InvalidResponse(booru_core::ResponseIssue::MissingField);
+    for field in ["tags", "count", "offset", "@attributes"] {
+        let mut posts: serde_json::Value = serde_json::from_str(POSTS).unwrap();
+        let parent = match field {
+            "tags" => &mut posts["post"][0],
+            "@attributes" => &mut posts,
+            _ => &mut posts["@attributes"],
+        };
+        parent.as_object_mut().unwrap().remove(field).unwrap();
+        assert_eq!(
+            replay(SEARCH, &posts.to_string())
+                .search(&query(), page())
+                .await,
+            Err(missing.clone())
+        );
+    }
+    let mut tags: serde_json::Value = serde_json::from_str(TAGS).unwrap();
+    tags["tag"][0].as_object_mut().unwrap().remove("name");
+    assert_eq!(
+        replay(SUGGEST, &tags.to_string())
+            .suggest_tags("landsc", n(3))
+            .await,
+        Err(missing)
+    );
+}

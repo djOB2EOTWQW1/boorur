@@ -544,3 +544,22 @@ async fn separate_large_file_is_available_for_display() {
     );
     assert_eq!(result.posts[1].sample_url(), None);
 }
+
+#[tokio::test]
+async fn required_fields_are_distinct_from_invalid_values() {
+    use booru_core::ResponseIssue;
+    let mut posts: serde_json::Value = serde_json::from_str(POSTS).unwrap();
+    posts[0].as_object_mut().unwrap().remove("tag_string");
+    let mut tags: serde_json::Value = serde_json::from_str(TAGS).unwrap();
+    tags[2].as_object_mut().unwrap().remove("name");
+    let provider = adapter([
+        ok(SEARCH, &posts.to_string()),
+        ok(SUGGEST, &tags.to_string()),
+    ]);
+    let missing = ProviderError::InvalidResponse(ResponseIssue::MissingField);
+    assert_eq!(
+        provider.search(&query(&["landscape"]), page(1, 2)).await,
+        Err(missing.clone())
+    );
+    assert_eq!(provider.suggest_tags("landsc", n(3)).await, Err(missing));
+}
