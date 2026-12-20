@@ -29,3 +29,5 @@ pub use preferences::{
 
 mod rules;
 pub use rules::{RuleDocument, RuleStore, RulesError};
+mod history;
+pub use history::{History, RecentSearch};

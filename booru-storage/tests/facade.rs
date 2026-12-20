@@ -404,3 +404,40 @@ async fn private_previews_neither_populate_nor_consume_disk_cache() {
         app.close_session(id);
     }
 }
+
+#[tokio::test]
+async fn history_uses_owner_privacy_and_selected_lifetime() {
+    use booru_storage::{History, HistoryPolicy::*};
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(root.path());
+    let mut app = app(&p, &Media::new());
+    let site = SiteId::new("one").unwrap();
+    let query = |text| SearchQuery::new(vec![Tag::new(text).unwrap()]);
+    let private = app.create_private_session(site.clone(), query("PRIVATE_MARKER"));
+    let normal = app.create_session(site, query("normal"));
+    for (policy, days) in [
+        (Never, 0),
+        (Session, 0),
+        (Days7, 7),
+        (Days30, 30),
+        (Days90, 90),
+        (Forever, 0),
+    ] {
+        let mut h = History::open(&p, policy, 100).unwrap();
+        h.record_search(&app, private, 100).unwrap();
+        assert!(h.recent(100).unwrap().is_empty());
+        h.record_search(&app, normal, 100).unwrap();
+        assert_eq!(h.recent(100).unwrap().len(), usize::from(policy != Never));
+        drop(h);
+        let mut h = History::open(&p, policy, 101).unwrap();
+        if days > 0 {
+            assert_eq!(h.recent(99 + days * 86400).unwrap().len(), 1);
+            assert!(h.recent(100 + days * 86400).unwrap().is_empty());
+        } else {
+            assert_eq!(
+                h.recent(1_000_000_000).unwrap().len(),
+                usize::from(policy == Forever)
+            );
+        }
+    }
+}
