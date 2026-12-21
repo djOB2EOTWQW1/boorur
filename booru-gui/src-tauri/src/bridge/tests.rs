@@ -29,9 +29,14 @@ impl Client {
         assert!(bridge.session.set(Mutex::new(Some(session))).is_ok());
         Self { bridge, events, id }
     }
+    fn scope(&self) -> String {
+        let guard = self.bridge.session.get().unwrap().lock().unwrap();
+        let generation = guard.as_ref().map(Session::generation).unwrap_or_default();
+        format!("{}:{generation}", self.id)
+    }
     async fn call(&self, cmd: Value) -> Result<Value> {
         let cmd = serde_json::from_value(cmd).map_err(|_| Error::InvalidArguments)?;
-        let reply = self.bridge.call(&self.id, cmd).await?;
+        let reply = self.bridge.call(&self.scope(), cmd).await?;
         Ok(serde_json::to_value(reply).unwrap())
     }
     async fn event(&mut self, ready: impl Fn(&Value) -> bool) -> Value {
@@ -144,24 +149,25 @@ async fn stale_search_success_and_failure_cannot_replace_the_latest_page() {
     };
     let pending = c
         .bridge
-        .with_client(&c.id, |s| s.search(ctx, 1, vec![], request))
+        .with_client(&c.scope(), |s| s.search(ctx, 1, vec![], request))
         .unwrap();
     let latest = c.page(&context, 2).await;
     let result = pending.await;
     assert!(matches!(
-        c.bridge.with_client(&c.id, |s| s.finish(ctx, 1, result)),
+        c.bridge
+            .with_client(&c.scope(), |s| s.finish(ctx, 1, result)),
         Err(Error::Stale)
     ));
     let uri = c.ready(&latest["posts"][0]["selection"], 1).await;
     let pending = c
         .bridge
-        .with_client(&c.id, |s| s.search(ctx, 3, vec![], request))
+        .with_client(&c.scope(), |s| s.search(ctx, 3, vec![], request))
         .unwrap();
     c.open().await;
     drop(pending);
     assert!(matches!(
         c.bridge
-            .with_client(&c.id, |s| s.finish(ctx, 3, Err(Error::Transport))),
+            .with_client(&c.scope(), |s| s.finish(ctx, 3, Err(Error::Transport))),
         Err(Error::Stale)
     ));
     assert_eq!(c.status(&uri), 404);
@@ -446,7 +452,7 @@ async fn directory_and_quit_are_managed_by_rust() {
             .is_err()
     );
     c.bridge
-        .with_client(&c.id, |s| s.set_folder(Some(dir.path().into())))
+        .with_client(&c.scope(), |s| s.set_folder(Some(dir.path().into())))
         .unwrap();
     let selection = c.page(&c.open().await, 1).await["posts"][0]["selection"].clone();
     let add = json!({"op":"enqueue","selection":selection});
@@ -463,7 +469,10 @@ async fn directory_and_quit_are_managed_by_rust() {
             .starts_with(dir.path())
     );
     c.call(add.clone()).await.unwrap();
-    let mut jobs = c.bridge.with_client(&c.id, |s| Ok(s.cancel_all())).unwrap();
+    let mut jobs = c
+        .bridge
+        .with_client(&c.scope(), |s| Ok(s.cancel_all()))
+        .unwrap();
     jobs.wait_for(|jobs| jobs.iter().all(|j| !j.state.active()))
         .await
         .unwrap();
@@ -482,7 +491,7 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
     let mut c = Client::new();
     let root = c
         .bridge
-        .with_client(&c.id, |s| {
+        .with_client(&c.scope(), |s| {
             Ok(s.offline_root.as_ref().unwrap().path().to_owned())
         })
         .unwrap();
@@ -607,7 +616,7 @@ async fn reconnect_retires_access_but_keeps_loaded_posts() {
     let uri = c.ready(sel, 1).await;
     let id = c
         .bridge
-        .with_client(&c.id, |s| Ok(s.connect(Channel::new(|_| Ok(())))))
+        .with_client(&c.scope(), |s| Ok(s.connect(Channel::new(|_| Ok(())))))
         .unwrap();
     assert_eq!(c.status(&uri), 404);
     assert!(matches!(
@@ -680,11 +689,11 @@ async fn roles_reject_cross_window_calls_and_policy_retires_pending_work() {
     let channel = || Channel::new(|_| Ok(()));
     let settings = c
         .bridge
-        .with_client(&c.id, |s| s.attach("settings", channel()))
+        .with_client(&c.scope(), |s| s.attach("settings", channel()))
         .unwrap();
     let viewer = c
         .bridge
-        .with_client(&c.id, |s| s.attach("viewer", channel()))
+        .with_client(&c.scope(), |s| s.attach("viewer", channel()))
         .unwrap();
     assert_eq!(c.status(&uri), 200);
     let aux = |label: &str, id: &str, cmd: Value| {
@@ -710,7 +719,7 @@ async fn roles_reject_cross_window_calls_and_policy_retires_pending_work() {
     let cmd = json!({"op":"change_policy","site":"danbooru","revision":rev,"ratings":[]});
     let pending = c
         .bridge
-        .with_client(&c.id, |s| {
+        .with_client(&c.scope(), |s| {
             s.search(
                 context.as_str().unwrap(),
                 2,
@@ -726,15 +735,18 @@ async fn roles_reject_cross_window_calls_and_policy_retires_pending_work() {
     assert!(aux("settings", &settings, cmd).is_err());
     let result = pending.await;
     assert!(matches!(
-        c.bridge
-            .with_client(&c.id, |s| s.finish(context.as_str().unwrap(), 2, result)),
+        c.bridge.with_client(&c.scope(), |s| s.finish(
+            context.as_str().unwrap(),
+            2,
+            result
+        )),
         Err(Error::Stale)
     ));
     assert_eq!(c.status(&uri), 404);
     let new = c.open().await;
     assert_eq!(c.page(&new, 1).await["posts"], json!([]));
     c.bridge
-        .with_client(&c.id, |s| s.attach("settings", channel()))
+        .with_client(&c.scope(), |s| s.attach("settings", channel()))
         .unwrap();
     assert!(aux("settings", &settings, read).is_err());
 }
@@ -747,7 +759,7 @@ async fn viewer_has_only_the_granted_focus_until_revocation() {
     let key = &page["posts"][0]["selection"];
     let viewer = c
         .bridge
-        .with_client(&c.id, |s| s.attach("viewer", Channel::new(|_| Ok(()))))
+        .with_client(&c.scope(), |s| s.attach("viewer", Channel::new(|_| Ok(()))))
         .unwrap();
     let view = || {
         c.bridge.aux(
@@ -785,7 +797,7 @@ async fn inherited_defaults_and_single_close_prompt_survive_the_transition() {
         .await
         .unwrap();
     c.bridge
-        .with_client(&c.id, |s| {
+        .with_client(&c.scope(), |s| {
             assert!(s.prevent_close());
             assert!(s.prevent_close());
             Ok(())
@@ -795,4 +807,44 @@ async fn inherited_defaults_and_single_close_prompt_survive_the_transition() {
     while let Ok(event) = c.events.try_recv() {
         assert_ne!(event["kind"], "confirm_quit");
     }
+}
+
+#[tokio::test]
+async fn immediate_continuation_after_switch_does_not_wait_for_retired_request() {
+    let c = Client::new();
+    let ctx = c.open().await;
+    c.page(&ctx, 1).await;
+    let pending = c
+        .bridge
+        .with_client(&c.scope(), |s| s.load_more(ctx.as_str().unwrap(), 2, 1))
+        .unwrap();
+    c.call(json!({"op":"new_tab","private":false}))
+        .await
+        .unwrap();
+    let restored = c.call(json!({"op":"activate","tab":"0"})).await.unwrap();
+    c.call(json!({"op":"load_more","after":1,"revision":3,"context":restored["context"]}))
+        .await
+        .unwrap();
+    let result = pending.await;
+    assert!(matches!(
+        c.bridge
+            .with_client(&c.scope(), |s| s.finish(ctx.as_str().unwrap(), 2, result)),
+        Err(Error::Stale)
+    ));
+}
+
+#[cfg(not(feature = "bridge-offline"))]
+#[tokio::test]
+async fn stale_account_provider_cannot_be_installed_after_replacement() {
+    let c = Client::new();
+    c.open().await;
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            let provider = (s.provider)("gelbooru")?;
+            let generation = s.account_generation();
+            s.account_changed();
+            assert!(matches!(s.open(provider, generation), Err(Error::Stale)));
+            Ok(())
+        })
+        .unwrap();
 }

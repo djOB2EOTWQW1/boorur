@@ -37,7 +37,9 @@ const stale = () => new BridgeFailure({ code: 'stale' });
 
 // Serialize short mutations in call order. Searches and downloads only wait
 // for prior mutations, so an in-flight HTTP request never blocks the controls.
-export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => void) {
+export async function connect(
+  onUpdate: (event: Update | { kind: 'reset'; ratings?: Ratings }) => void,
+) {
   const previews = new PreviewBindings();
   let context = '';
   let continuation = 0;
@@ -62,10 +64,11 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
       if (context && /^\d+$/.test(context) && BigInt(event.context) <= BigInt(context)) return;
       ++invalidations;
       context = event.context;
-      clear();
+      clear(event.ratings);
       return;
     }
-    if (event.context !== undefined && event.context !== context) return;
+    if (event.kind !== 'queue' && event.kind !== 'confirm_quit' && event.context !== context)
+      return;
     if (
       event.kind === 'sample' &&
       (event.selection !== focused || event.revision !== focusRevision)
@@ -87,6 +90,16 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     const version = invalidations;
     return invoke<Reply<K>>('bridge_call', { client, context, command }).then(
       (result) => {
+        // A successful account replacement can revoke its own context before
+        // the IPC reply arrives. Only that exact replacement may acknowledge it.
+        if (
+          command.op === 'save_gelbooru' &&
+          !closed &&
+          result &&
+          'context' in result &&
+          result.context === context
+        )
+          return result;
         if (command.op !== 'disconnect' && (closed || version !== invalidations)) throw stale();
         return result;
       },
@@ -110,14 +123,14 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     return result;
   }
 
-  function clear() {
+  function clear(ratings?: Ratings) {
     continuation = 0;
     ++searches;
     ++suggestions;
     ++viewport;
     focused = undefined;
     previews.update([]);
-    onUpdate({ kind: 'reset' });
+    onUpdate(ratings === undefined ? { kind: 'reset' } : { kind: 'reset', ratings });
   }
 
   function change(command: Command<'open' | 'set_ratings' | 'close'>) {
@@ -150,7 +163,13 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     bindPreview: previews.bind.bind(previews),
     open: (site: Site) => change({ op: 'open', site }),
     saveGelbooru: (user_id: string, api_key: string) =>
-      order(() => send({ op: 'save_gelbooru', user_id, api_key })),
+      order(async () => {
+        const saved = await send({ op: 'save_gelbooru', user_id, api_key });
+        if (saved.context !== context) {
+          context = saved.context;
+          clear(saved.ratings);
+        }
+      }),
     close: () => change({ op: 'close' }),
     setRatings: (ratings: Ratings) => change({ op: 'set_ratings', ratings }),
     ratings: () => order(async () => (await send({ op: 'ratings' })).ratings),

@@ -79,15 +79,13 @@ export type Job = {
 export type Folder = { path: string | null; is_default: boolean };
 export type WindowEvent = { kind: 'disconnected' } | { kind: 'revoked'; grant: string };
 export type WireUpdate =
-  | (Update & { context?: string })
-  | { kind: 'invalidated'; context: string; ratings: Ratings }
-  | { kind: 'disconnected' };
+  Update | { kind: 'invalidated'; context: string; ratings: Ratings } | { kind: 'disconnected' };
 export type Update =
-  | { kind: 'sample'; revision: number; selection: string; uri: string | null }
+  | { kind: 'sample'; context: string; revision: number; selection: string; uri: string | null }
   | { kind: 'confirm_quit' }
   | { kind: 'queue'; jobs: Job[] }
-  | { kind: 'suggestions'; revision: number; state: Suggestions }
-  | { kind: 'thumbnails'; revision: number; cards: Card[] };
+  | { kind: 'suggestions'; context: string; revision: number; state: Suggestions }
+  | { kind: 'thumbnails'; context: string; revision: number; cards: Card[] };
 
 export type Context = { context: string; ratings: Ratings };
 export type Policy = { ratings: Ratings; revision: string };
@@ -110,7 +108,7 @@ type Operations = {
   change_policy: [{ site: Site; revision: string; ratings: Ratings }, Policy];
   view: [{}, { post: PostId; grant: string }];
   open: [{ site: Site }, Context];
-  save_gelbooru: [{ user_id: string; api_key: string }, null];
+  save_gelbooru: [{ user_id: string; api_key: string }, Context];
   close: [{}, Context];
   ratings: [{}, Context];
   set_ratings: [{ ratings: Ratings }, Context];

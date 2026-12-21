@@ -217,15 +217,18 @@ impl Session {
     }
 
     pub fn check_client(&self, client: &str) -> Result<()> {
-        if self.events.is_some() && (self.client.to_string() == client || self.scope() == client) {
+        if self.events.is_some() && self.scope() == client {
             Ok(())
         } else {
             Err(Error::Stale)
         }
     }
 
+    pub fn generation(&self) -> u64 {
+        self.tab.context
+    }
     pub fn scope(&self) -> String {
-        format!("{}:{}", self.client, self.tab.context)
+        format!("{}:{}", self.client, self.generation())
     }
     pub fn attach(&mut self, label: &str, events: Channel<Event>) -> Result<String> {
         if label == "main" {
@@ -331,7 +334,7 @@ impl Session {
         }
     }
     #[cfg(not(feature = "bridge-offline"))]
-    pub fn account_changed(&mut self) {
+    pub fn account_changed(&mut self) -> Reply {
         let site = booru_core::SiteId::new("gelbooru").unwrap();
         self.facade
             .invalidate_account(&site, AccountScope::Authenticated(self.account));
@@ -350,6 +353,7 @@ impl Session {
             self.reset();
             self.notify_reset();
         }
+        self.context()
     }
     fn switch(&mut self, key: u64, tab: Tab) -> Result<Reply> {
         self.retire();
@@ -419,6 +423,9 @@ impl Session {
         }
     }
     fn retire(&mut self) {
+        if let Ok(site) = self.site() {
+            site.cancel_page();
+        }
         self.release();
         self.epoch += 1;
         self.tab.context = self.epoch;
@@ -737,7 +744,13 @@ impl Session {
         self.jobs.clone()
     }
 
-    pub(super) fn open(&mut self, provider: Arc<dyn Provider>) -> Reply {
+    pub fn account_generation(&self) -> u64 {
+        self.account
+    }
+    pub(super) fn open(&mut self, provider: Arc<dyn Provider>, generation: u64) -> Result<Reply> {
+        if provider.site_id().as_str() == "gelbooru" && self.account != generation {
+            return Err(Error::Stale);
+        }
         self.reset();
         let site = provider.site_id();
         self.tab.defaults = self.preferences.snapshot().uses_default_ratings(site);
@@ -746,9 +759,8 @@ impl Session {
             .snapshot()
             .ratings(site, supported(site.as_str()));
         self.tab.source = Some(provider);
-        self.activate(std::num::NonZeroU32::new(50).unwrap())
-            .expect("matching provider and rules");
-        self.context()
+        self.activate(std::num::NonZeroU32::new(50).unwrap())?;
+        Ok(self.context())
     }
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
@@ -907,7 +919,8 @@ mod tests {
     async fn leaving_the_viewport_releases_the_sample_task() {
         let mut s = offline::start(Previews::default()).unwrap();
         s.connect(Channel::new(|_| Ok(())));
-        s.open((s.provider)("yande.re").unwrap());
+        s.open((s.provider)("yande.re").unwrap(), s.account_generation())
+            .unwrap();
         let context = s.tab.context.to_string();
         let page = s
             .search(

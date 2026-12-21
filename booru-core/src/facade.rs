@@ -190,6 +190,13 @@ impl SiteSession {
         self.filtered.as_ref().map(|state| &state.feed)
     }
 
+    pub(crate) fn cancel_filtered_page(&mut self) {
+        if let Some(state) = self.filtered.as_mut() {
+            state.pending = Weak::new();
+            state.lifetime.send_replace(());
+        }
+    }
+
     /// Fetch one page on demand. A dropped or failed request leaves the cursor retryable.
     pub fn request_filtered(
         &mut self,

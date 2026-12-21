@@ -23,6 +23,8 @@ use tokio::sync::OnceCell;
 struct Bridge {
     session: OnceCell<Mutex<Option<Session>>>,
     previews: Previews,
+    #[cfg(not(feature = "bridge-offline"))]
+    credentials: tokio::sync::Mutex<()>,
 }
 
 impl Bridge {
@@ -49,11 +51,18 @@ impl Bridge {
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
             Command::Open { site } => {
-                let create = self.with_client(client, |s| Ok(s.provider))?;
+                #[cfg(not(feature = "bridge-offline"))]
+                let _guard = if site == "gelbooru" {
+                    Some(self.credentials.lock().await)
+                } else {
+                    None
+                };
+                let (create, generation) =
+                    self.with_client(client, |s| Ok((s.provider, s.account_generation())))?;
                 let provider = tokio::task::spawn_blocking(move || create(&site))
                     .await
                     .map_err(|_| Error::Unavailable)??;
-                self.with_client(client, |s| Ok(s.open(provider)))
+                self.with_client(client, |s| s.open(provider, generation))
             }
             Command::SaveGelbooru { user_id, api_key } => {
                 self.with_client(client, |_| Ok(()))?;
@@ -79,6 +88,7 @@ impl Bridge {
                             }
                             other => other.into(),
                         })?;
+                    let _write = self.credentials.lock().await;
                     self.with_client(client, |_| Ok(()))?;
                     let credentials = SiteCredentials {
                         account: user_id.trim().into(),
@@ -89,8 +99,9 @@ impl Bridge {
                         .map_err(|_| Error::CredentialStore)??;
                     let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
                     let session = guard.as_mut().ok_or(Error::Stale)?;
-                    session.account_changed();
-                    Ok(Reply::Done)
+                    let owner = session.check_client(client);
+                    let reply = session.account_changed();
+                    owner.map(|_| reply)
                 }
             }
             Command::Search {
@@ -225,7 +236,14 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
                         api.prevent_close();
                     }
                 }
-                tauri::WindowEvent::Destroyed => bridge.shutdown(),
+                tauri::WindowEvent::Destroyed => {
+                    bridge.shutdown();
+                    for label in ["settings", "viewer"] {
+                        if let Some(aux) = window.get_webview_window(label) {
+                            let _ = aux.destroy();
+                        }
+                    }
+                }
                 _ => {}
             }
         })

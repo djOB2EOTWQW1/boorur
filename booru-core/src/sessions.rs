@@ -173,6 +173,11 @@ impl TabSession {
         self.selected.as_ref()
     }
 
+    /// Revoke the outstanding request but retain the cursor for an immediate retry.
+    pub fn cancel_page(&mut self) {
+        self.site.cancel_filtered_page();
+    }
+
     pub fn request_filtered(
         &mut self,
     ) -> Option<impl Future<Output = FilteredPage> + Send + use<>> {

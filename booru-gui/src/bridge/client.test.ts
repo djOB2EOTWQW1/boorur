@@ -43,7 +43,7 @@ it('removes decoded images synchronously and ignores late channel events', async
   const el = image();
   const release = api.bindPreview(el, 'a');
   await api.visible(['a']);
-  const event: Update = { kind: 'thumbnails', revision: 1, cards: [card] };
+  const event: Update = { kind: 'thumbnails', context: '0', revision: 1, cards: [card] };
   emit(event);
   expect(el.getAttribute('src')).toBe('booru-preview://localhost/test');
   await api.suggest('ab');
@@ -52,7 +52,7 @@ it('removes decoded images synchronously and ignores late channel events', async
   expect(el.getAttribute('src')).toBeNull();
   receive.mockClear();
   emit(event);
-  emit({ kind: 'suggestions', revision: 1, state: { status: 'ready', items: [] } });
+  emit({ kind: 'suggestions', context: '0', revision: 1, state: { status: 'ready', items: [] } });
   expect(el.getAttribute('src')).toBeNull();
   expect(receive).not.toHaveBeenCalled();
   emit({ kind: 'queue', jobs: [] });
@@ -70,13 +70,13 @@ it('does not reattach expired sources to recycled image nodes', async () => {
   const api = await connect(() => {});
   const el = image();
   await api.visible(['a']);
-  emit({ kind: 'thumbnails', revision: 1, cards: [card] });
+  emit({ kind: 'thumbnails', context: '0', revision: 1, cards: [card] });
   const first = api.bindPreview(el, 'a');
   expect(el.getAttribute('src')).toBeTruthy();
   api.bindPreview(el, 'b');
   expect(el.getAttribute('src')).toBeNull();
   await api.visible(['b']);
-  emit({ kind: 'thumbnails', revision: 2, cards: [{ ...card, selection: 'b' }] });
+  emit({ kind: 'thumbnails', context: '0', revision: 2, cards: [{ ...card, selection: 'b' }] });
   first();
   expect(el.getAttribute('src')).toBeTruthy();
   await api.visible([]);
@@ -158,7 +158,7 @@ it('appends without clearing visible previews and retries from the last successf
   const el = image();
   api.bindPreview(el, 'a');
   await api.visible(['a']);
-  emit({ kind: 'thumbnails', revision: 3, cards: [card] });
+  emit({ kind: 'thumbnails', context: 'A', revision: 3, cards: [card] });
   expect(el.getAttribute('src')).toBeTruthy();
   await expect(api.loadMore()).rejects.toMatchObject({ detail: { code: 'transport' } });
   await api.loadMore();
@@ -178,6 +178,7 @@ it('accepts samples across scroll, never after closing and reopening a post', as
   await api.visible(['b', 'a'], 'a');
   const sample: Update = {
     kind: 'sample',
+    context: '0',
     revision: 1,
     selection: 'a',
     uri: 'booru-preview://localhost/one',
@@ -200,7 +201,7 @@ it('only sends credentials to the dedicated write command and opens by site ID',
   const commands: Command[] = [];
   handle = (cmd) => {
     commands.push(cmd);
-    return cmd.op === 'open' ? { context: 'G', ratings: 'default' } : null;
+    return { context: cmd.op === 'open' ? 'G' : '0', ratings: 'default' };
   };
   await api.saveGelbooru('12', 'example');
   await api.open('gelbooru');
@@ -226,7 +227,36 @@ it('rejects events from a different tab even with matching revision and null sam
   emit({ kind: 'thumbnails', revision: 2, context: 'A', cards: [card] });
   expect(el.getAttribute('src')).toBeTruthy();
   emit({ kind: 'invalidated', context: '9', ratings: [] });
+  expect(receive).toHaveBeenLastCalledWith({ kind: 'reset', ratings: [] });
   expect(el.getAttribute('src')).toBeNull();
   emit({ kind: 'disconnected' });
   await expect(api.jobs()).rejects.toMatchObject({ detail: { code: 'stale' } });
+});
+
+it.each([true, false])(
+  'accepts account replacement with invalidation delivered first = %s',
+  async (first) => {
+    const api = await connect(() => {});
+    await api.open('gelbooru');
+    handle = (cmd) => {
+      if (cmd.op === 'save_gelbooru') {
+        if (first) emit({ kind: 'invalidated', context: '12', ratings: ['general'] });
+        return { context: '12', ratings: ['general'] };
+      }
+      return { context: '13', ratings: ['general'] };
+    };
+    await api.saveGelbooru('12', 'example');
+    if (!first) emit({ kind: 'invalidated', context: '12', ratings: ['general'] });
+    await api.open('gelbooru');
+    expect(invoke.mock.calls.at(-1)?.[1].context).toBe('12');
+  },
+);
+
+it('refuses unscoped preview events', async () => {
+  const api = await connect(() => {});
+  await api.visible(['a']);
+  const el = image();
+  api.bindPreview(el, 'a');
+  emit({ kind: 'thumbnails', revision: 1, cards: [card] } as WireUpdate);
+  expect(el.getAttribute('src')).toBeNull();
 });

@@ -104,6 +104,7 @@
           } else if (event.kind === 'confirm_quit') {
             if (!quit.open) quit.showModal();
           } else if (event.kind === 'reset') {
+            if (event.ratings !== undefined) policy = event.ratings;
             choose();
             feed?.reset();
             suggestions = undefined;
