@@ -557,6 +557,10 @@ impl Session {
             .map(|s| (s.view.clone(), s.selected_post().cloned()))
             .unwrap_or_default();
         Reply::Resumed {
+            display: (&view).into(),
+            hidden_selection: self
+                .site()
+                .is_ok_and(|s| selected.as_ref().is_some_and(|p| s.feed().hidden(p))),
             hidden: self.site().map_or(0, |s| s.feed().matched_count()),
             entries: self.entries(),
             anchor: view.anchor.map(|p| p.number.to_string()),
@@ -879,6 +883,11 @@ impl Session {
             | Command::ClearHistory
             | Command::OpenSettings
             | Command::SwitchSite { .. } => Err(Error::AccessDenied),
+            Command::SearchChoices { context } if context == self.tab.context.to_string() => {
+                self.search_choices()
+            }
+            Command::SearchChoices { .. } => Err(Error::Stale),
+            Command::FavoriteTag { selection, tag } => self.favorite_tag(selection, tag),
             Command::View => Err(Error::AccessDenied),
             Command::GrantView { selection } => {
                 if self.tab.focus.as_ref() != Some(&selection) {
@@ -930,7 +939,8 @@ impl Session {
                 anchor,
                 offset,
                 width,
-            } => self.remember(anchor, offset, width),
+                display,
+            } => self.remember(anchor, offset, width, display),
             Command::StartupTabs => self.startup(),
             Command::DuplicateTab { tab } => self.duplicate(tab),
             Command::ReopenTab => self.reopen(),

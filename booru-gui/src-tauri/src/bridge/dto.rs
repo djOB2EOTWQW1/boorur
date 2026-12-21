@@ -17,6 +17,13 @@ pub enum Command {
     },
     PickPreferenceFolder,
     ClearHistory,
+    SearchChoices {
+        context: String,
+    },
+    FavoriteTag {
+        selection: String,
+        tag: String,
+    },
     OpenSettings,
     SwitchSite {
         site: String,
@@ -44,6 +51,8 @@ pub enum Command {
         anchor: Option<String>,
         offset: i64,
         width: u32,
+        #[serde(default)]
+        display: DisplayOptions,
     },
     NewTab {
         private: bool,
@@ -160,7 +169,13 @@ pub enum Reply {
         ratings: Ratings,
         revision: String,
     },
+    Choices {
+        favorites: Vec<String>,
+        recent: Vec<Vec<String>>,
+    },
     Resumed {
+        display: DisplayOptions,
+        hidden_selection: bool,
         hidden: usize,
         entries: Vec<Entry>,
         anchor: Option<String>,
@@ -401,7 +416,8 @@ impl From<&PostId> for Id {
 pub struct Post {
     pub selection: String,
     post: Id,
-    tags: Vec<String>,
+    tags: Vec<TagInfo>,
+    media: Media,
     rating: &'static str,
     has_preview: bool,
     has_original: bool,
@@ -412,7 +428,15 @@ impl Post {
         Self {
             selection,
             post: (&p.id).into(),
-            tags: p.tags.iter().map(|t| t.as_str().to_owned()).collect(),
+            tags: p
+                .tags
+                .iter()
+                .map(|t| TagInfo {
+                    name: t.as_str().to_owned(),
+                    category: category(t.category.as_ref()),
+                })
+                .collect(),
+            media: (&p.media).into(),
             rating: name(p.rating),
             has_preview: p.preview_url().is_some(),
             has_original: p.download_url().is_ok(),
@@ -439,6 +463,7 @@ impl From<SkippedPost> for Skipped {
 
 #[derive(Debug, Serialize)]
 pub struct Suggestion {
+    category: Option<&'static str>,
     name: String,
     post_count: Option<String>,
 }
@@ -458,6 +483,7 @@ impl From<AutocompleteState> for Suggestions {
                 items: items
                     .into_iter()
                     .map(|s| Suggestion {
+                        category: category(s.category.as_ref()),
                         name: s.name.as_str().into(),
                         post_count: s.post_count.map(|v| v.to_string()),
                     })
@@ -556,6 +582,84 @@ impl From<booru_storage::CredentialError> for Error {
             CredentialError::Missing => Self::CredentialsRequired,
             CredentialError::Invalid => Self::InvalidCredentials,
             CredentialError::Unavailable => Self::CredentialStore,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct DisplayOptions {
+    pub layout: u8,
+    pub card_size: Option<u32>,
+    pub image_height: Option<u32>,
+    pub pinned: bool,
+    pub wrap_tags: bool,
+    pub image_collapsed: bool,
+    pub info_collapsed: bool,
+}
+
+impl From<&booru_core::TabView> for DisplayOptions {
+    fn from(v: &booru_core::TabView) -> Self {
+        Self {
+            layout: v.layout.min(2),
+            card_size: v.card_size.map(|n| n.clamp(60, 200)),
+            image_height: v.image_height,
+            pinned: v.pinned,
+            wrap_tags: v.wrap_tags,
+            image_collapsed: v.image_collapsed,
+            info_collapsed: v.info_collapsed,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct TagInfo {
+    name: String,
+    category: Option<&'static str>,
+}
+fn category(c: Option<&booru_core::TagCategory>) -> Option<&'static str> {
+    use booru_core::TagCategory::*;
+    Some(match c? {
+        Artist => "artist",
+        Character => "character",
+        Copyright => "copyright",
+        General => "general",
+        Meta => "meta",
+        Other(_) => "other",
+    })
+}
+
+#[derive(Debug, Serialize)]
+struct Media {
+    width: Option<u32>,
+    height: Option<u32>,
+    size: Option<String>,
+    format: Option<String>,
+    kind: Option<&'static str>,
+}
+impl From<&booru_core::MediaMetadata> for Media {
+    fn from(m: &booru_core::MediaMetadata) -> Self {
+        use booru_core::{MediaFormat::*, MediaKind::*};
+        Self {
+            width: m.width,
+            height: m.height,
+            size: m.size_bytes.map(|s| s.to_string()),
+            format: m.format.as_ref().map(|f| {
+                match f {
+                    Jpeg => "JPEG",
+                    Png => "PNG",
+                    Gif => "GIF",
+                    WebP => "WebP",
+                    WebM => "WebM",
+                    Mp4 => "MP4",
+                    Other(_) => "Other",
+                }
+                .to_owned()
+            }),
+            kind: m.kind.map(|k| match k {
+                Image => "image",
+                Animation => "animation",
+                Video => "video",
+            }),
         }
     }
 }

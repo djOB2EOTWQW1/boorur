@@ -5,6 +5,7 @@ import type {
   BridgeError,
   Command,
   Context,
+  DisplayOptions,
   Op,
   PreferenceEdit,
   Ratings,
@@ -172,9 +173,18 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     draftTab: (site: Site, tags: string[], isPrivate: boolean) =>
       order(() => send({ op: 'draft_tab', site, tags, private: isPrivate })),
     reorder: (keys: string[]) => order(() => send({ op: 'reorder', keys })),
-    remember: (anchor: string | null, offset: number, width: number) =>
+    searchChoices: () => order(() => send({ op: 'search_choices', context })),
+    favoriteTag: (selection: string, tag: string) =>
+      order(() => send({ op: 'favorite_tag', selection, tag })),
+    remember: (anchor: string | null, offset: number, width: number, display?: DisplayOptions) =>
       order(() =>
-        send({ op: 'remember', anchor, offset: Math.round(offset), width: Math.round(width) }),
+        send({
+          op: 'remember',
+          display,
+          anchor,
+          offset: Math.round(offset),
+          width: Math.round(width),
+        }),
       ),
     sweep: () => order(() => send({ op: 'sweep' })),
     resume: () => restore({ op: 'resume' }),

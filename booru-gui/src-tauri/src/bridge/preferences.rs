@@ -463,3 +463,63 @@ impl Session {
         }
     }
 }
+
+impl Session {
+    fn tag_store(&mut self) -> Result<&mut booru_storage::History> {
+        if self.history.blocked {
+            return Err(Error::Unavailable);
+        }
+        if self.history.store.is_none() {
+            self.reset_history(self.preferences.snapshot().preferences.history)?;
+        }
+        self.history.store.as_mut().ok_or(Error::Unavailable)
+    }
+    pub(super) fn search_choices(&mut self) -> Result<Reply> {
+        let site = self
+            .tab
+            .site
+            .clone()
+            .unwrap_or_else(|| self.preferences.snapshot().preferences.default_site.clone());
+        let private = self.tab.private;
+        let store = self.tag_store()?;
+        let favorites = store
+            .favorites(&site)
+            .map_err(|_| Error::Unavailable)?
+            .into_iter()
+            .map(|t| t.as_str().to_owned())
+            .collect();
+        let recent = if private {
+            vec![]
+        } else {
+            store
+                .recent(now())
+                .map_err(|_| Error::Unavailable)?
+                .into_iter()
+                .filter(|r| r.site == site && !r.tags.is_empty())
+                .take(20)
+                .map(|r| r.tags.iter().map(|t| t.as_str().to_owned()).collect())
+                .collect()
+        };
+        Ok(Reply::Choices { favorites, recent })
+    }
+    pub(super) fn favorite_tag(&mut self, selection: String, tag: String) -> Result<Reply> {
+        let post = self
+            .tab
+            .selected
+            .get(&selection)
+            .ok_or(Error::UnknownSelection)?
+            .post();
+        let name = post
+            .tags
+            .iter()
+            .find(|t| t.as_str() == tag)
+            .ok_or(Error::InvalidArguments)?
+            .name
+            .clone();
+        let site = post.id.site.clone();
+        self.tag_store()?
+            .favorite(&site, &name, true)
+            .map_err(|_| Error::Unavailable)?;
+        Ok(Reply::Done)
+    }
+}

@@ -268,6 +268,7 @@ impl Session {
         anchor: Option<String>,
         offset: i64,
         width: u32,
+        d: super::dto::DisplayOptions,
     ) -> Result<Reply> {
         let id = anchor
             .map(|s| {
@@ -282,7 +283,14 @@ impl Session {
         s.view.anchor = id;
         s.view.offset = offset;
         s.view.panel_width = Some(width);
-        s.view.panel_open = s.selected_post().is_some();
+        s.view.layout = d.layout.min(2);
+        s.view.card_size = d.card_size.map(|n| n.clamp(60, 200));
+        s.view.image_height = d.image_height;
+        s.view.pinned = d.pinned;
+        s.view.wrap_tags = d.wrap_tags;
+        s.view.image_collapsed = d.image_collapsed;
+        s.view.info_collapsed = d.info_collapsed;
+        s.view.panel_open = d.pinned || s.selected_post().is_some();
         Ok(Reply::Done)
     }
     pub(in crate::bridge) fn sweep(&mut self, used: Option<u64>) -> Result<Reply> {

@@ -1054,6 +1054,11 @@ async fn records_only_confirmed_normal_searches_and_preserves_favorite_tags_on_c
         .await
         .unwrap();
     }
+    let saved = c
+        .call(json!({"op":"search_choices","context":context}))
+        .await
+        .unwrap();
+    assert_eq!(saved["recent"], json!([["sky"]]));
     c.call(json!({"op":"new_tab","private":true}))
         .await
         .unwrap();
@@ -1065,6 +1070,11 @@ async fn records_only_confirmed_normal_searches_and_preserves_favorite_tags_on_c
     .await
     .unwrap();
 
+    let confidential = c
+        .call(json!({"op":"search_choices","context":private}))
+        .await
+        .unwrap();
+    assert_eq!(confidential["recent"], json!([]));
     let mut history =
         booru_storage::History::open(&paths, booru_storage::HistoryPolicy::Forever, 0).unwrap();
     let recent = history.recent(0).unwrap();
@@ -1312,4 +1322,28 @@ async fn failed_exit_keeps_downloads_available() {
             s.validate_download(a["posts"][0]["selection"].as_str().unwrap())
         })
         .unwrap();
+}
+
+#[tokio::test]
+async fn favorites_require_current_tag_and_search_choices_respect_context() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let p = &page["posts"][0];
+    assert!(p["media"].is_object());
+    let tag = &p["tags"][0]["name"];
+    assert!(tag.is_string());
+    let save = |name: &Value| json!({"op":"favorite_tag","selection":p["selection"],"tag":name});
+    assert!(c.call(save(&json!("invented"))).await.is_err());
+    c.call(save(tag)).await.unwrap();
+    let req = json!({"op":"search_choices","context":context});
+    assert_eq!(
+        c.call(req.clone()).await.unwrap()["favorites"],
+        json!([tag])
+    );
+    c.call(json!({"op":"new_tab","private":true}))
+        .await
+        .unwrap();
+    assert!(c.call(req).await.is_err());
+    assert!(c.call(save(tag)).await.is_err());
 }

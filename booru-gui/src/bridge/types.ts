@@ -36,11 +36,29 @@ export type BridgeError =
         | 'preview_capacity';
     };
 
+export type Category = 'artist' | 'character' | 'copyright' | 'general' | 'meta' | 'other';
+export type TagInfo = { name: string; category: Category | null };
+export type DisplayOptions = {
+  layout: number;
+  card_size: number | null;
+  image_height: number | null;
+  pinned: boolean;
+  wrap_tags: boolean;
+  image_collapsed: boolean;
+  info_collapsed: boolean;
+};
 export type SearchPost = {
   selection: string;
   post: PostId;
   rating: Rating;
-  tags: string[];
+  tags: TagInfo[];
+  media?: {
+    width: number | null;
+    height: number | null;
+    size: string | null;
+    format: string | null;
+    kind: string | null;
+  };
   has_preview: boolean;
   has_original: boolean;
 };
@@ -54,7 +72,10 @@ type Failed = { status: 'failed'; error: BridgeError };
 export type Suggestions =
   | { status: 'pending' }
   | Failed
-  | { status: 'ready'; items: { name: string; post_count: string | null }[] };
+  | {
+      status: 'ready';
+      items: { name: string; category?: Category | null; post_count: string | null }[];
+    };
 export type Card = {
   selection: string;
   post: PostId;
@@ -155,6 +176,8 @@ export type Entry = {
   unloaded: boolean;
 };
 export type Resumed = Context & {
+  display: DisplayOptions;
+  hidden_selection: boolean;
   hidden: number;
   entries: Entry[];
   anchor: string | null;
@@ -182,7 +205,12 @@ type Operations = {
   reopen_tab: [{}, Resumed];
   draft_tab: [{ site: Site; tags: string[]; private: boolean }, { entries: Entry[] }];
   reorder: [{ keys: string[] }, null];
-  remember: [{ anchor: string | null; offset: number; width: number }, null];
+  search_choices: [{ context: string }, { favorites: string[]; recent: string[][] }];
+  favorite_tag: [{ selection: string; tag: string }, null];
+  remember: [
+    { display?: DisplayOptions; anchor: string | null; offset: number; width: number },
+    null,
+  ];
   sweep: [{}, { tab: string | null }];
   new_tab: [{ private: boolean }, Resumed];
   activate: [{ tab: string }, Resumed];

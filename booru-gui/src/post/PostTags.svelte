@@ -1,13 +1,18 @@
 <script lang="ts">
   import { labels } from '../text/downloads';
-  let { tags, tagClick }: { tags: string[]; tagClick: (tag: string, e: MouseEvent) => void } =
+  let {
+    tags,
+    tagClick,
+  }: { tags: import('../bridge/types').TagInfo[]; tagClick: (tag: string, e: MouseEvent) => void } =
     $props();
 </script>
 
 <div class="post-tags">
   <strong>{labels.tags} · {tags.length}</strong>
   <ul>
-    {#each tags as tag}<li><button onclick={(e) => tagClick(tag, e)}>{tag}</button></li>{:else}<li>
+    {#each tags as { name: tag }}<li>
+        <button onclick={(e) => tagClick(tag, e)}>{tag}</button>
+      </li>{:else}<li>
         {labels.missing}
       </li>{/each}
   </ul>
