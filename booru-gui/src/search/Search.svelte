@@ -62,11 +62,22 @@
     order.splice(keys.indexOf(to), 0, from);
     void reorder(order).catch((e) => (settingsIssue = describe(e)));
   }
+  let hiddenSelection = $state(false);
   function tagClick(tag: string, e: MouseEvent) {
     const action = resolvePointer(e, 'tags');
     if (action === 'tags.openBackground' || action === 'tags.openNow')
       command('new', currentTab, [tag], action === 'tags.openBackground');
-    else if (!e.altKey && !e.ctrlKey && !e.metaKey)
+    else if (action === 'tags.favorite' && selected) {
+      const id = selected.selection;
+      void api
+        .favoriteTag(id, tag)
+        .then(() => {
+          if (selected?.selection === id) settingsIssue = t('savedTag');
+        })
+        .catch((e) => {
+          if (selected?.selection === id) settingsIssue = describe(e);
+        });
+    } else if (action === 'tags.include' || action === 'tags.exclude')
       input = [input.trim(), (e.shiftKey ? '-' : '') + tag].filter(Boolean).join(' ');
   }
   let chain = Promise.resolve();
@@ -199,6 +210,7 @@
     input = drafts.get(currentTab) ?? tags.join(' ');
     display = result.display;
     preferred = result.width ?? 0;
+    hiddenSelection = result.hidden_selection;
     selected = result.posts.find((p) => p.post.number === result.selected);
     position = { anchor: result.anchor, offset: result.offset };
     sample = undefined;
@@ -253,8 +265,14 @@
     const target = index === undefined ? undefined : view.posts[index];
     if (target?.selection !== selected?.selection) sample = undefined;
     selected = target;
+    hiddenSelection = false;
+    if (settingsIssue === t('savedTag')) settingsIssue = '';
   }
 
+  function closePanel() {
+    display.pinned = false;
+    choose();
+  }
   function showQueue(show: boolean) {
     downloads = show;
     if (show) menu = false;
@@ -275,10 +293,10 @@
       return;
     }
     if (resolveKey(event, isEditing(event.target), 'panel') !== 'panel.dismiss') return;
-    if (!downloads && !selected) return;
+    if (!downloads && !selected && !hiddenSelection && !display.pinned) return;
     event.preventDefault();
     if (downloads) showQueue(false);
-    else choose();
+    else closePanel();
   }
 
   async function keyup(event: KeyboardEvent) {
@@ -600,17 +618,19 @@
         {/key}
       {:else if busy}<div class="notice">{text.loading}</div>{/if}
     </section>
-    {#if api && selected}
+    {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
         {tagClick}
+        bind:display
+        hidden={hiddenSelection}
         {api}
         post={selected}
         {jobs}
         {space}
         bind:preferred
-        message={messages.get(selected.selection)}
+        message={selected ? messages.get(selected.selection) : undefined}
         sample={downloads ? undefined : sample}
-        close={() => choose()}
+        close={closePanel}
       />
     {/if}
   </div>

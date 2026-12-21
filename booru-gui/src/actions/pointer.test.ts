@@ -6,6 +6,8 @@ const click = { ...plain, button: 0, detail: 1 };
 
 it('routes plain and modified clicks by context', () => {
   expect(resolvePointer(click, 'feed')).toBe('feed.select');
+  expect(resolvePointer({ ...click, detail: 2 }, 'feed')).toBe('feed.view');
+  expect(resolvePointer({ ...click, button: 2 }, 'tags')).toBe('tags.favorite');
   expect(resolvePointer({ ...click, ctrlKey: true }, 'tags')).toBe('tags.openBackground');
   expect(resolvePointer({ ...click, detail: 2 }, 'divider')).toBe('panel.reset');
   expect(resolvePointer({ ...click, button: 1 }, 'feed')).toBeUndefined();

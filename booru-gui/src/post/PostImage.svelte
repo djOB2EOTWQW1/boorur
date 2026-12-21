@@ -50,7 +50,6 @@
   .art {
     position: relative;
     background: var(--canvas);
-    border-radius: 6px;
     overflow: hidden;
   }
   .loading,

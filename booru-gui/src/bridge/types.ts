@@ -57,7 +57,7 @@ export type SearchPost = {
     height: number | null;
     size: string | null;
     format: string | null;
-    kind: string | null;
+    kind: 'image' | 'animation' | 'video' | null;
   };
   has_preview: boolean;
   has_original: boolean;

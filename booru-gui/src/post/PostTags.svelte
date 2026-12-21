@@ -1,51 +1,57 @@
 <script lang="ts">
-  import { labels } from '../text/downloads';
+  import { t } from '../text/catalog';
+  import { groupTags } from './groups';
+  import type { TagInfo } from '../bridge/types';
   let {
     tags,
     tagClick,
-  }: { tags: import('../bridge/types').TagInfo[]; tagClick: (tag: string, e: MouseEvent) => void } =
-    $props();
+    wrap,
+  }: { tags: TagInfo[]; tagClick: (tag: string, e: MouseEvent) => void; wrap: boolean } = $props();
 </script>
 
 <div class="post-tags">
-  <strong>{labels.tags} · {tags.length}</strong>
-  <ul>
-    {#each tags as { name: tag }}<li>
-        <button onclick={(e) => tagClick(tag, e)}>{tag}</button>
-      </li>{:else}<li>
-        {labels.missing}
-      </li>{/each}
-  </ul>
+  {#each groupTags(tags) as [category, names]}
+    <h4 data-tag-category={category}>{t(category)} · {names.length}</h4>
+    <ul class:wrap>
+      {#each names as tag}<li>
+          <button
+            onclick={(e) => tagClick(tag, e)}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              tagClick(tag, e);
+            }}
+          >
+            <span data-tag-category={category}>{tag}</span>
+          </button>
+        </li>{/each}
+    </ul>
+  {/each}
 </div>
 
 <style>
-  .post-tags {
-    border-top: 1px solid var(--border);
-    padding-top: 10px;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 10px;
-    min-height: 0;
+  h4 {
+    margin: 0.65rem 0 0.25rem;
+    font-size: var(--text-sm);
   }
   ul {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    gap: 6px;
     list-style: none;
     padding: 0;
     margin: 0;
-    overflow: auto;
+  }
+  .wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.7rem;
   }
   .post-tags li button {
     min-height: 0;
     border: 0;
-    font: inherit;
-    background: var(--surface-active);
-    padding: 3px 8px;
-    border-radius: 4px;
-    color: var(--tag-unclassified);
+    text-align: left;
+    background: none;
+    padding: 3px 0;
     overflow-wrap: anywhere;
-    font-size: var(--text-sm);
+  }
+  .post-tags li button:hover {
+    text-decoration: underline;
   }
 </style>

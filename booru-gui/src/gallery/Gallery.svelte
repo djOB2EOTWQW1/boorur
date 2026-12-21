@@ -62,24 +62,22 @@
   });
   let mode = $derived(display.layout);
   let items = $derived(
-    $grid
-      .getVirtualItems()
-      .flatMap((item) =>
-        mode
-          ? rowCells(layout, mode, item.index * layout.columns, view.posts.length, dimensions).map(
-              (cell) => ({ ...cell, start: item.start, end: item.end }),
-            )
-          : [
-              {
-                index: item.index,
-                start: item.start,
-                end: item.end,
-                size: item.size,
-                width: layout.width,
-                left: item.lane * (layout.width + gap),
-              },
-            ],
-      ),
+    $grid.getVirtualItems().flatMap((item) =>
+      mode
+        ? rowCells(layout, mode, item.index * layout.columns, view.posts.length, dimensions).map(
+            (cell) => ({ ...cell, start: item.start, end: item.end }),
+          )
+        : [
+            {
+              index: item.index,
+              start: item.start,
+              end: item.end,
+              size: item.size,
+              width: layout.width,
+              left: item.lane * (layout.width + gap),
+            },
+          ],
+    ),
   );
   function virtualIndex(index: number) {
     return mode ? Math.floor(index / layout.columns) : index;
@@ -257,8 +255,12 @@
           aria-pressed={post.selection === focus}
           oncontextmenu={(e) => e.preventDefault()}
           onclick={(event) => {
-            if (event.detail === 0 || resolvePointer(event, 'feed') === 'feed.select')
-              choose(item.index);
+            const action = resolvePointer(event, 'feed');
+            if (action === 'feed.view')
+              event.currentTarget.dispatchEvent(
+                new CustomEvent('boorur-view', { bubbles: true, detail: post.selection }),
+              );
+            if (event.detail === 0 || action === 'feed.select') choose(item.index);
           }}
         >
           <Preview
