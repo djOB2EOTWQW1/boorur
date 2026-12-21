@@ -495,3 +495,39 @@ fn system_download_root_uses_relocated_xdg_pictures() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[test]
+fn appearance_fields_default_on_older_profiles_and_round_trip() {
+    let (_root, paths) = sandbox();
+    fs::create_dir(paths.config_dir()).unwrap();
+    fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"theme":"B1","welcome_completed":true}}"#,
+    )
+    .unwrap();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    store.apply(0, |_| {}).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(paths.gui_file()).unwrap()).unwrap();
+    assert_eq!(saved["preferences"]["interface_scale"], 100);
+    assert_eq!(saved["preferences"]["color_transitions"], true);
+
+    fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"interface_scale":125,"color_transitions":false}}"#,
+    )
+    .unwrap();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    store.apply(0, |_| {}).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(paths.gui_file()).unwrap()).unwrap();
+    assert_eq!(saved["preferences"]["interface_scale"], 125);
+    assert_eq!(saved["preferences"]["color_transitions"], false);
+
+    fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"interface_scale":0}}"#,
+    )
+    .unwrap();
+    assert!(PreferenceStore::open(&paths).is_err());
+}

@@ -55,6 +55,35 @@ pub enum Theme {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub enum InterfaceScale {
+    Small = 75,
+    Normal = 100,
+    Large = 125,
+    ExtraLarge = 150,
+}
+
+impl TryFrom<u16> for InterfaceScale {
+    type Error = &'static str;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        match value {
+            75 => Ok(Self::Small),
+            100 => Ok(Self::Normal),
+            125 => Ok(Self::Large),
+            150 => Ok(Self::ExtraLarge),
+            _ => Err("unsupported interface scale"),
+        }
+    }
+}
+
+impl From<InterfaceScale> for u16 {
+    fn from(value: InterfaceScale) -> Self {
+        value as Self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Density {
     Medium,
@@ -210,6 +239,8 @@ pub struct GuiPreferences {
     pub theme: Theme,
     #[serde(deserialize_with = "enum_string")]
     pub density: Density,
+    pub interface_scale: InterfaceScale,
+    pub color_transitions: bool,
     #[serde(deserialize_with = "enum_string")]
     pub history: HistoryPolicy,
     pub unload_minutes: Option<std::num::NonZeroU32>,
@@ -232,6 +263,8 @@ impl Default for GuiPreferences {
             startup: Startup::FreshFeed,
             theme: Theme::A1,
             density: Density::Medium,
+            interface_scale: InterfaceScale::Normal,
+            color_transitions: true,
             history: HistoryPolicy::Session,
             unload_minutes: std::num::NonZeroU32::new(15),
             unload_memory_bytes: None,

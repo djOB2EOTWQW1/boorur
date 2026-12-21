@@ -28,8 +28,8 @@ pub use thumbnails::DiskThumbnailCache;
 
 mod preferences;
 pub use preferences::{
-    Density, DownloadPreferences, GuiPreferences, HistoryPolicy, Language, PreferenceError,
-    PreferenceSnapshot, PreferenceStore, Startup, Theme,
+    Density, DownloadPreferences, GuiPreferences, HistoryPolicy, InterfaceScale, Language,
+    PreferenceError, PreferenceSnapshot, PreferenceStore, Startup, Theme,
 };
 
 mod rules;
