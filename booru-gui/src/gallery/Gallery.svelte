@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
+  import { t } from '../text/catalog';
+  import { BridgeFailure } from '../bridge/client';
   import type { Client } from '../bridge/client';
   import type { Feed, Snapshot } from '../search/feed';
   import { describe, text } from '../text/search';
@@ -277,7 +279,14 @@
     {#if visibilityError}<span>{visibilityError}</span>{/if}
     {#if view.phase === 'loading'}{text.loading}
     {:else if view.phase === 'failed'}
-      <span>{describe(view.error)}</span><button onclick={() => feed.resume()}>{text.retry}</button>
+      <span>{describe(view.error)}</span>
+      {#if view.error instanceof BridgeFailure && view.failureTime}
+        <details>
+          <summary>{t('errorDetails')}</summary>{t('submit')} · {view.error.detail.code} · {new Date(
+            view.failureTime,
+          ).toLocaleTimeString()}
+        </details>
+      {/if}<button onclick={() => feed.resume()}>{text.retry}</button>
     {:else if view.phase === 'paused'}
       <span>{text.noNew}</span><button onclick={() => feed.resume()}>{text.more}</button>
     {:else if view.phase === 'end'}{count ? text.end : empty}

@@ -123,6 +123,11 @@ impl Registry {
                 ThumbnailState::Queued => CardState::Queued,
                 ThumbnailState::Loading => CardState::Loading,
                 ThumbnailState::MissingPreview => CardState::MissingPreview,
+                ThumbnailState::Failed(booru_core::ThumbnailError::Transport(_)) => {
+                    CardState::Failed {
+                        error: Error::Transport,
+                    }
+                }
                 ThumbnailState::Failed(_) => CardState::Failed {
                     error: Error::ThumbnailFailed,
                 },

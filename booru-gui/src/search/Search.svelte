@@ -11,7 +11,7 @@
 
   import { bridgeErrors } from '../text/bridge';
   import { describe, sites, text } from '../text/search';
-  import { Feed, initial, type Snapshot } from './feed';
+  import { cardFailures, Feed, initial, type Snapshot } from './feed';
   import { available, selected as selectedRatings } from './tags';
   import { settingsText } from '../text/settings';
   import TagField from './TagField.svelte';
@@ -327,6 +327,7 @@
   let feed = $state.raw<Feed>();
   let view = $state.raw<Snapshot>(initial);
   let messages = $state.raw(new Map<string, string>());
+  let network = $state(false);
   let cacheWarning = $state(false);
   let site = $state<Site>('yande.re');
   let policy = $state.raw<Ratings>('default');
@@ -450,6 +451,7 @@
         choose();
         feed?.reset();
         suggestions = undefined;
+        network = false;
         messages = new Map();
         cacheWarning = false;
         if (event.refresh && opened && !busy && hasSearch) {
@@ -460,12 +462,7 @@
         }
       } else if (event.kind === 'suggestions') suggestions = event.state;
       else if (event.kind === 'thumbnails') {
-        const failures = new Map<string, string>();
-        for (const card of event.cards) {
-          if (card.state.status === 'failed')
-            failures.set(card.selection, bridgeErrors[card.state.error.code]);
-        }
-        messages = failures;
+        ({ messages, network } = cardFailures(event.cards));
         cacheWarning = event.cards.some((card) => card.cache_errors.length > 0);
       }
     });
@@ -586,6 +583,7 @@
         </svg>
       </button>
     </div>
+    {#if network && view.phase !== 'failed'}<div role="alert">{bridgeErrors.transport}</div>{/if}
     {#if cacheWarning}<div role="alert">{text.cache}</div>{/if}
   </header>
   <div class="workspace" bind:clientWidth={space}>

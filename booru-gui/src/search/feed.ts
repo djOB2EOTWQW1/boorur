@@ -8,6 +8,7 @@ export type Snapshot = {
   skipped: number;
   hidden?: number;
   error?: unknown;
+  failureTime?: number;
 };
 
 export const initial: Snapshot = { generation: 0, phase: 'loading', posts: [], skipped: 0 };
@@ -59,8 +60,8 @@ export class Feed {
   }
 
   private async fetchPage() {
-    const { generation, posts, skipped } = this.view;
-    this.show({ generation, posts, skipped, phase: 'loading' });
+    const { generation, posts, skipped, hidden } = this.view;
+    this.show({ generation, posts, skipped, hidden, phase: 'loading' });
     try {
       const recordHistory = this.recordHistory;
       this.recordHistory = false;
@@ -80,7 +81,31 @@ export class Feed {
       });
     } catch (error) {
       if (generation === this.view.generation)
-        this.show({ generation, posts, skipped, phase: 'failed', error });
+        this.show({
+          generation,
+          posts,
+          skipped,
+          hidden,
+          phase: 'failed',
+          failureTime: Date.now(),
+          error,
+        });
     }
   }
+}
+
+import { bridgeErrors } from '../text/bridge';
+import type { Card } from '../bridge/types';
+
+export function cardFailures(cards: Card[]) {
+  const network =
+    cards.filter((c) => c.state.status === 'failed' && c.state.error.code === 'transport').length >
+    1;
+  const messages = new Map<string, string>();
+  for (const card of cards) {
+    if (card.state.status !== 'failed') continue;
+    const code = card.state.error.code;
+    if (!network || code !== 'transport') messages.set(card.selection, bridgeErrors[code]);
+  }
+  return { network, messages };
 }

@@ -105,3 +105,25 @@ it('restores without automatic paging and continues on demand', async () => {
   expect(x.state.posts.length).toBe(2);
   expect(x.api.search).not.toHaveBeenCalled();
 });
+it('preserves hidden totals on continuation errors without exposing query details', async () => {
+  const x = setup();
+  x.api.search.mockResolvedValueOnce({ ...page('1'), hidden: 4 });
+  await x.feed.start(['secret']);
+  x.api.loadMore.mockRejectedValueOnce(new Error('secret'));
+  await x.feed.more();
+  expect(x.state.hidden).toBe(4);
+  expect(x.state.failureTime).toBeGreaterThan(0);
+});
+import { cardFailures } from './feed';
+it('groups shared transport errors and preserves independent card failures', () => {
+  const issues = cardFailures(
+    (['transport', 'transport', 'thumbnail_failed'] as const).map((code, index) => ({
+      selection: String(index),
+      post: { site: 'danbooru', number: String(index) },
+      state: { status: 'failed', error: { code } },
+      cache_errors: [],
+    })),
+  );
+  expect(issues.network).toBe(true);
+  expect([...issues.messages.keys()]).toEqual(['2']);
+});

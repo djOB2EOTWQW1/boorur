@@ -548,6 +548,13 @@ impl Session {
         posts
     }
     fn resume(&mut self) -> Reply {
+        self.tab.selected.clear();
+        if self
+            .site()
+            .is_ok_and(|s| s.selected_post().is_some_and(|p| s.feed().hidden(p)))
+        {
+            self.release();
+        }
         self.tab.seen.clear();
         let mut tabs: Vec<_> = self.parked.keys().cloned().collect();
         tabs.push(self.active.to_string());
@@ -1088,5 +1095,54 @@ mod tests {
         s.visible(2, vec![], None).unwrap();
         tokio::task::yield_now().await;
         assert!(task.is_finished());
+    }
+    #[tokio::test]
+    async fn hidden_panel_loses_metadata_and_favorite_permission() {
+        let mut s = offline::start(Previews::default()).unwrap();
+        s.connect(Channel::new(|_| Ok(())));
+        s.open((s.provider)("yande.re").unwrap(), s.account_generation())
+            .unwrap();
+        let context = s.tab.context.to_string();
+        let page = s
+            .search(
+                &context,
+                1,
+                vec![],
+                PageRequest {
+                    number: 1.try_into().unwrap(),
+                    size: 50.try_into().unwrap(),
+                },
+            )
+            .unwrap()
+            .await;
+        let Reply::Page { posts, .. } = s.finish(&context, 1, page).unwrap() else {
+            panic!()
+        };
+        let key = posts[0].selection.clone();
+        s.visible(1, vec![key.clone()], Some(key.clone())).unwrap();
+        use booru_core::blacklist::*;
+        let site = s.tab.site.clone().unwrap();
+        let rules = ActiveRules::new(
+            site,
+            true,
+            &[Rule {
+                id: RuleId(1),
+                scope: Scope::Global,
+                enabled: true,
+                except: Default::default(),
+                expression: Expression::parse("sky").unwrap().unwrap(),
+            }],
+        );
+        assert!(s.site().unwrap().replace_filtered_rules(rules));
+        let Reply::Resumed {
+            hidden_selection,
+            posts,
+            ..
+        } = s.resume()
+        else {
+            panic!()
+        };
+        assert!(hidden_selection && posts.is_empty());
+        assert!(s.favorite_tag(key, "sky".into()).is_err());
     }
 }

@@ -503,12 +503,17 @@ impl Session {
         Ok(Reply::Choices { favorites, recent })
     }
     pub(super) fn favorite_tag(&mut self, selection: String, tag: String) -> Result<Reply> {
-        let post = self
+        let visible = self
             .tab
             .selected
             .get(&selection)
             .ok_or(Error::UnknownSelection)?
-            .post();
+            .clone();
+        let post = self
+            .site()?
+            .feed()
+            .resolve(&visible)
+            .ok_or(Error::UnknownSelection)?;
         let name = post
             .tags
             .iter()
