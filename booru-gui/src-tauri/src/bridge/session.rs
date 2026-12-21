@@ -1,5 +1,7 @@
 #[path = "preferences.rs"]
 pub(super) mod preferences;
+#[path = "tabs.rs"]
+mod tabs;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -103,6 +105,7 @@ fn subscribe<T: Send + Sync + Clone + 'static>(
 
 #[derive(Default)]
 struct Tab {
+    auto: bool,
     site: Option<booru_core::SiteId>,
     id: Option<SessionId>,
     source: Option<Arc<dyn Provider>>,
@@ -133,6 +136,7 @@ fn supported(site: &str) -> &'static [Rating] {
 }
 
 pub struct Session {
+    layout: tabs::Layout,
     tab: Tab,
     active: u64,
     parked: HashMap<String, Tab>,
@@ -181,6 +185,7 @@ impl Session {
             .ratings;
         let mut session = Self {
             active: 0,
+            layout: Default::default(),
             parked: HashMap::new(),
             snapshots: booru_storage::SessionState::new(paths),
             windows: Default::default(),
@@ -213,6 +218,7 @@ impl Session {
             #[cfg(any(test, feature = "bridge-offline"))]
             offline_root: None,
         };
+        session.layout.order.push("0".into());
         session.set_folder(None)?;
         session.open_history_on_start(paths);
         Ok(session)
@@ -410,6 +416,10 @@ impl Session {
     }
 
     fn switch(&mut self, key: u64, tab: Tab) -> Result<Reply> {
+        self.ensure_id()?;
+        if !self.tab.private {
+            self.layout.last = Some(self.active.to_string());
+        }
         self.retire();
         if let Some(id) = self.tab.id {
             self.facade.background_session(id);
@@ -420,8 +430,12 @@ impl Session {
         self.tab.context = self.epoch;
         if let Some(size) = self.tab.size {
             self.activate(size)?;
+            self.cursor();
         }
-        Ok(self.resume())
+        self.broadcast_preferences();
+        let reply = self.resume();
+        self.tab.auto = false;
+        Ok(reply)
     }
     fn id(&self) -> Result<SessionId> {
         self.tab.id.ok_or(Error::SiteRequired)
@@ -471,7 +485,6 @@ impl Session {
         self.tab.suggestions = None;
         self.previews.lock().unwrap().replace(std::iter::empty());
         if let Ok(site) = self.site() {
-            let _ = site.set_focus(None);
             let _ = site.set_filtered_visible(&[]);
             site.set_input("", None);
         }
@@ -535,7 +548,17 @@ impl Session {
         let mut tabs: Vec<_> = self.parked.keys().cloned().collect();
         tabs.push(self.active.to_string());
         tabs.sort();
+        let (view, selected) = self
+            .site()
+            .map(|s| (s.view.clone(), s.selected_post().cloned()))
+            .unwrap_or_default();
         Reply::Resumed {
+            entries: self.entries(),
+            anchor: view.anchor.map(|p| p.number.to_string()),
+            offset: view.offset,
+            width: view.panel_width,
+            selected: selected.map(|p| p.number.to_string()),
+            opened: self.tab.source.is_some(),
             tab: self.active.to_string(),
             tabs,
             private: self.tab.private,
@@ -777,6 +800,12 @@ impl Session {
 
     pub fn prevent_close(&mut self) -> bool {
         if !self.jobs.borrow().iter().any(|job| job.state.active()) {
+            if self.save_tabs().is_err() {
+                if let Some(events) = &self.events {
+                    let _ = events.send(Event::SaveFailed);
+                }
+                return true;
+            }
             self.quitting = true;
             return false;
         }
@@ -804,6 +833,13 @@ impl Session {
         self.jobs.clone()
     }
 
+    pub fn measure(&self) -> bool {
+        self.preferences
+            .snapshot()
+            .preferences
+            .unload_memory_bytes
+            .is_some()
+    }
     pub fn account_generation(&self) -> u64 {
         self.account
     }
@@ -861,24 +897,36 @@ impl Session {
                 Ok(self.context())
             }
             Command::Policy { .. } | Command::ChangePolicy { .. } => Err(Error::AccessDenied),
-            Command::NewTab { private } => self.switch(
-                self.epoch + 1,
-                Tab {
-                    private,
-                    ..Default::default()
-                },
-            ),
+            Command::NewTab { private } => {
+                let key = self.layout.allocate();
+                self.switch(
+                    key,
+                    Tab {
+                        private,
+                        ..Default::default()
+                    },
+                )
+            }
             Command::Activate { tab } => {
                 let other = self.parked.remove(&tab).ok_or(Error::Stale)?;
                 self.switch(tab.parse().map_err(|_| Error::Stale)?, other)
             }
-            Command::DropTab { tab } => {
-                let other = self.parked.remove(&tab).ok_or(Error::Stale)?;
-                if let Some(id) = other.id {
-                    self.facade.close_session(id);
-                }
-                Ok(Reply::Done)
-            }
+            Command::DropTab { tab } => self.close_parked(tab),
+            Command::DraftTab {
+                site,
+                tags,
+                private,
+            } => self.draft(site, tags, private),
+            Command::Reorder { keys } => self.reorder(keys),
+            Command::Remember {
+                anchor,
+                offset,
+                width,
+            } => self.remember(anchor, offset, width),
+            Command::StartupTabs => self.startup(),
+            Command::DuplicateTab => self.duplicate(),
+            Command::ReopenTab => self.reopen(),
+            Command::Sweep => Err(Error::AccessDenied),
             Command::Unload { tab } => {
                 let id = self
                     .parked

@@ -26,6 +26,8 @@ pub(in crate::bridge) struct Preferences {
     language: Language,
     default_site: String,
     startup: Startup,
+    unload_minutes: Option<u32>,
+    unload_mib: Option<u64>,
     theme: Theme,
     interface_scale: InterfaceScale,
     color_transitions: bool,
@@ -40,6 +42,10 @@ pub(in crate::bridge) struct Preferences {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::bridge) enum PreferenceEdit {
+    Unload {
+        minutes: Option<std::num::NonZeroU32>,
+        mib: Option<std::num::NonZeroU32>,
+    },
     DefaultSite {
         site: String,
     },
@@ -136,6 +142,8 @@ impl Session {
             language: p.language,
             default_site: p.default_site.as_str().into(),
             startup: p.startup,
+            unload_minutes: p.unload_minutes.map(|v| v.get()),
+            unload_mib: p.unload_memory_bytes.map(|v| v.get() / 1048576),
             theme: p.theme,
             interface_scale: p.interface_scale,
             color_transitions: p.color_transitions,
@@ -263,9 +271,17 @@ impl Session {
         let mut used_folder = false;
         let mut confirm_prune = false;
         match edit {
+            PreferenceEdit::Unload { minutes, mib } => {
+                next.unload_minutes = minutes;
+                next.unload_memory_bytes =
+                    mib.and_then(|m| std::num::NonZeroU64::new(u64::from(m.get()) * 1048576));
+            }
             PreferenceEdit::DefaultSite { site } => next.default_site = site_id(&site)?,
             PreferenceEdit::Startup { mode } => {
-                if !matches!(mode, Startup::FreshFeed | Startup::Empty) {
+                if !matches!(
+                    mode,
+                    Startup::FreshFeed | Startup::Empty | Startup::RestoreSession
+                ) {
                     return Err(Error::InvalidArguments);
                 }
                 next.startup = mode;
@@ -373,6 +389,13 @@ impl Session {
         before: &PreferenceSnapshot,
         after: &PreferenceSnapshot,
     ) -> Result<()> {
+        if before.preferences.startup == Startup::RestoreSession
+            && after.preferences.startup != Startup::RestoreSession
+        {
+            self.snapshots
+                .save(&self.facade, &[], after.preferences.startup)
+                .map_err(|_| Error::Unavailable)?;
+        }
         if before.preferences.downloads != after.preferences.downloads
             && self.temporary_folder.is_none()
         {

@@ -361,6 +361,15 @@ pub struct AppFacade {
     cooldowns: HashMap<(SiteId, AccountScope), Arc<Cooldown>>,
 }
 
+impl TabSession {
+    pub fn has_continuation(&self) -> bool {
+        self.site
+            .filtered
+            .as_ref()
+            .and_then(|f| f.page)
+            .is_some_and(|p| p.number.get() > 1)
+    }
+}
 impl AppFacade {
     pub fn new(
         thumbnail_source: Arc<dyn ThumbnailSource>,

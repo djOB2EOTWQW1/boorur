@@ -5,6 +5,8 @@
 mod bench;
 #[cfg(not(any(feature = "gui-bench", feature = "packaging-spike")))]
 mod bridge;
+#[cfg(not(any(feature = "gui-bench", feature = "packaging-spike")))]
+mod memory;
 #[cfg(all(
     feature = "gui-bench",
     not(all(feature = "media-probe", target_os = "linux"))

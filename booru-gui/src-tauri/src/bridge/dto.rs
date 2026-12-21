@@ -26,6 +26,23 @@ pub enum Command {
     },
     View,
     Resume,
+    StartupTabs,
+    DuplicateTab,
+    ReopenTab,
+    Sweep,
+    DraftTab {
+        site: String,
+        tags: Vec<String>,
+        private: bool,
+    },
+    Reorder {
+        keys: Vec<String>,
+    },
+    Remember {
+        anchor: Option<String>,
+        offset: i64,
+        width: u32,
+    },
     NewTab {
         private: bool,
     },
@@ -107,8 +124,26 @@ pub enum Command {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Entry {
+    pub key: String,
+    pub site: Option<String>,
+    pub tags: Vec<String>,
+    pub private: bool,
+    pub pending: bool,
+    pub unloaded: bool,
+}
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Entries {
+        entries: Vec<Entry>,
+    },
+    Closed {
+        truncated: bool,
+    },
+    Swept {
+        tab: Option<String>,
+    },
     Preferences {
         preferences: Preferences,
     },
@@ -124,6 +159,12 @@ pub enum Reply {
         revision: String,
     },
     Resumed {
+        entries: Vec<Entry>,
+        anchor: Option<String>,
+        offset: i64,
+        width: Option<u32>,
+        selected: Option<String>,
+        opened: bool,
         tab: String,
         tabs: Vec<String>,
         private: bool,
@@ -171,6 +212,7 @@ pub struct FolderChoice {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    SaveFailed,
     Preferences {
         preferences: Preferences,
     },

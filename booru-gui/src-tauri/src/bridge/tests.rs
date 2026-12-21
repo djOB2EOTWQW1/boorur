@@ -1189,3 +1189,24 @@ async fn database_or_keyring_fault_does_not_invalidate_the_working_account() {
     assert!(matches!(result, Err(Error::CredentialStore)));
     assert_eq!(c.scope().split(':').next_back().unwrap(), active["context"]);
 }
+
+#[tokio::test]
+async fn dormant_child_duplicate_and_reopen_use_new_permissions() {
+    let c = Client::new();
+    let ctx = c.open().await;
+    let a = c.page(&ctx, 1).await;
+    let draft = c
+        .call(json!({"op":"draft_tab","site":"yande.re","tags":["sky"],"private":false}))
+        .await
+        .unwrap();
+    assert_eq!(draft["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(draft["entries"][1]["pending"], true);
+    let copy = c.call(json!({"op":"duplicate_tab"})).await.unwrap();
+    assert_eq!(copy["posts"][0]["post"], a["posts"][0]["post"]);
+    assert_ne!(copy["posts"][0]["selection"], a["posts"][0]["selection"]);
+    c.call(json!({"op":"drop_tab","tab":draft["entries"][0]["key"]}))
+        .await
+        .unwrap();
+    let back = c.call(json!({"op":"reopen_tab"})).await.unwrap();
+    assert_eq!(back["posts"][0]["post"], a["posts"][0]["post"]);
+}

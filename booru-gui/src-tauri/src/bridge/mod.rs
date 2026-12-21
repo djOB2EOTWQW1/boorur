@@ -127,6 +127,17 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
+            Command::Sweep => {
+                let used = if self.with_client(client, |s| Ok(s.measure()))? {
+                    tokio::task::spawn_blocking(crate::memory::pss)
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+                self.with_client(client, |s| s.sweep(used))
+            }
             Command::Open { site } => {
                 #[cfg(not(feature = "bridge-offline"))]
                 let _guard = if site == "gelbooru" {
