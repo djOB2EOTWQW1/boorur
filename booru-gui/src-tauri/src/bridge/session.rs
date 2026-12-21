@@ -175,6 +175,7 @@ impl Session {
     ) -> Result<Self> {
         let jobs = facade.downloads();
         let preferences = PreferenceStore::open(paths).map_err(|_| Error::Unavailable)?;
+        preferences::site_id(preferences.snapshot().preferences.default_site.as_str())?;
         let ratings = booru_storage::AppConfig::load(paths)
             .map_err(|_| Error::Unavailable)?
             .ratings;
@@ -279,7 +280,7 @@ impl Session {
                     post: (&post.post().id).into(),
                 })
             }
-            ("settings", Command::Preferences) => Ok(self.preferences_reply()),
+            ("settings", Command::Preferences) => self.preferences_reply(),
             ("settings", Command::EditPreferences { revision, edit }) => {
                 self.preference_edit(client, false, &revision, edit)
             }
@@ -751,7 +752,7 @@ impl Session {
     pub fn folder(&self) -> Reply {
         Reply::Folder {
             path: self.folder.to_str().map(str::to_owned),
-            is_default: self.folder == self.default_folder,
+            is_default: self.temporary_folder.is_none(),
         }
     }
 
@@ -826,7 +827,7 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
-            Command::Preferences => Ok(self.preferences_reply()),
+            Command::Preferences => self.preferences_reply(),
             Command::EditPreferences { revision, edit } => {
                 self.preference_edit(&self.client.to_string(), true, &revision, edit)
             }
@@ -841,6 +842,15 @@ impl Session {
                 }
                 self.windows.grant(selection)?;
                 Ok(Reply::Done)
+            }
+            Command::ChooseSite { site } => {
+                let site = preferences::site_id(&site)?;
+                if self.tab.site.as_ref() != Some(&site) {
+                    self.reset();
+                    self.tab.site = Some(site);
+                    self.broadcast_preferences();
+                }
+                Ok(self.context())
             }
             Command::Open { .. } | Command::SaveGelbooru { .. } => {
                 unreachable!("handled asynchronously")

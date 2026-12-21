@@ -241,7 +241,7 @@
                     d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"
                   />{/if}
               </svg>
-              {sectionText[item].label}
+              {sectionText[item]}
             </button>
           {/if}
         {/each}
@@ -250,8 +250,9 @@
     <main>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       {#if notice}<p role="status">{notice}</p>{/if}
+      {#if preferences.history_unavailable}<p role="alert">{text.historyUnavailable}</p>{/if}
       {#if shown}
-        <h1>{sectionText[shown].label}</h1>
+        <h1>{sectionText[shown]}</h1>
         <fieldset class="page" disabled={busy}>
           {#if shown === 'general'}
             <div class="row"><span>{text.language}</span><span>{text.english}</span></div>
@@ -443,7 +444,6 @@
                   </option>{/each}
               </select>
             </label>
-            {#if preferences.history_unavailable}<p role="alert">{text.historyUnavailable}</p>{/if}
             <div class="row">
               <button
                 type="button"

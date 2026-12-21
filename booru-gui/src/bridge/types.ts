@@ -165,6 +165,7 @@ type Operations = {
   policy: [{ site: Site }, Policy];
   change_policy: [{ site: Site; revision: string; ratings: Ratings }, Policy];
   view: [{}, { post: PostId; grant: string }];
+  choose_site: [{ site: Site }, Context];
   open: [{ site: Site }, Context];
   save_gelbooru: [{ user_id: string; api_key: string }, null];
   close: [{}, Context];

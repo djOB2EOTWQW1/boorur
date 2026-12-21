@@ -1,5 +1,12 @@
 import type { HistoryPolicy, Preferences } from '../bridge/types';
-import { sectionText } from '../text/settings';
+import {
+  historyNames,
+  sectionText,
+  settingsText as text,
+  startupNames,
+  themeNames,
+} from '../text/settings';
+import { labels as ratings, sites, text as searchText } from '../text/search';
 
 export type Section = keyof typeof sectionText;
 export const sections = Object.keys(sectionText) as Section[];
@@ -9,11 +16,51 @@ export function acceptPreferences(current: Preferences | undefined, incoming: Pr
   return current && BigInt(current.revision) > BigInt(incoming.revision) ? current : incoming;
 }
 
+const searchLabels: Record<Section, readonly string[]> = {
+  general: [
+    text.language,
+    text.english,
+    text.defaultSite,
+    text.startup,
+    text.startupPending,
+    ...Object.values(startupNames),
+    text.welcome,
+    text.openWelcome,
+    text.theme,
+    text.scale,
+    ...Object.values(themeNames),
+    text.folder,
+    text.browse,
+  ],
+  appearance: [
+    text.theme,
+    ...Object.values(themeNames),
+    ...Object.keys(themeNames),
+    text.scale,
+    text.transitions,
+    text.reset,
+  ],
+  sites: [
+    ...Object.values(sites),
+    text.defaultSite,
+    text.currentSite,
+    text.useSite,
+    searchText.account,
+    searchText.userId,
+    searchText.apiKey,
+    searchText.accountHint,
+    searchText.saveAccount,
+    text.ratings,
+    ...Object.values(ratings),
+    text.inherits,
+  ],
+  privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
+};
+
 export function findSettings(query: string) {
   const words = query.toLowerCase().trim().split(/\s+/);
   return sections.filter((section) => {
-    const { label, terms } = sectionText[section];
-    const searchable = (label + ' ' + terms).toLowerCase();
+    const searchable = [sectionText[section], ...searchLabels[section]].join(' ').toLowerCase();
     return words.every((word) => searchable.includes(word));
   });
 }

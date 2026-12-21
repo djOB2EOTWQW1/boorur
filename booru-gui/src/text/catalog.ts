@@ -61,6 +61,7 @@ export const english = {
   'settings.section.general': 'General',
   'settings.section.appearance': 'Appearance',
   'settings.section.sites': 'Sites',
+  'settings.section.privacy': 'Privacy',
   'search.yande.re': 'yande.re',
   'search.danbooru': 'Danbooru',
   'search.gelbooru': 'Gelbooru',

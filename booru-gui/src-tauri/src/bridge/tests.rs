@@ -932,6 +932,27 @@ async fn preference_folder_is_a_single_use_native_choice_and_survives_cancel() {
         json!(dir.path())
     );
 
+    assert_eq!(
+        c.call(json!({"op":"folder"})).await.unwrap()["is_default"],
+        true
+    );
+    let built_in = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            let path = s
+                .offline_root
+                .as_ref()
+                .unwrap()
+                .path()
+                .join("data/downloads");
+            s.set_folder(Some(path))
+        })
+        .unwrap();
+    assert_eq!(serde_json::to_value(built_in).unwrap()["is_default"], false);
+    let reset = c.call(json!({"op":"default_folder"})).await.unwrap();
+    assert_eq!(reset["is_default"], true);
+    assert_eq!(reset["path"], json!(dir.path()));
+
     let settings = c
         .bridge
         .with_client(&c.scope(), |s| {
@@ -1054,4 +1075,117 @@ async fn records_only_confirmed_normal_searches_and_preserves_favorite_tags_on_c
         .unwrap();
     assert!(history.recent(0).unwrap().is_empty());
     assert_eq!(history.favorites(&site).unwrap(), vec![favorite]);
+}
+
+#[tokio::test]
+async fn choosing_a_site_does_not_open_a_provider_and_can_be_reversed() {
+    let c = Client::new();
+    let gelbooru = c
+        .call(json!({"op":"choose_site", "site":"gelbooru"}))
+        .await
+        .unwrap();
+    let settings = c.call(json!({"op":"preferences"})).await.unwrap();
+    assert_eq!(settings["preferences"]["active_site"], "gelbooru");
+    assert_eq!(settings["preferences"]["default_site"], "yande.re");
+    assert!(matches!(
+        c.call(
+            json!({"op":"search","context":gelbooru["context"],"revision":1,
+        "tags":[],"page":1,"size":50})
+        )
+        .await,
+        Err(Error::SiteRequired)
+    ));
+    c.call(json!({"op":"choose_site", "site":"yande.re"}))
+        .await
+        .unwrap();
+    let settings = c.call(json!({"op":"preferences"})).await.unwrap();
+    assert_eq!(settings["preferences"]["active_site"], "yande.re");
+}
+
+#[cfg(not(feature = "bridge-offline"))]
+#[tokio::test]
+async fn rejects_an_unavailable_default_site_on_initial_profile_load() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = booru_storage::AppPaths::new(
+        root.path().join("config"),
+        root.path().join("data"),
+        root.path().join("cache"),
+    );
+    std::fs::create_dir(paths.config_dir()).unwrap();
+    std::fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"default_site":"future"}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        session::from_paths(Previews::default(), &paths),
+        Err(Error::UnknownSite)
+    ));
+}
+
+#[tokio::test]
+async fn closing_settings_during_verification_prevents_account_write() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let c = Client::new();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let (release, verified) = tokio::sync::oneshot::channel();
+    let (started, verifying) = tokio::sync::oneshot::channel();
+    let wrote = Arc::new(AtomicBool::new(false));
+    let writer = Arc::clone(&wrote);
+    let account = c.bridge.replace_gelbooru(
+        &settings,
+        async {
+            started.send(()).unwrap();
+            verified.await.unwrap();
+            Ok(())
+        },
+        move || {
+            writer.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    );
+    let teardown = async {
+        verifying.await.unwrap();
+        c.bridge
+            .with_client(&c.scope(), |s| {
+                s.detach("settings");
+                Ok(())
+            })
+            .unwrap();
+        release.send(()).unwrap();
+    };
+    let (result, ()) = tokio::join!(account, teardown);
+    assert!(matches!(result, Err(Error::Stale)));
+    assert!(!wrote.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn database_or_keyring_fault_does_not_invalidate_the_working_account() {
+    let c = Client::new();
+    let active = c
+        .call(json!({"op":"open","site":"gelbooru"}))
+        .await
+        .unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let result = c
+        .bridge
+        .replace_gelbooru(&settings, std::future::ready(Ok(())), || {
+            Err(Error::CredentialStore)
+        })
+        .await;
+    assert!(matches!(result, Err(Error::CredentialStore)));
+    assert_eq!(c.scope().split(':').next_back().unwrap(), active["context"]);
 }

@@ -310,11 +310,25 @@ impl OriginalSource for Media {
 }
 
 pub fn start(previews: Previews) -> Result<Session> {
-    let root = tempfile::Builder::new()
-        .prefix("boorur-bridge-")
-        .tempdir()
-        .map_err(|_| Error::Unavailable)?;
-    let dir = root.path();
+    #[cfg(feature = "bridge-offline")]
+    let supplied = std::env::var_os("BOORU_SETTINGS_PROFILE").map(std::path::PathBuf::from);
+    #[cfg(not(feature = "bridge-offline"))]
+    let supplied: Option<std::path::PathBuf> = None;
+    let root = if supplied.is_none() {
+        Some(
+            tempfile::Builder::new()
+                .prefix("boorur-bridge-")
+                .tempdir()
+                .map_err(|_| Error::Unavailable)?,
+        )
+    } else {
+        None
+    };
+    let dir = supplied
+        .as_deref()
+        .or_else(|| root.as_ref().map(tempfile::TempDir::path))
+        .filter(|dir| dir.is_absolute() && dir.is_dir())
+        .ok_or(Error::Unavailable)?;
     let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
     let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
     let media = Arc::new(Media::default());
@@ -333,6 +347,6 @@ pub fn start(previews: Previews) -> Result<Session> {
         previews,
         provider,
     )?;
-    session.offline_root = Some(root);
+    session.offline_root = root;
     Ok(session)
 }

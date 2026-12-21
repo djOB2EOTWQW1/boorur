@@ -7,7 +7,17 @@
   import { describe } from '../text/search';
   import { active } from './jobs';
   import JobStatus from './JobStatus.svelte';
-  let { api, jobs, back }: { api: Client; jobs: Job[]; back: () => void } = $props();
+  let {
+    api,
+    jobs,
+    back,
+    downloadFolder,
+  }: {
+    api: Client;
+    jobs: Job[];
+    back: () => void;
+    downloadFolder?: string | null;
+  } = $props();
   const key = (job: Job) => job.post.site + '/' + job.post.number;
   const pending = $derived(new Set(jobs.filter(active).map(key)));
   let folder = $state<Folder>();
@@ -27,7 +37,14 @@
   }
   onMount(() => {
     returnButton.focus();
-    void update(api.folder);
+  });
+  let loadedDefault: string | null | undefined;
+  $effect(() => {
+    if (downloadFolder !== loadedDefault || (!folder && !busy && !error)) {
+      if (busy) return;
+      loadedDefault = downloadFolder;
+      void update(api.folder);
+    }
   });
 </script>
 

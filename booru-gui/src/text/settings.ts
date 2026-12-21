@@ -2,21 +2,10 @@ import { t } from './catalog';
 import type { HistoryPolicy, Startup, Theme } from '../bridge/types';
 
 export const sectionText = {
-  general: {
-    label: t('settings.section.general'),
-    terms:
-      'English language default site startup fresh feed empty search welcome interface scale theme download folder browse',
-  },
-  appearance: {
-    label: t('settings.section.appearance'),
-    terms: 'A1 warm B1 graphite theme interface scale color transitions motion reset',
-  },
-  sites: {
-    label: t('settings.section.sites'),
-    terms:
-      'yande.re Danbooru Gelbooru account ratings safe general sensitive questionable explicit current tab',
-  },
-  privacy: { label: 'Privacy', terms: 'search history retention clear recent searches' },
+  general: t('settings.section.general'),
+  appearance: t('settings.section.appearance'),
+  sites: t('settings.section.sites'),
+  privacy: t('settings.section.privacy'),
 } as const;
 
 export const settingsText = {

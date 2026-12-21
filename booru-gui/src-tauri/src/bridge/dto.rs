@@ -46,6 +46,9 @@ pub enum Command {
         revision: String,
         ratings: Ratings,
     },
+    ChooseSite {
+        site: String,
+    },
     Open {
         site: String,
     },

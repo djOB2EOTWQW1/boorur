@@ -91,7 +91,7 @@ pub(super) fn now() -> i64 {
         .map_or(0, |time| time.as_secs() as i64)
 }
 
-fn site_id(site: &str) -> Result<SiteId> {
+pub(super) fn site_id(site: &str) -> Result<SiteId> {
     if !SITES.contains(&site) {
         return Err(Error::UnknownSite);
     }
@@ -169,14 +169,19 @@ impl Session {
         }
     }
 
-    pub(super) fn preferences_reply(&self) -> Reply {
-        Reply::Preferences {
-            preferences: self.preference_view(&self.preferences.snapshot()),
-        }
+    pub(super) fn preferences_reply(&self) -> Result<Reply> {
+        let snapshot = self.preferences.snapshot();
+        site_id(snapshot.preferences.default_site.as_str())?;
+        Ok(Reply::Preferences {
+            preferences: self.preference_view(&snapshot),
+        })
     }
 
     pub(super) fn broadcast_preferences(&self) {
         let snapshot = self.preferences.snapshot();
+        if site_id(snapshot.preferences.default_site.as_str()).is_err() {
+            return;
+        }
         if let Some(main) = &self.events {
             let _ = main.send(Event::Preferences {
                 preferences: self.preference_view(&snapshot),
@@ -248,9 +253,7 @@ impl Session {
         if before.revision.to_string() != revision {
             return Err(Error::Stale);
         }
-        if (is_main
-            && (!matches!(edit, PreferenceEdit::Welcome { .. })
-                || before.preferences.welcome_completed))
+        if (is_main && !matches!(edit, PreferenceEdit::Welcome { .. }))
             || (!is_main && !before.preferences.welcome_completed)
         {
             return Err(Error::AccessDenied);
@@ -342,7 +345,7 @@ impl Session {
         }
         self.apply_local_preferences(&before, &snapshot)?;
         self.broadcast_preferences();
-        Ok(self.preferences_reply())
+        self.preferences_reply()
     }
 
     pub(super) fn reload_preferences(&mut self, before: &PreferenceSnapshot) -> Result<()> {
@@ -410,10 +413,14 @@ impl Session {
             return;
         }
         if self.history.store.is_none() && self.reset_history(policy).is_err() {
+            self.broadcast_preferences();
             return;
         }
         if let (Some(store), Some(id)) = (&mut self.history.store, self.tab.id) {
             self.history.blocked = store.record_search(&self.facade, id, now()).is_err();
+            if self.history.blocked {
+                self.broadcast_preferences();
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { BridgeFailure } from '../bridge/client';
+  import type { Appearance } from '../app/appearance';
   import logo from '../assets/boorur-logo.svg?no-inline';
   import type {
     FolderChoice,
@@ -22,7 +23,7 @@
     save: (revision: string, edit: PreferenceEdit) => Promise<void>;
     pickFolder: () => Promise<FolderChoice | null>;
     cancel?: () => void;
-    preview?: (value: { theme: Theme; scale: number }) => void;
+    preview?: (value: Appearance) => void;
   }
   let { preferences, save, pickFolder, cancel, preview }: Props = $props();
 
@@ -37,9 +38,8 @@
   }
   // The host can reload the committed snapshot after a conflict. The open form
   // keeps its input so the user can review it against that newer revision.
-  const baseline = untrack(() => preferences);
-  let values = $state(draft(baseline));
-  let revision = baseline.revision;
+  let baseline = untrack(() => preferences);
+  let values = $state(draft(untrack(() => preferences)));
   let folder = $state.raw<FolderChoice>();
   let custom = $state(false);
   let busy = $state(false);
@@ -60,6 +60,14 @@
       : [...selected, rating];
   }
 
+  function showPreview() {
+    preview?.({
+      theme: values.theme,
+      scale: values.scale / 100,
+      motion: preferences.color_transitions,
+    });
+  }
+
   async function browse() {
     busy = true;
     error = '';
@@ -76,17 +84,18 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy) return;
-    const confirmPrune = historyPrunes(preferences.history, values.history);
+    const history = values.history === baseline.history ? undefined : values.history;
+    const confirmPrune = history !== undefined && historyPrunes(preferences.history, history);
     if (confirmPrune && !window.confirm(text.confirmHistory)) return;
     busy = true;
     error = '';
     try {
-      await save(revision, {
+      await save(baseline.revision, {
         kind: 'welcome',
         site: values.site,
         theme: values.theme === baseline.theme ? undefined : values.theme,
         interface_scale: values.scale === baseline.interface_scale ? undefined : values.scale,
-        history: values.history === baseline.history ? undefined : values.history,
+        history,
         confirm_prune: confirmPrune,
         ratings: values.ratings,
         folder_token: folder?.token,
@@ -94,7 +103,14 @@
     } catch (reason) {
       if (reason instanceof BridgeFailure && reason.detail.code === 'stale') {
         await tick();
-        revision = preferences.revision;
+        const current = preferences;
+        if (values.site === baseline.default_site && values.ratings === undefined)
+          values.site = current.default_site;
+        if (values.theme === baseline.theme) values.theme = current.theme;
+        if (values.scale === baseline.interface_scale) values.scale = current.interface_scale;
+        if (values.history === baseline.history) values.history = current.history;
+        baseline = current;
+        showPreview();
       }
       error = describe(reason);
     } finally {
@@ -153,7 +169,7 @@
               value={values.theme}
               onchange={(e) => {
                 values.theme = e.currentTarget.value as Theme;
-                preview?.({ theme: values.theme, scale: values.scale / 100 });
+                showPreview();
               }}
             >
               {#each Object.entries(themeNames) as [theme, name] (theme)}<option
@@ -169,7 +185,7 @@
               value={String(values.scale)}
               onchange={(e) => {
                 values.scale = Number(e.currentTarget.value) as InterfaceScale;
-                preview?.({ theme: values.theme, scale: values.scale / 100 });
+                showPreview();
               }}
             >
               {#each interfaceScales as scale (scale)}<option value={String(scale)}>

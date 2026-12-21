@@ -23,8 +23,9 @@
     api: Client;
     start: { site: Site; fresh: boolean };
     listen: (handler: (event: ClientUpdate) => void) => () => void;
+    downloadFolder: string | null | undefined;
   }
-  let { api, start, listen }: Props = $props();
+  let { api, start, listen, downloadFolder }: Props = $props();
 
   let jobs = $state.raw<Job[]>([]);
   let selected = $state.raw<SearchPost>();
@@ -98,6 +99,8 @@
   let busy = $state(false);
   let hasSearch = $state(false);
   let credentialsRequired = $state(false);
+  let settingsIssue = $state('');
+  let requestedFeed = false;
   let opened: Site | undefined;
   let operation = 0;
   let suggestionRequest = 0;
@@ -110,6 +113,7 @@
 
   function runSearch(query: string[], recordHistory = false) {
     hasSearch = true;
+    requestedFeed = true;
     choose();
     tags = query;
     messages = new Map();
@@ -120,6 +124,7 @@
 
   async function configure(target: Site, run = false, history = false, quiet = false) {
     const current = ++operation;
+    if (run) requestedFeed = true;
     busy = !quiet;
     credentialsRequired = false;
     error = '';
@@ -128,6 +133,8 @@
       void configure(target, run, history);
     };
     try {
+      await api.chooseSite(target);
+      if (disposed || current !== operation) return false;
       const currentPolicy = await api.open(target);
       if (disposed || current !== operation) return false;
       policy = currentPolicy;
@@ -158,11 +165,11 @@
   }
 
   async function openSettings() {
+    settingsIssue = '';
     try {
       await api.openSettings();
     } catch (reason) {
-      error = describe(reason);
-      retry = openSettings;
+      settingsIssue = describe(reason);
     }
   }
 
@@ -194,10 +201,9 @@
       } else if (event.kind === 'confirm_quit') {
         if (!quit.open) quit.showModal();
       } else if (event.kind === 'switch_site') {
-        if (site !== event.site || !opened) void configure(event.site, hasSearch);
+        if (site !== event.site || !opened) void configure(event.site, requestedFeed);
       } else if (event.kind === 'account_saved') {
-        if (site === 'gelbooru')
-          void configure(site, hasSearch || (credentialsRequired && start.fresh));
+        if (site === 'gelbooru') void configure(site, requestedFeed);
       } else if (event.kind === 'reset') {
         if (event.ratings !== undefined) policy = event.ratings;
         choose();
@@ -223,6 +229,10 @@
       }
     });
     if (start.fresh) void configure(start.site, true);
+    else
+      void api.chooseSite(start.site).catch((reason) => {
+        if (!disposed) settingsIssue = describe(reason);
+      });
     return () => {
       disposed = true;
       unlisten();
@@ -267,6 +277,7 @@
       </button>
       <span>{sites[site]}</span>
     </div>
+    {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
     <TagField disabled={busy || !!error} {suggestions} {suggest} submit={search} />
     <button
       class="download-nav"
@@ -338,7 +349,7 @@
   </div>
 </main>
 {#if downloads && api}
-  <Downloads {api} {jobs} back={() => showQueue(false)} />
+  <Downloads {api} {jobs} {downloadFolder} back={() => showQueue(false)} />
 {/if}
 <dialog
   bind:this={quit}
@@ -453,6 +464,9 @@
   }
   .site .settings svg {
     width: var(--icon-size);
+  }
+  .settings-issue {
+    color: var(--error);
   }
   .site > span {
     color: var(--muted);

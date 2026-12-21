@@ -58,50 +58,70 @@ impl Bridge {
         action(session)
     }
 
+    async fn replace_gelbooru(
+        &self,
+        client: &str,
+        verify: impl Future<Output = Result<()>>,
+        persist: impl FnOnce() -> Result<()> + Send + 'static,
+    ) -> Result<Reply> {
+        self.with_settings(client, |_| Ok(()))?;
+        let _write = self.credentials.lock().await;
+        self.with_settings(client, |_| Ok(()))?;
+        verify.await?;
+        // Closing Settings before verification succeeds cancels the write.
+        self.with_settings(client, |_| Ok(()))?;
+        tokio::task::spawn_blocking(persist)
+            .await
+            .map_err(|_| Error::CredentialStore)??;
+        let mut session = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+        let session = session.as_mut().ok_or(Error::Stale)?;
+        session.account_changed();
+        session.check_settings(client)?;
+        Ok(Reply::Done)
+    }
+
     async fn save_gelbooru(&self, client: &str, user_id: String, api_key: String) -> Result<Reply> {
         use booru_api::gelbooru::GelbooruProvider;
         self.with_settings(client, |_| Ok(()))?;
-        let _write = self.credentials.lock().await;
         let provider =
             GelbooruProvider::new(&user_id, &api_key).map_err(|_| Error::InvalidCredentials)?;
         #[cfg(not(feature = "bridge-offline"))]
         {
             use booru_core::Provider;
             use booru_storage::SiteCredentials;
-            provider
-                .suggest_tags("landsc", std::num::NonZeroU32::MIN)
-                .await
-                .map_err(|e| match e {
-                    booru_core::ProviderError::AccessDenied { .. } => Error::InvalidCredentials,
-                    other => other.into(),
-                })?;
+            let site = provider.site_id().clone();
             let credentials = SiteCredentials {
                 account: user_id.trim().into(),
                 api_key: api_key.trim().into(),
             };
-            let site = provider.site_id().clone();
-            // The write is admitted only while the verifying window is still connected.
-            self.with_settings(client, |_| Ok(()))?;
-            tokio::task::spawn_blocking(move || credentials.save(&site))
-                .await
-                .map_err(|_| Error::CredentialStore)?
-                .map_err(|_| Error::CredentialStore)?;
-            let mut session = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
-            let session = session.as_mut().ok_or(Error::Stale)?;
-            session.account_changed();
-            session.check_settings(client)?;
-            Ok(Reply::Done)
+            self.replace_gelbooru(
+                client,
+                async move {
+                    provider
+                        .suggest_tags("landsc", std::num::NonZeroU32::MIN)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| match e {
+                            booru_core::ProviderError::AccessDenied { .. } => {
+                                Error::InvalidCredentials
+                            }
+                            other => other.into(),
+                        })
+                },
+                move || credentials.save(&site).map_err(|_| Error::CredentialStore),
+            )
+            .await
         }
         #[cfg(feature = "bridge-offline")]
         {
             drop(provider);
-            if api_key != "offlinefixture" {
-                return Err(Error::InvalidCredentials);
-            }
-            self.with_settings(client, |session| {
-                session.account_changed();
-                Ok(Reply::Done)
-            })
+            let verified = if api_key == "offlinefixture" {
+                Ok(())
+            } else {
+                Err(Error::InvalidCredentials)
+            };
+            self.replace_gelbooru(client, std::future::ready(verified), || Ok(()))
+                .await
         }
     }
 

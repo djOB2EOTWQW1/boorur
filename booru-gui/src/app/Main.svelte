@@ -80,9 +80,7 @@
         } catch (reason) {
           if (reason instanceof BridgeFailure && reason.detail.code === 'stale') {
             try {
-              const current = await client.preferences();
-              accept(current);
-              if (current.welcome_completed) return current;
+              accept(await client.preferences());
             } catch {
               // Keep the original error and the uncommitted form.
             }
@@ -114,7 +112,7 @@
     preview={(draft) => (preview = draft)}
   />
 {:else if startup?.screen === 'search' && api}
-  <Search {api} start={startup} {listen} />
+  <Search {api} start={startup} {listen} downloadFolder={snapshot?.download_folder} />
 {:else}
   <main>
     {#if error}<p role="alert">{error}</p>
@@ -123,7 +121,20 @@
   </main>
 {/if}
 
+{#if snapshot?.history_unavailable}
+  <p class="history-error" role="alert">{text.historyUnavailable}</p>
+{/if}
+
 <style>
+  .history-error {
+    position: fixed;
+    right: var(--space-4);
+    bottom: var(--space-4);
+    z-index: 4;
+    margin: 0;
+    padding: var(--space-2);
+    background: var(--canvas);
+  }
   main {
     display: grid;
     align-content: center;

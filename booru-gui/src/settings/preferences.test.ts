@@ -15,6 +15,11 @@ it('searches settings across sections by all query words', () => {
   expect(findSettings('gelbooru account')).toEqual(['sites']);
   expect(findSettings('search history')).toEqual(['privacy']);
   expect(findSettings('keybindings')).toEqual([]);
+  expect(findSettings('API key')).toContain('sites');
+  expect(findSettings('Verify and save')).toEqual(['sites']);
+  expect(findSettings('Use inherited ratings')).toEqual(['sites']);
+  expect(findSettings('Open Welcome')).toEqual(['general']);
+  expect(findSettings('Forever')).toEqual(['privacy']);
 });
 
 it('identifies history changes that reduce retention', () => {

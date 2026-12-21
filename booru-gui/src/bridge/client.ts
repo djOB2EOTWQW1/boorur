@@ -136,7 +136,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     );
   }
 
-  function change(command: Command<'open' | 'set_ratings' | 'close'>) {
+  function change(command: Command<'choose_site' | 'open' | 'set_ratings' | 'close'>) {
     clear();
     return order(async () => {
       const result: Context = await send(command);
@@ -164,6 +164,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     dropTab: (tab: string) => order(() => send({ op: 'drop_tab', tab })),
     grantView: (selection: string) => order(() => send({ op: 'grant_view', selection })),
     bindPreview: previews.bind.bind(previews),
+    chooseSite: (site: Site) => change({ op: 'choose_site', site }),
     open: (site: Site) => change({ op: 'open', site }),
     preferences: () => order(async () => (await send({ op: 'preferences' })).preferences),
     editPreferences: (revision: string, edit: PreferenceEdit) =>
