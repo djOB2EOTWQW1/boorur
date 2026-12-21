@@ -78,6 +78,7 @@ pub enum Command {
     SelectFolder {},
     DefaultFolder,
     CancelAndQuit,
+    KeepRunning,
     Jobs,
     Cancel {
         job_id: String,

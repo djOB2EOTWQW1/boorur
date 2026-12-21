@@ -330,6 +330,12 @@
 </dialog>
 <dialog
   bind:this={quit}
+  onclose={() => {
+    if (!quitting)
+      void api?.keepRunning().catch((e) => {
+        error = describe(e);
+      });
+  }}
   aria-labelledby="confirm"
   oncancel={(e) => {
     if (quitting) e.preventDefault();

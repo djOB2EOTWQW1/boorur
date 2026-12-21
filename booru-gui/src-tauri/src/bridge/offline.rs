@@ -132,6 +132,9 @@ impl Provider for GalleryProvider {
             return self.fixture.search(query, page).await;
         }
         let tag = query.tags.first().map(Tag::as_str).unwrap_or("");
+        if tag == "inflight" {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+        }
         let n = page.number.get();
         let pages = match tag {
             "" => 200,

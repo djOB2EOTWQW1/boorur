@@ -104,6 +104,7 @@ struct Tab {
     source: Option<Arc<dyn Provider>>,
     private: bool,
     size: Option<std::num::NonZeroU32>,
+    defaults: bool,
     ratings: RatingSelection,
     context: u64,
     feed_revision: u32,
@@ -143,6 +144,7 @@ pub struct Session {
     default_folder: PathBuf,
     folder: PathBuf,
     quitting: bool,
+    confirming: bool,
     client: u64,
     previews: Previews,
     events: Option<Channel<Event>>,
@@ -186,6 +188,7 @@ impl Session {
             folder: default_folder.clone(),
             default_folder,
             quitting: false,
+            confirming: false,
             client: 0,
             previews,
             events: None,
@@ -203,6 +206,7 @@ impl Session {
             let _ = old.send(Event::Disconnected);
         }
         self.client += 1;
+        self.confirming = false;
         self.queue = Some(subscribe(self.jobs.clone(), events.clone(), |jobs| {
             Some(Event::Queue {
                 jobs: dto::jobs(&jobs),
@@ -279,7 +283,7 @@ impl Session {
                 .apply(expected, |p| p.set_ratings(&site, selected))
                 .map_err(|_| Error::Unavailable)?;
             let ratings = snapshot.ratings(&site, supported(name));
-            self.apply_ratings(&site, ratings, true);
+            self.apply_ratings(&site, ratings, snapshot.uses_default_ratings(&site), true);
             snapshot
         } else {
             self.preferences.snapshot()
@@ -289,7 +293,13 @@ impl Session {
             revision: snapshot.revision.to_string(),
         })
     }
-    fn apply_ratings(&mut self, site: &booru_core::SiteId, ratings: RatingSelection, notify: bool) {
+    fn apply_ratings(
+        &mut self,
+        site: &booru_core::SiteId,
+        ratings: RatingSelection,
+        defaults: bool,
+        notify: bool,
+    ) {
         let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == site);
         let active = matches(&self.tab);
         if active {
@@ -305,6 +315,7 @@ impl Session {
             if tab.ratings != ratings {
                 tab.next = None;
             }
+            tab.defaults = defaults;
             tab.ratings = ratings.clone();
         }
         if active && notify {
@@ -315,7 +326,7 @@ impl Session {
         if let Some(channel) = &self.events {
             let _ = channel.send(Event::Invalidated {
                 context: self.tab.context.to_string(),
-                ratings: (&self.tab.ratings).into(),
+                ratings: self.display_ratings(),
             });
         }
     }
@@ -427,10 +438,17 @@ impl Session {
             ..Default::default()
         };
     }
+    fn display_ratings(&self) -> dto::Ratings {
+        if self.tab.defaults {
+            (&RatingSelection::Default).into()
+        } else {
+            (&self.tab.ratings).into()
+        }
+    }
     fn context(&self) -> Reply {
         Reply::Context {
             context: self.tab.context.to_string(),
-            ratings: (&self.tab.ratings).into(),
+            ratings: self.display_ratings(),
         }
     }
     fn collect_posts(&mut self) -> Vec<dto::Post> {
@@ -462,7 +480,7 @@ impl Session {
             private: self.tab.private,
             posts: self.collect_posts(),
             context: self.tab.context.to_string(),
-            ratings: (&self.tab.ratings).into(),
+            ratings: self.display_ratings(),
             after: self.tab.next,
             revision: self.tab.search_revision,
         }
@@ -696,9 +714,10 @@ impl Session {
             return false;
         }
         if !self.quitting
+            && !self.confirming
             && let Some(events) = &self.events
         {
-            let _ = events.send(Event::ConfirmQuit);
+            self.confirming = events.send(Event::ConfirmQuit).is_ok();
         }
         true
     }
@@ -721,6 +740,7 @@ impl Session {
     pub(super) fn open(&mut self, provider: Arc<dyn Provider>) -> Reply {
         self.reset();
         let site = provider.site_id();
+        self.tab.defaults = self.preferences.snapshot().uses_default_ratings(site);
         self.tab.ratings = self
             .preferences
             .snapshot()
@@ -789,8 +809,9 @@ impl Session {
                 let ratings: RatingSelection = ratings.try_into()?;
                 if let Some(provider) = self.tab.source.clone() {
                     let site = provider.site_id();
+                    let defaults = ratings == RatingSelection::Default;
                     let ratings = ratings.for_site(supported(site.as_str()));
-                    self.apply_ratings(site, ratings, false);
+                    self.apply_ratings(site, ratings, defaults, false);
                 } else {
                     self.tab.ratings = ratings;
                 }
@@ -813,6 +834,10 @@ impl Session {
                         state: state.into(),
                     })
                 }));
+                Ok(Reply::Done)
+            }
+            Command::KeepRunning => {
+                self.confirming = false;
                 Ok(Reply::Done)
             }
             Command::Folder => Ok(self.folder()),

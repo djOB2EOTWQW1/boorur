@@ -335,6 +335,12 @@ impl PreferenceSnapshot {
         })
     }
 
+    /// Preserve the inherited Default mode separately from an explicit site set.
+    pub fn uses_default_ratings(&self, site: &SiteId) -> bool {
+        self.inherited == RatingSelection::Default
+            && !self.preferences.ratings.contains_key(site.as_str())
+    }
+
     /// Resolve only for display or a query. Never persist the computed fallback.
     pub fn ratings(&self, site: &SiteId, supported: &[Rating]) -> RatingSelection {
         match self.preferences.ratings.get(site.as_str()) {

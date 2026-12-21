@@ -771,3 +771,28 @@ async fn viewer_has_only_the_granted_focus_until_revocation() {
         .unwrap();
     assert!(view().is_err());
 }
+
+#[tokio::test]
+async fn inherited_defaults_and_single_close_prompt_survive_the_transition() {
+    let mut c = Client::new();
+    let opened = c
+        .call(json!({"op":"open","site":"danbooru"}))
+        .await
+        .unwrap();
+    assert_eq!(opened["ratings"], "default");
+    let page = c.page(&opened["context"], 1).await;
+    c.call(json!({"op":"enqueue","selection":page["posts"][0]["selection"]}))
+        .await
+        .unwrap();
+    c.bridge
+        .with_client(&c.id, |s| {
+            assert!(s.prevent_close());
+            assert!(s.prevent_close());
+            Ok(())
+        })
+        .unwrap();
+    c.event(|e| e["kind"] == "confirm_quit").await;
+    while let Ok(event) = c.events.try_recv() {
+        assert_ne!(event["kind"], "confirm_quit");
+    }
+}

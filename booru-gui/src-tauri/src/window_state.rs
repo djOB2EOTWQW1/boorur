@@ -134,7 +134,30 @@ pub fn open(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         pending: Mutex::default(),
         track_position,
     });
+    #[cfg(feature = "bridge-offline")]
+    if let Ok(mode) = std::env::var("BOORU_BRIDGE_WINDOWS") {
+        let (width, height) = match mode.as_str() {
+            "small" => (800., 500.),
+            "large" => (2560., 1440.),
+            _ => (1200., 800.),
+        };
+        window = window
+            .maximized(false)
+            .inner_size(width, height)
+            .on_document_title_changed(report);
+    }
     window.build()?;
+    #[cfg(feature = "bridge-offline")]
+    if std::env::var_os("BOORU_BRIDGE_WINDOWS").is_some() {
+        for label in ["settings", "viewer"] {
+            WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App("index.html".into()))
+                .on_document_title_changed(report)
+                .title(label)
+                .inner_size(1000., 700.)
+                .disable_drag_drop_handler()
+                .build()?;
+        }
+    }
     Ok(())
 }
 
@@ -203,6 +226,21 @@ fn capture(window: &Window) {
         {
             let pos = pos.to_logical::<i32>(scale);
             geometry.position = Some([pos.x, pos.y]);
+        }
+    }
+}
+
+#[cfg(feature = "bridge-offline")]
+fn report(window: tauri::WebviewWindow, title: String) {
+    if let Some(status) = title.strip_prefix("BRIDGE_TEST ")
+        && status.len() < 128
+        && status
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b" ._-".contains(&c))
+    {
+        eprintln!("BRIDGE_TEST {} {status}", window.label());
+        if status == "CLOSE" {
+            let _ = window.close();
         }
     }
 }
