@@ -27,7 +27,9 @@ pub enum Command {
     View,
     Resume,
     StartupTabs,
-    DuplicateTab,
+    DuplicateTab {
+        tab: Option<String>,
+    },
     ReopenTab,
     Sweep,
     DraftTab {
@@ -159,6 +161,7 @@ pub enum Reply {
         revision: String,
     },
     Resumed {
+        hidden: usize,
         entries: Vec<Entry>,
         anchor: Option<String>,
         offset: i64,
@@ -183,6 +186,7 @@ pub enum Reply {
         ratings: Ratings,
     },
     Page {
+        hidden: usize,
         posts: Vec<Post>,
         skipped: Vec<Skipped>,
         has_next: bool,

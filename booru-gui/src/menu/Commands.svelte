@@ -73,6 +73,7 @@
             {actionLabel(action)}<kbd>{bindingLabel(action)}</kbd>
           </button>
         {/each}
+        {#if !multiple}<small>{t('unloadHint')}</small>{/if}
         {#each Object.keys(sites) as site}
           <button onclick={() => select(site as Site)}>
             {t('newTab')} · {sites[site as Site]}
@@ -101,6 +102,10 @@
   }
   nav.popup {
     position: fixed;
+  }
+  small {
+    padding: 0.35rem 0.65rem;
+    color: var(--muted);
   }
   .commands {
     position: absolute;

@@ -53,6 +53,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   let pending = Promise.resolve();
 
   let invalidations = 0;
+  let switching = 0;
   const events = new Channel<WireUpdate>();
   events.onmessage = (event) => {
     if (closed) return;
@@ -137,6 +138,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   }
 
   function change(command: Command<'choose_site' | 'open' | 'set_ratings' | 'close'>) {
+    if (switching) return Promise.reject(stale());
     clear();
     return order(async () => {
       const result: Context = await send(command);
@@ -150,6 +152,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       'startup_tabs' | 'duplicate_tab' | 'reopen_tab' | 'resume' | 'new_tab' | 'activate'
     >,
   ) {
+    ++switching;
     clear();
     return order(async () => {
       const result = await send(command);
@@ -157,12 +160,14 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       searches = Math.max(searches, result.revision);
       continuation = result.after ?? 0;
       return result;
+    }).finally(() => {
+      --switching;
     });
   }
 
   return {
     startupTabs: () => restore({ op: 'startup_tabs' }),
-    duplicateTab: () => restore({ op: 'duplicate_tab' }),
+    duplicateTab: (tab: string) => restore({ op: 'duplicate_tab', tab }),
     reopenTab: () => restore({ op: 'reopen_tab' }),
     draftTab: (site: Site, tags: string[], isPrivate: boolean) =>
       order(() => send({ op: 'draft_tab', site, tags, private: isPrivate })),
@@ -191,10 +196,12 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     setRatings: (ratings: Ratings) => change({ op: 'set_ratings', ratings }),
     ratings: () => order(async () => (await send({ op: 'ratings' })).ratings),
     suggest(prefix: string, limit?: number) {
+      if (switching) return Promise.reject(stale());
       const revision = ++suggestions;
       return order(() => send({ op: 'suggest', prefix, limit, revision }));
     },
     async search(tags: string[], page: number, size: number, recordHistory = false) {
+      if (switching) throw stale();
       continuation = 0;
       const revision = ++searches;
       await pending;
@@ -221,6 +228,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     async loadMore() {
       if (!continuation || closed) throw stale();
       const after = continuation;
+      if (switching) throw stale();
       continuation = 0;
       const revision = ++searches;
       await pending;

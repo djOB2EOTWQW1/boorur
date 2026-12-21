@@ -3,6 +3,8 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  hidden: 'Hidden by blacklist',
+  unloadHint: 'Open another tab before unloading this one.',
   file: 'File',
   view: 'View',
   tools: 'Tools',

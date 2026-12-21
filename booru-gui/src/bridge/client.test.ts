@@ -254,3 +254,19 @@ it('refuses unscoped preview events', async () => {
   emit({ kind: 'thumbnails', revision: 1, cards: [card] } as WireUpdate);
   expect(el.getAttribute('src')).toBeNull();
 });
+it('rejects outgoing tab input while a new context is being activated', async () => {
+  const api = await connect(() => {});
+  const calls: string[] = [];
+  handle = (cmd) => {
+    calls.push(cmd.op);
+    return { context: 'B', revision: 0, after: null };
+  };
+  const transition = api.activate('2');
+  const results = await Promise.allSettled([
+    transition,
+    api.search(['sky'], 1, 50, true),
+    api.suggest('sky'),
+  ]);
+  expect(results.map((x) => x.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
+  expect(calls).toEqual(['activate']);
+});

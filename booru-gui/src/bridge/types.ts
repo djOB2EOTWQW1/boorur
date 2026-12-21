@@ -45,6 +45,7 @@ export type SearchPost = {
   has_original: boolean;
 };
 export type Page = {
+  hidden?: number;
   posts: SearchPost[];
   skipped: { number: string | null; reason: 'unknown_rating'; rating_code: string }[];
   has_next: boolean;
@@ -154,6 +155,7 @@ export type Entry = {
   unloaded: boolean;
 };
 export type Resumed = Context & {
+  hidden: number;
   entries: Entry[];
   anchor: string | null;
   offset: number;
@@ -176,7 +178,7 @@ type Operations = {
   switch_site: [{ site: Site }, null];
   resume: [{}, Resumed];
   startup_tabs: [{}, Resumed];
-  duplicate_tab: [{}, Resumed];
+  duplicate_tab: [{ tab: string }, Resumed];
   reopen_tab: [{}, Resumed];
   draft_tab: [{ site: Site; tags: string[]; private: boolean }, { entries: Entry[] }];
   reorder: [{ keys: string[] }, null];

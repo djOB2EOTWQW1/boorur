@@ -6,6 +6,7 @@ export type Snapshot = {
   phase: 'loading' | 'ready' | 'paused' | 'end' | 'failed';
   posts: SearchPost[];
   skipped: number;
+  hidden?: number;
   error?: unknown;
 };
 
@@ -26,11 +27,12 @@ export class Feed {
     this.render(view);
   }
 
-  restore(posts: SearchPost[], more: boolean) {
+  restore(posts: SearchPost[], more: boolean, hidden = 0) {
     this.first = false;
     this.recordHistory = false;
     this.show({
       ...initial,
+      hidden,
       posts,
       generation: this.view.generation + 1,
       phase: more ? 'paused' : 'end',
@@ -71,6 +73,7 @@ export class Feed {
       this.first = false;
       this.show({
         generation,
+        hidden: result.hidden,
         posts: posts.concat(result.posts),
         skipped: skipped + result.skipped.length,
         phase: !result.has_next ? 'end' : result.posts.length ? 'ready' : 'paused',

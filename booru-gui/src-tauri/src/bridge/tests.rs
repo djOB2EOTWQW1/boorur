@@ -331,7 +331,7 @@ async fn real_adapters_load_config_and_skip_http_for_an_empty_policy() {
         let ctx = c.call(json!({"op":"open","site":site})).await.unwrap();
         assert_eq!(
             c.page(&ctx["context"], 1).await,
-            json!({"posts":[],"has_next":false,"skipped":[]})
+            json!({"hidden":0,"posts":[],"has_next":false,"skipped":[]})
         );
         c.call(json!({"op":"close"})).await.unwrap();
     }
@@ -352,7 +352,10 @@ async fn continuation_preserves_the_visible_page_and_expires_on_replacement() {
     let uri = c.ready(sel, 1).await;
     let more = |after, revision| json!({"op":"load_more","context":context,"after":after,"revision":revision});
     let last = c.call(more(1, 2)).await.unwrap();
-    assert_eq!(last, json!({"posts":[],"skipped":[],"has_next":false}));
+    assert_eq!(
+        last,
+        json!({"hidden":0,"posts":[],"skipped":[],"has_next":false})
+    );
     assert_eq!(c.status(&uri), 200);
     assert_eq!(c.ready(sel, 2).await, uri);
     assert!(matches!(c.call(more(2, 3)).await, Err(Error::Stale)));
@@ -1209,4 +1212,104 @@ async fn dormant_child_duplicate_and_reopen_use_new_permissions() {
         .unwrap();
     let back = c.call(json!({"op":"reopen_tab"})).await.unwrap();
     assert_eq!(back["posts"][0]["post"], a["posts"][0]["post"]);
+}
+
+#[tokio::test]
+async fn pressure_requires_three_complete_samples_and_protects_active() {
+    let c = Client::new();
+    let ctx = c.open().await;
+    c.page(&ctx, 1).await;
+    let original = c.call(json!({"op":"resume"})).await.unwrap();
+    c.call(json!({"op":"duplicate_tab"})).await.unwrap();
+    c.call(
+        json!({"op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}}),
+    )
+    .await
+    .unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    c.bridge.aux("settings",&settings,serde_json::from_value(json!({"op":"edit_preferences","revision":"1","edit":{"kind":"unload","minutes":null,"mib":1}})).unwrap()).unwrap();
+    let high = Some(2 * 1024 * 1024);
+    for (i, used) in [high, high, None, high, high, high].into_iter().enumerate() {
+        let r = c.bridge.with_client(&c.scope(), |s| s.sweep(used)).unwrap();
+        let data = serde_json::to_value(r).unwrap();
+        if i < 5 {
+            assert!(data["tab"].is_null());
+        } else {
+            assert_eq!(data["tab"], original["tab"]);
+        }
+    }
+    let now = c.call(json!({"op":"resume"})).await.unwrap();
+    assert_eq!(now["entries"][0]["unloaded"], true);
+    assert_eq!(now["entries"][1]["unloaded"], false);
+    assert_eq!(now["hidden"], 0);
+}
+
+#[tokio::test]
+async fn background_account_change_keeps_query_without_posts() {
+    let c = Client::new();
+    let opened = c
+        .call(json!({"op":"open","site":"gelbooru"}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"search","context":opened["context"],"revision":1,"tags":["sky"],"page":1,"size":50})).await.unwrap();
+    let original = c.call(json!({"op":"resume"})).await.unwrap();
+    c.call(json!({"op":"new_tab","private":false}))
+        .await
+        .unwrap();
+    c.bridge
+        .with_client(&c.scope(), |s| Ok(s.account_changed()))
+        .unwrap();
+    let back = c
+        .call(json!({"op":"activate","tab":original["tab"]}))
+        .await
+        .unwrap();
+    assert_eq!(back["entries"][0]["tags"], json!(["sky"]));
+    assert_eq!(back["posts"], json!([]));
+}
+
+#[tokio::test]
+async fn duplicating_a_parked_draft_leaves_the_source_dormant() {
+    let c = Client::new();
+    c.open().await;
+    let draft = c
+        .call(json!({"op":"draft_tab","site":"gelbooru","tags":["sky"],"private":true}))
+        .await
+        .unwrap();
+    let key = &draft["entries"][1]["key"];
+    let copy = c
+        .call(json!({"op":"duplicate_tab","tab":key}))
+        .await
+        .unwrap();
+    assert_eq!(copy["private"], true);
+    assert_eq!(copy["entries"][1]["pending"], true);
+    assert_eq!(copy["entries"][2]["pending"], true);
+    assert_eq!(copy["entries"][2]["tags"], json!(["sky"]));
+    assert_eq!(copy["opened"], false);
+}
+
+#[tokio::test]
+async fn failed_exit_keeps_downloads_available() {
+    let c = Client::new();
+    c.call(
+        json!({"op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}}),
+    )
+    .await
+    .unwrap();
+    c.call(json!({"op":"startup_tabs"})).await.unwrap();
+    let ctx = c.open().await;
+    let a = c.page(&ctx, 1).await;
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            let root = s.offline_root.as_ref().unwrap().path();
+            std::fs::create_dir_all(root.join("data/session.json")).unwrap();
+            drop(s.cancel_all());
+            assert!(s.prevent_close());
+            s.validate_download(a["posts"][0]["selection"].as_str().unwrap())
+        })
+        .unwrap();
 }

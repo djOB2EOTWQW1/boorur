@@ -142,9 +142,8 @@
             for (const k of keys) await unload(k);
             break;
           case 'duplicate': {
-            await activate(source);
-            const value = input;
-            const copy = await api.duplicateTab();
+            const value = drafts.get(source) ?? item.tags.join(' ');
+            const copy = await api.duplicateTab(source);
             drafts.set(copy.tab, value);
             present(copy);
             await reorder(
@@ -204,7 +203,7 @@
     sample = undefined;
     error = '';
     requestedFeed = hasSearch = result.opened;
-    feed?.restore(result.posts, !!result.after);
+    feed?.restore(result.posts, !!result.after, result.hidden);
     if (item.pending) search(tags);
   }
   async function initialize() {
@@ -261,7 +260,10 @@
       command(action.slice(4) as Operation);
       return;
     }
-    if (menu || popup) return;
+    if (menu || popup) {
+      if (event.key === 'Escape') event.preventDefault();
+      return;
+    }
     if (resolveKey(event, isEditing(event.target), 'panel') !== 'panel.dismiss') return;
     if (!downloads && !selected) return;
     event.preventDefault();
@@ -270,7 +272,7 @@
   }
 
   async function keyup(event: KeyboardEvent) {
-    if (event.key === 'Control') navigation.end();
+    if (event.key === 'Control') void chain.then(() => navigation.end());
     if (alt.keyup(event, false, downloads || quit?.open) !== 'menu.toggle') return;
     event.preventDefault();
     if (menu) {
@@ -466,7 +468,7 @@
   onblur={() => alt.cancel()}
   onpointerdown={() => alt.cancel()}
 />
-<main class="search" class:covered={downloads} inert={downloads}>
+<main class="search" class:covered={downloads} inert={downloads || transitioning || !currentTab}>
   <header>
     {#if (menu || popup) && !downloads}
       <Commands
@@ -487,7 +489,12 @@
       />{/if}
     <div class="toolbar">
       <div class="site">
-        <button class="settings" aria-label={actionLabel(settings)} onclick={openSettings}>
+        <button
+          class="settings"
+          oncontextmenu={(e) => context(e, currentTab)}
+          aria-label={actionLabel(settings)}
+          onclick={openSettings}
+        >
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -504,10 +511,23 @@
         <span>{sites[site]}</span>
       </div>
       {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
+      <span class="hidden-count" title={t('hidden')}>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          aria-hidden="true"
+        >
+          <path d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6" />
+        </svg>{view.hidden ?? 0}
+      </span>
       {#key currentTab}<TagField
           {locked}
           bind:value={input}
-          disabled={busy || !!error}
+          disabled={transitioning || !currentTab || busy || !!error}
           {suggestions}
           {suggest}
           submit={search}
@@ -611,9 +631,15 @@
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr);
   }
+  .hidden-count {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--muted);
+  }
   .toolbar {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-2);
     background: var(--surface);

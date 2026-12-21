@@ -119,24 +119,28 @@ impl Session {
         }
         Ok(tab)
     }
-    pub(super) fn duplicate(&mut self) -> Result<Reply> {
+    pub(super) fn duplicate(&mut self, source: Option<String>) -> Result<Reply> {
         self.ensure_id()?;
-        let id = self
-            .facade
-            .duplicate_session(self.id()?)
-            .ok_or(Error::Stale)?;
-        let tab = Tab {
-            id: Some(id),
-            source: self.tab.source.clone(),
-            size: self.tab.size,
-            site: self.tab.site.clone(),
-            private: self.tab.private,
-            ratings: self.tab.ratings.clone(),
-            defaults: self.tab.defaults,
-            next: self.tab.next,
-            search_revision: self.tab.search_revision,
+        let source = source.unwrap_or_else(|| self.active.to_string());
+        let original = self.lookup(&source).ok_or(Error::Stale)?;
+        let original_id = original.id.ok_or(Error::Stale)?;
+        let mut tab = Tab {
+            source: original.source.clone(),
+            size: original.size,
+            site: original.site.clone(),
+            private: original.private,
+            auto: original.auto,
+            ratings: original.ratings.clone(),
+            defaults: original.defaults,
+            next: original.next,
+            search_revision: original.search_revision,
             ..Default::default()
         };
+        tab.id = Some(
+            self.facade
+                .duplicate_session(original_id)
+                .ok_or(Error::Stale)?,
+        );
         let key = self.layout.allocate();
         self.switch(key, tab)
     }

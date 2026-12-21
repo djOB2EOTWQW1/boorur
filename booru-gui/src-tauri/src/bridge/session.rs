@@ -387,17 +387,21 @@ impl Session {
         self.account += 1;
         let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == &site);
         for tab in self.parked.values_mut().filter(|t| matches(t)) {
-            if let Some(id) = tab.id.take() {
-                self.facade.close_session(id);
-            }
+            // invalidate_account has already detached the provider and retained the query.
             *tab = Tab {
+                id: tab.id,
+                ratings: tab.ratings.clone(),
+                defaults: tab.defaults,
                 site: tab.site.clone(),
                 private: tab.private,
                 ..Default::default()
             };
         }
         if matches(&self.tab) {
-            self.reset();
+            self.retire();
+            self.tab.source = None;
+            self.tab.size = None;
+            self.tab.next = None;
             self.tab.site = Some(site);
             self.notify_reset(false);
         }
@@ -553,6 +557,7 @@ impl Session {
             .map(|s| (s.view.clone(), s.selected_post().cloned()))
             .unwrap_or_default();
         Reply::Resumed {
+            hidden: self.site().map_or(0, |s| s.feed().matched_count()),
             entries: self.entries(),
             anchor: view.anchor.map(|p| p.number.to_string()),
             offset: view.offset,
@@ -642,6 +647,7 @@ impl Session {
         })?;
         self.tab.next = page.has_next.then_some(revision);
         Ok(Reply::Page {
+            hidden: self.site()?.feed().matched_count(),
             posts: self.collect_posts(),
             skipped: page.skipped.into_iter().map(Into::into).collect(),
             has_next: page.has_next,
@@ -801,6 +807,8 @@ impl Session {
     pub fn prevent_close(&mut self) -> bool {
         if !self.jobs.borrow().iter().any(|job| job.state.active()) {
             if self.save_tabs().is_err() {
+                self.quitting = false;
+                self.confirming = false;
                 if let Some(events) = &self.events {
                     let _ = events.send(Event::SaveFailed);
                 }
@@ -924,7 +932,7 @@ impl Session {
                 width,
             } => self.remember(anchor, offset, width),
             Command::StartupTabs => self.startup(),
-            Command::DuplicateTab => self.duplicate(),
+            Command::DuplicateTab { tab } => self.duplicate(tab),
             Command::ReopenTab => self.reopen(),
             Command::Sweep => Err(Error::AccessDenied),
             Command::Unload { tab } => {
