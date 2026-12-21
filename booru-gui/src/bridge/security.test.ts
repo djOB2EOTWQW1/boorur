@@ -18,6 +18,7 @@ it.each(['csp', 'devCsp'] as const)('limits %s to local resources and IPC', (nam
   const directives = app.security[name].split(';').map((rule) => rule.trim());
   expect(directives).toContain("default-src 'none'");
   expect(directives).toContain("script-src 'self'");
+  expect(directives.filter((rule) => rule.startsWith('font-src'))).toEqual(["font-src 'self'"]);
   expect(directives).toContain("img-src 'self' booru-preview:");
   for (const directive of directives) {
     const [kind, ...values] = directive.split(/\s+/);

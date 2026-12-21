@@ -21,8 +21,8 @@
     }],
     "security": {
       "capabilities": ["main"],
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' booru-preview:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' booru-preview:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' booru-preview:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' booru-preview:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": { "active": false }

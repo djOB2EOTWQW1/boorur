@@ -221,7 +221,6 @@
     position: absolute;
     inset: 0 auto auto 0;
     background: var(--surface);
-    border-radius: var(--radius-md);
     overflow: hidden;
     display: grid;
     place-items: center;
@@ -240,13 +239,18 @@
     overflow: hidden;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   }
+  .tile:hover::after,
   .tile[aria-pressed='true']::after,
   .tile:focus-visible::after {
     content: '';
     position: absolute;
     inset: 0;
-    border: 3px solid var(--accent);
-    border-radius: var(--radius-md);
+    border: 1px solid var(--muted);
+    pointer-events: none;
+  }
+  .tile[aria-pressed='true']::after,
+  .tile:focus-visible::after {
+    border: 2px solid var(--accent);
   }
   .status {
     color: var(--muted);

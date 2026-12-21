@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { anchorAt, geometry, nearEnd, position, visible } from './layout';
+import { anchorAt, gap, geometry, nearEnd, position, visible } from './layout';
 
 it('fits whole images into the measured column width', () => {
-  const g = geometry(624);
+  const g = geometry(612);
   expect(g.columns).toBe(3);
   expect(g.width).toBe(200);
   expect(g.height(600, 1800)).toBe(600);
@@ -51,7 +51,7 @@ it.each([
     const layout = geometry(width, height);
     const size = layout.height(ratio, 1);
     const items = Array.from({ length: 1500 }, (_, index) => {
-      const start = Math.floor(index / layout.columns) * (size + 12);
+      const start = Math.floor(index / layout.columns) * (size + gap);
       return { index, start, end: start + size };
     });
     const top = items.at(-1)!.end - height;
@@ -65,5 +65,13 @@ it.each([
 it('allows space for a pinned preview and a sample for very wide images', () => {
   const layout = geometry(380, 1000, 126);
   const height = layout.height(200, 1);
-  expect(layout.columns * (Math.ceil(1000 / (height + 12)) + 1)).toBeLessThanOrEqual(126);
+  expect(layout.columns * (Math.ceil(1000 / (height + gap)) + 1)).toBeLessThanOrEqual(126);
+});
+
+it('scales cards independently and keeps the approved 6 px gap', () => {
+  const ordinary = geometry(624, 0, 128, 1);
+  const larger = geometry(624, 0, 128, 1.5);
+  expect(larger.columns).toBeLessThan(ordinary.columns);
+  expect(larger.width).toBeGreaterThan(ordinary.width);
+  expect(ordinary.width * ordinary.columns + (ordinary.columns - 1) * 6).toBeCloseTo(624);
 });

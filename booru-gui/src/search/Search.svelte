@@ -4,6 +4,7 @@
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
   import { actionLabel, bindingLabel, fullscreen } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
+  import logo from '../assets/boorur-logo.svg?no-inline';
   import { en } from '../text/en';
   import { bridgeErrors } from '../text/bridge';
   import { describe, labels, sites, text } from '../text/search';
@@ -218,10 +219,7 @@
 <main class="search" class:covered={downloads} inert={downloads}>
   <aside>
     <h1>
-      <svg viewBox="0 0 44 44" aria-hidden="true">
-        <path fill="currentColor" d="M0 0h18v18H0zM26 0h18v18H26zM0 26h18v18H0z" />
-        <circle cx="35" cy="35" r="9" fill="var(--text)" />
-      </svg>
+      <img class="brand" src={logo} alt="" />
       {en.title}
     </h1>
     <div class="site">
@@ -426,7 +424,7 @@
     background: var(--surface-active);
   }
   .download-nav svg {
-    width: 18px;
+    width: var(--icon-size);
   }
   .download-nav span {
     margin-left: auto;
@@ -491,8 +489,8 @@
   aside {
     display: flex;
     flex-direction: column;
-    gap: 24px;
-    padding: 24px 20px;
+    gap: var(--space-6);
+    padding: var(--space-6) 1.25rem;
     overflow: auto;
     background: var(--surface);
     border-right: 1px solid var(--border);
@@ -501,14 +499,14 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 23px;
+    font-size: 1.4375rem;
     margin: 0;
     font-weight: 650;
     letter-spacing: -0.6px;
   }
-  svg {
-    width: 26px;
-    color: var(--accent);
+  .brand {
+    width: var(--control-height);
+    height: var(--control-height);
   }
   .site {
     display: grid;
@@ -528,8 +526,11 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     font: inherit;
-    padding: 8px 10px;
-    min-height: 38px;
+    padding: var(--space-1) var(--space-2);
+    min-height: var(--control-height);
+  }
+  .search :global(input[type='text']) {
+    min-height: var(--search-height);
   }
   .search :global(input[type='text']),
   select {

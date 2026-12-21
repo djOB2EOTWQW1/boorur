@@ -1,4 +1,4 @@
-export const gap = 12;
+export const gap = 6;
 
 export const galleryCapacity = (focused: boolean) => (focused ? 126 : 128);
 

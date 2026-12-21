@@ -1,28 +1,61 @@
-/* Provisional values until the design prototypes are approved. */
 :root {
   color-scheme: dark;
-  --canvas: #15171a;
-  --surface: #1d2024;
-  --surface-active: #292d33;
-  --border: #363b43;
-  --text: #e5e7eb;
-  --muted: #a2a9b4;
-  --accent: #8cb4f8;
+  --canvas: #151311;
+  --surface: #1f1d1b;
+  --surface-active: #2c2a27;
+  --border: #3d3936;
+  --text: #e8e4e0;
+  --muted: #bdb7b1;
+  --scroll: #736d66;
+  --accent: #84c5f8;
   --focus: var(--accent);
   --error: #f28b82;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-6: 24px;
-  --space-8: 32px;
+
+  --tag-artist: #ff9b8c;
+  --tag-character: #8dd4f7;
+  --tag-copyright: #f0d378;
+  --tag-general: #e3dfdb;
+  --tag-unclassified: var(--muted);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
-  --font: system-ui, sans-serif;
-  --text-sm: 12px;
-  --text-base: 14px;
-  --text-title: 26px;
+  --font: 'Google Sans Flex', system-ui, sans-serif;
+  --text-sm: 0.75rem;
+  --text-base: 0.875rem;
+  --text-title: 1.625rem;
   --weight-title: 600;
-  --leading: 1.5;
+  --leading: 1.35;
+  --icon-size: 1.125rem;
+  --control-height: 2rem;
+  --search-height: 2.25rem;
+  --toolbar-height: 2.875rem;
+  --tab-height: 2rem;
+  --color-transition: 100ms;
+}
+
+:root[data-theme='B1'] {
+  --canvas: #141619;
+  --surface: #1d2024;
+  --surface-active: #292d32;
+  --border: #383e45;
+  --text: #e5e7ea;
+  --muted: #bcc2c9;
+  --scroll: #606972;
+}
+
+:root[data-reduced-motion] {
+  --color-transition: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --color-transition: 0ms;
+  }
 }

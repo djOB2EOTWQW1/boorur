@@ -33,7 +33,7 @@
     background: var(--surface-active);
     padding: 3px 8px;
     border-radius: 4px;
-    color: var(--accent);
+    color: var(--tag-unclassified);
     overflow-wrap: anywhere;
     font-size: var(--text-sm);
   }

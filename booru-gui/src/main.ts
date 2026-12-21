@@ -8,5 +8,8 @@ if (import.meta.env.MODE === 'media-probe') {
 } else if (import.meta.env.MODE === 'assets' || import.meta.env.MODE === 'memory') {
   void import('./bench/Bench.svelte').then(({ default: Bench }) => mount(Bench, { target }));
 } else {
-  void import('./App.svelte').then(({ default: App }) => mount(App, { target }));
+  void Promise.all([
+    import('./App.svelte'),
+    import.meta.env.MODE === 'packaging' ? undefined : import('./styles/font.css'),
+  ]).then(([{ default: App }]) => mount(App, { target }));
 }

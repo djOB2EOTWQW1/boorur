@@ -150,12 +150,13 @@
   {:else}<small>{text.hint}</small>{/if}
   <button class="primary" {disabled} onclick={search}>
     <svg
-      width="16"
-      height="16"
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
       stroke-width="2"
+      stroke-linecap="round"
       aria-hidden="true"
     >
       <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
@@ -220,7 +221,12 @@
     color: var(--canvas);
     font-weight: 600;
   }
-  .primary:hover {
-    filter: brightness(1.09);
+  .field .primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent), white 12%);
+  }
+  .primary svg {
+    width: var(--icon-size);
+    height: var(--icon-size);
+    flex: none;
   }
 </style>

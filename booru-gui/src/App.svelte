@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { applyAppearance, type Appearance } from './app/appearance';
   import Shell from './app/Shell.svelte';
   import { handleKey } from './actions/keyboard';
   import { fullscreen, type ActionId } from './actions/registry';
   import { toggleFullscreen } from './bridge/window';
   import { errors } from './text/errors';
+
+  let { appearance }: { appearance?: Appearance } = $props();
+  $effect(() => applyAppearance(document.documentElement, appearance));
 
   let error = $state('');
   let switching = false;

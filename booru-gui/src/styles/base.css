@@ -2,14 +2,60 @@
   box-sizing: border-box;
 }
 
+html {
+  font-size: calc(100% * var(--interface-scale, 1));
+}
+
 body {
   margin: 0;
   background: var(--canvas);
   color: var(--text);
-  font: var(--text-base) / var(--leading) var(--font);
+  font: 500 var(--text-base) / var(--leading) var(--font);
 }
 
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: var(--space-1);
+}
+
+:is(button, input, select, textarea) {
+  transition:
+    background-color var(--color-transition),
+    border-color var(--color-transition),
+    color var(--color-transition);
+}
+
+[data-tag-category='artist'] {
+  color: var(--tag-artist);
+}
+
+[data-tag-category='character'] {
+  color: var(--tag-character);
+}
+
+[data-tag-category='copyright'] {
+  color: var(--tag-copyright);
+}
+
+[data-tag-category='general'] {
+  color: var(--tag-general);
+}
+
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scroll);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: 6px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    border-width: 1px;
+  }
 }
