@@ -55,9 +55,8 @@
   let frame = 0;
   let version = 0;
 
-  function reflow() {
+  function reflow(g = layout) {
     const gridNow = $grid;
-    const g = layout;
     const current = ++version;
     anchor ??= anchorAt(gridNow.getVirtualItems(), container.scrollTop);
     gridNow.setOptions({
@@ -79,7 +78,8 @@
   }
   const count = $derived(view.posts.length);
   $effect(() => {
-    if (width && height && capacity && count) untrack(reflow);
+    const currentLayout = layout;
+    if (width && height && count) untrack(() => reflow(currentLayout));
   });
   function dispatch(action: ActionId | undefined, event: Event) {
     if (paused) return;

@@ -47,14 +47,14 @@
 
   function showQueue(show: boolean) {
     downloads = show;
+    if (show) menu = false;
     sample = undefined;
     if (!show) void tick().then(() => nav.focus());
   }
   function keydown(event: KeyboardEvent) {
     alt.keydown(event);
-    if (account?.open || quit?.open) return;
-    if (resolveKey(event, isEditing(event.target), menu ? 'menu' : 'panel') !== 'panel.dismiss')
-      return;
+    if (account?.open || quit?.open || (menu && event.target === menuDownloads)) return;
+    if (resolveKey(event, isEditing(event.target), 'panel') !== 'panel.dismiss') return;
     if (!downloads && !selected) return;
     event.preventDefault();
     if (downloads) showQueue(false);
@@ -204,14 +204,7 @@
 />
 {#if menu && !downloads}
   <nav aria-label={text.commands}>
-    <button
-      bind:this={menuDownloads}
-      disabled={!api}
-      onclick={() => {
-        menu = false;
-        showQueue(true);
-      }}
-    >
+    <button bind:this={menuDownloads} disabled={!api} onclick={() => showQueue(true)}>
       {dl.downloads}
     </button>
   </nav>
