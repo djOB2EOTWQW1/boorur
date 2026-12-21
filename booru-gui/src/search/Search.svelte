@@ -2,12 +2,13 @@
   import { onMount, tick } from 'svelte';
   import { BridgeFailure, type Client, type ClientUpdate } from '../bridge/client';
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
-  import { actionLabel, bindingLabel, fullscreen, settings } from '../actions/registry';
+  import { actionLabel, settings } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
-  import logo from '../assets/boorur-logo.svg?no-inline';
+  import Commands from '../menu/Commands.svelte';
+  import { toggleFullscreen } from '../bridge/window';
   import { t } from '../text/catalog';
   import type { Entry, Resumed } from '../bridge/types';
-  import { en } from '../text/en';
+
   import { bridgeErrors } from '../text/bridge';
   import { describe, sites, text } from '../text/search';
   import { Feed, initial, type Snapshot } from './feed';
@@ -17,7 +18,7 @@
   import Gallery from '../gallery/Gallery.svelte';
 
   import { labels as dl } from '../text/downloads';
-  import { active } from '../downloads/jobs';
+
   import Downloads from '../downloads/Downloads.svelte';
   import PostPanel from '../post/PostPanel.svelte';
 
@@ -44,6 +45,7 @@
   let popup = $state<{ key: string; x: number; y: number }>();
   function context(e: MouseEvent, key: string) {
     e.preventDefault();
+    menu = false;
     popup = {
       key,
       x: Math.max(0, Math.min(e.clientX, innerWidth - 280)),
@@ -227,9 +229,16 @@
   let nav: HTMLButtonElement;
   const alt = new SoloAlt();
   let menu = $state(false);
-  let menuDownloads = $state<HTMLButtonElement>();
+  let commands = $state<Commands>();
+  function execute(id: 'fullscreen' | 'downloads' | 'settings' | 'search') {
+    menu = false;
+    popup = undefined;
+    if (id === 'fullscreen') void toggleFullscreen().catch((e) => (settingsIssue = describe(e)));
+    if (id === 'downloads') showQueue(true);
+    if (id === 'settings') void openSettings();
+    if (id === 'search') document.getElementById('query')?.focus();
+  }
   let previousFocus: HTMLElement | null = null;
-  const count = $derived(jobs.filter(active).length);
 
   function choose(index?: number) {
     const target = index === undefined ? undefined : view.posts[index];
@@ -245,7 +254,14 @@
   }
   function keydown(event: KeyboardEvent) {
     alt.keydown(event);
-    if (quit?.open || (menu && event.target === menuDownloads)) return;
+    if (quit?.open) return;
+    const action = resolveKey(event, isEditing(event.target));
+    if (action?.startsWith('tab.') && !downloads) {
+      event.preventDefault();
+      command(action.slice(4) as Operation);
+      return;
+    }
+    if (menu || popup) return;
     if (resolveKey(event, isEditing(event.target), 'panel') !== 'panel.dismiss') return;
     if (!downloads && !selected) return;
     event.preventDefault();
@@ -254,17 +270,18 @@
   }
 
   async function keyup(event: KeyboardEvent) {
-    if (alt.keyup(event, isEditing(event.target), downloads || quit?.open) !== 'menu.toggle')
-      return;
+    if (event.key === 'Control') navigation.end();
+    if (alt.keyup(event, false, downloads || quit?.open) !== 'menu.toggle') return;
     event.preventDefault();
     if (menu) {
       menu = false;
       previousFocus?.focus();
     } else {
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      popup = undefined;
       menu = true;
       await tick();
-      menuDownloads?.focus();
+      commands?.focus();
     }
   }
   async function stop() {
@@ -449,15 +466,18 @@
   onblur={() => alt.cancel()}
   onpointerdown={() => alt.cancel()}
 />
-{#if menu && !downloads}
-  <nav aria-label={text.commands}>
-    <button bind:this={menuDownloads} disabled={!api} onclick={() => showQueue(true)}>
-      {dl.downloads}
-    </button>
-  </nav>
-{/if}
 <main class="search" class:covered={downloads} inert={downloads}>
-  <aside>
+  <header>
+    {#if (menu || popup) && !downloads}
+      <Commands
+        bind:this={commands}
+        {command}
+        multiple={entries.length > 1}
+        {popup}
+        run={execute}
+        close={() => (popup = undefined)}
+      />
+    {/if}
     {#if entries.length > 1}<TabBar
         {entries}
         current={currentTab}
@@ -465,67 +485,55 @@
         {command}
         {move}
       />{/if}
-    {#if popup}<button onclick={() => command('close', popup?.key)}>{t('closeTab')}</button>{/if}
-    <h1>
-      <img class="brand" src={logo} alt="" />
-      {en.title}
-    </h1>
-    <div class="site">
-      <button class="settings" aria-label={actionLabel(settings)} onclick={openSettings}>
+    <div class="toolbar">
+      <div class="site">
+        <button class="settings" aria-label={actionLabel(settings)} onclick={openSettings}>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <path
+              d="m10 3-.8 2.4-2 .9L5 5.2 3.2 8.3l1.9 1.7v2.3l-1.9 1.8L5 17.2l2.2-.9 2 .9.8 2.4h3.6l.8-2.4 2-.9 2.2.9 1.8-3.1-1.8-1.8V10l1.8-1.7-1.8-3.1-2.2 1.1-2-.9-.8-2.4Z"
+            />
+            <circle cx="11.8" cy="11.3" r="3" />
+          </svg>
+        </button>
+        <span>{sites[site]}</span>
+      </div>
+      {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
+      {#key currentTab}<TagField
+          {locked}
+          bind:value={input}
+          disabled={busy || !!error}
+          {suggestions}
+          {suggest}
+          submit={search}
+        />{/key}
+      <button
+        class="download-nav"
+        aria-label={dl.downloads}
+        title={dl.downloads}
+        data-downloads
+        bind:this={nav}
+        disabled={!api}
+        onclick={() => showQueue(true)}
+      >
         <svg
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          stroke-width="1.5"
+          stroke-width="2"
           aria-hidden="true"
         >
-          <path
-            d="m10 3-.8 2.4-2 .9L5 5.2 3.2 8.3l1.9 1.7v2.3l-1.9 1.8L5 17.2l2.2-.9 2 .9.8 2.4h3.6l.8-2.4 2-.9 2.2.9 1.8-3.1-1.8-1.8V10l1.8-1.7-1.8-3.1-2.2 1.1-2-.9-.8-2.4Z"
-          />
-          <circle cx="11.8" cy="11.3" r="3" />
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
         </svg>
-        {actionLabel(settings)}
       </button>
-      <span>{sites[site]}</span>
     </div>
-    {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
-    <TagField
-      {locked}
-      bind:value={input}
-      disabled={busy || !!error}
-      {suggestions}
-      {suggest}
-      submit={search}
-    />
-    <button
-      class="download-nav"
-      data-downloads
-      bind:this={nav}
-      disabled={!api}
-      onclick={() => showQueue(true)}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
-      </svg>
-      {dl.downloads}
-      {#if count}<span>{count}</span>{/if}
-    </button>
-    <footer>
-      <div>
-        {text.count(view.posts.length)}
-        {#if view.skipped}
-          · {text.skipped(view.skipped)}{/if}
-      </div>
-      {#if cacheWarning}<div>{text.cache}</div>{/if}
-      <div><kbd>{bindingLabel(fullscreen)}</kbd> {actionLabel(fullscreen)}</div>
-    </footer>
-  </aside>
+    {#if cacheWarning}<div role="alert">{text.cache}</div>{/if}
+  </header>
   <div class="workspace" bind:clientWidth={space}>
     <section>
       {#if error}
@@ -594,24 +602,6 @@
 </dialog>
 
 <style>
-  nav {
-    position: fixed;
-    top: 0;
-    inset-inline: 0;
-    z-index: 4;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    padding: var(--space-1);
-  }
-  nav button {
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: var(--space-1) var(--space-3);
-  }
-
   .covered {
     visibility: hidden;
   }
@@ -621,20 +611,22 @@
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr);
   }
-  .search .download-nav {
-    margin-top: auto;
+  .toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+    background: var(--surface);
+    min-height: var(--toolbar-height);
+    padding: 0 var(--space-2);
+    position: relative;
+  }
+  .toolbar .download-nav {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-weight: 600;
-    background: var(--surface-active);
   }
   .download-nav svg {
     width: var(--icon-size);
-  }
-  .download-nav span {
-    margin-left: auto;
-    color: var(--accent);
   }
   dialog {
     max-width: 430px;
@@ -653,30 +645,11 @@
   .search {
     height: 100vh;
     display: grid;
-    grid-template-columns: clamp(218px, 22vw, 276px) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
-  aside {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-6);
-    padding: var(--space-6) 1.25rem;
-    overflow: auto;
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-  }
-  h1 {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: 1.4375rem;
-    margin: 0;
-    font-weight: 650;
-    letter-spacing: -0.6px;
-  }
-  .brand {
-    width: var(--control-height);
-    height: var(--control-height);
+  header {
+    min-width: 0;
   }
   .site,
   .site .settings {
@@ -688,13 +661,16 @@
     width: var(--icon-size);
   }
   .settings-issue {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 5;
+    background: var(--surface);
+    padding: var(--space-2);
     color: var(--error);
   }
   .site > span {
     color: var(--muted);
-  }
-  .search :global(label) {
-    font-weight: 600;
   }
   .search :global(input[type='text']),
   .search :global(button),
@@ -734,24 +710,9 @@
     opacity: 0.6;
     cursor: default;
   }
-  footer {
-    border-top: 1px solid var(--border);
-    padding-top: 16px;
-    display: grid;
-    gap: 10px;
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-  kbd {
-    font: inherit;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 2px 5px;
-    margin-right: 4px;
-  }
   section {
     min-height: 0;
-    padding: 16px 16px 0;
+    padding: 6px 6px 0;
   }
   .notice {
     height: 100%;
@@ -759,15 +720,5 @@
     gap: 12px;
     align-items: center;
     justify-content: center;
-  }
-  @media (max-height: 650px) {
-    aside {
-      gap: 16px;
-      padding: 14px 16px;
-    }
-    footer {
-      gap: 4px;
-      padding-top: 8px;
-    }
   }
 </style>

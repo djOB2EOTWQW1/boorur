@@ -3,6 +3,11 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  file: 'File',
+  view: 'View',
+  tools: 'Tools',
+  commands: 'Commands',
+  focusSearch: 'Focus search',
   newTab: 'New tab',
   privateTab: 'Private tab',
   ordinaryTab: 'New ordinary tab',

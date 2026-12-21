@@ -1,7 +1,7 @@
 <script lang="ts">
   import { type Appearance } from './app/appearance';
   import Shell from './app/Shell.svelte';
-  import { handleKey } from './actions/keyboard';
+  import { resolveKey, isEditing } from './actions/keyboard';
   import { fullscreen, type ActionId } from './actions/registry';
   import { toggleFullscreen, windowRole } from './bridge/window';
   import { errors } from './text/errors';
@@ -34,7 +34,10 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (role === 'main') handleKey(event, dispatch);
+    if (role === 'main' && resolveKey(event, isEditing(event.target)) === fullscreen.id) {
+      event.preventDefault();
+      dispatch(fullscreen.id);
+    }
   }}
   onauxclick={(event) => {
     if (event.button === 1) event.preventDefault();

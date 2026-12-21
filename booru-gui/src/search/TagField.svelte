@@ -106,11 +106,11 @@
 </script>
 
 <div class="field">
-  <label for="query">{text.tags}</label>
   <div class="entry">
     {#if locked}<span class="lock"><Lock /></span>{/if}
     <input
       id="query"
+      aria-label={text.tags}
       type="text"
       bind:this={input}
       bind:value
@@ -153,7 +153,7 @@
   </div>
   {#if prefix && suggestions?.status === 'failed'}
     <small role="alert">{bridgeErrors[suggestions.error.code]}</small>
-  {:else}<small>{text.hint}</small>{/if}
+  {/if}
   <button class="primary" {disabled} onclick={search}>
     <svg
       width="18"
@@ -185,6 +185,9 @@
   }
   .field {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    position: relative;
+    align-items: center;
     gap: 8px;
     min-width: 0;
   }
@@ -225,6 +228,10 @@
     font-size: var(--text-sm);
   }
   small[role='alert'] {
+    position: absolute;
+    top: 100%;
+    background: var(--surface);
+    z-index: 4;
     color: var(--error);
   }
   .field .primary {
@@ -232,7 +239,7 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    margin-top: 4px;
+    height: var(--search-height);
     background: var(--accent);
     border-color: transparent;
     color: var(--canvas);
