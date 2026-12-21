@@ -101,3 +101,11 @@ it.each([126, 128])(
     }
   },
 );
+import { scrollAnchor } from './layout';
+it('drops an old restoration marker after manual scrolling and Home', () => {
+  const cards = [{ index: 4, start: 100, end: 180 }];
+  const state = scrollAnchor(cards, 125, 0);
+  expect(state.anchor).toEqual({ index: 4, offset: 25 });
+  expect(state.restored).toBeUndefined();
+  expect(scrollAnchor(cards, 0, state.restored).anchor).toBeUndefined();
+});

@@ -69,3 +69,8 @@ export function rowCells(
     return item;
   });
 }
+
+export function scrollAnchor(items: Item[], top: number, restored?: number) {
+  if (restored !== undefined && Math.abs(top - restored) <= 1) return { restored };
+  return { restored: undefined, anchor: anchorAt(items, top) };
+}

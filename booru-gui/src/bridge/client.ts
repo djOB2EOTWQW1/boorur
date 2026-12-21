@@ -254,14 +254,22 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
         throw error;
       }
     },
-    visible(selections: string[], focus?: string) {
+    visible(selections: string[], focus?: string, retain_hidden = false) {
       const revision = ++viewport;
       if (focused !== focus) {
         focused = focus;
         focusRevision = revision;
       }
       previews.retain(new Set(selections));
-      return order(() => send({ op: 'visible', revision, selections, focus }));
+      return order(() =>
+        send({
+          op: 'visible',
+          revision,
+          selections,
+          focus,
+          ...(retain_hidden ? { retain_hidden } : {}),
+        }),
+      );
     },
     async download(selection: string) {
       await pending;

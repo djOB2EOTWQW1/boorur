@@ -162,7 +162,9 @@ impl TabSession {
             tags,
             ratings: self.site.filtered_query().ratings.clone(),
         };
-        self.view = Default::default();
+        self.view.anchor = None;
+        self.view.offset = 0;
+        self.view.panel_open = self.view.pinned;
         self.site.restart_filtered(query, reset_temporary);
         self.site.reset_input();
         self.clear_selection();

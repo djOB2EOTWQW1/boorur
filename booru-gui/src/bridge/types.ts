@@ -239,7 +239,10 @@ type Operations = {
     Page,
   ];
   load_more: [{ context: string; revision: number; after: number }, Page];
-  visible: [{ revision: number; selections: string[]; focus?: string }, null];
+  visible: [
+    { retain_hidden?: boolean; revision: number; selections: string[]; focus?: string },
+    null,
+  ];
   folder: [{}, Folder];
   select_folder: [{}, Folder];
   default_folder: [{}, Folder];

@@ -1223,7 +1223,12 @@ async fn duplicate_has_independent_permissions_view_and_privacy() {
     assert!(s.view.panel_open);
     assert_eq!(s.view.offset, 37);
     assert!(s.feed().resolve(&old).is_none());
+    s.view.pinned = true;
+    s.view.layout = 2;
     s.start_search(vec![], true);
+    assert!(s.view.pinned && s.view.panel_open);
+    assert_eq!(s.view.layout, 2);
+    assert_eq!(s.view.offset, 0);
     assert!(app.session(a).unwrap().feed().resolve(&old).is_some());
     assert_eq!(app.tab_phase(b), Some(TabPhase::Active));
     app.close_session(b);

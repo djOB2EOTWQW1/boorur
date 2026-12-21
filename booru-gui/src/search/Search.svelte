@@ -607,6 +607,7 @@
             {view}
             {messages}
             focus={selected?.selection}
+            {hiddenSelection}
             {choose}
             paused={downloads}
             empty={choices.some((r) => selectedRatings(policy).includes(r))

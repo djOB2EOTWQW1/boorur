@@ -10,6 +10,7 @@
     rowCells,
     galleryCapacity,
     anchorAt,
+    scrollAnchor,
     geometry,
     gap,
     nearEnd,
@@ -28,6 +29,7 @@
     messages,
     empty,
     focus,
+    hiddenSelection,
     choose,
     paused,
     initialPosition,
@@ -40,6 +42,7 @@
     messages: Map<string, string>;
     empty: string;
     focus?: string;
+    hiddenSelection: boolean;
     choose: (index: number) => void;
     paused: boolean;
     initialPosition?: { anchor: string | null; offset: number };
@@ -101,7 +104,7 @@
       $state.snapshot(display),
     );
   }
-  let restored = 0;
+  let restored: number | undefined;
   let frame = 0;
   let version = 0;
 
@@ -187,13 +190,15 @@
   let lastAnchor: ReturnType<typeof anchorAt>;
   function scroll() {
     top = container.scrollTop;
-    if (Math.abs(top - restored) > 1) {
+    const next = scrollAnchor(items, top, restored);
+    if (next.restored === undefined) {
       anchor = undefined;
-      lastAnchor = anchorAt(items, top);
+      lastAnchor = next.anchor;
     }
+    restored = next.restored;
   }
   $effect(() => {
-    if (!paused && width && height && count) {
+    if (!paused && width && height && (count || view.phase !== 'loading')) {
       void top;
       void preferred;
       $state.snapshot(display);
@@ -205,15 +210,16 @@
   let last = '';
   let visibilityError = $state('');
   function update(keys: string[], selected?: string) {
-    const key = (selected ?? '') + '|' + keys.join(',');
+    const key = (selected ?? (hiddenSelection ? 'hidden' : '')) + '|' + keys.join(',');
     if (key === last) return;
     last = key;
     visibilityError = '';
-    void api.visible(keys, selected).catch((error) => {
+    void api.visible(keys, selected, hiddenSelection).catch((error) => {
       if (last === key) visibilityError = describe(error);
     });
   }
   $effect(() => {
+    void hiddenSelection;
     const selected = paused ? undefined : focus;
     const keys = paused ? [] : showing.map((i) => view.posts[i.index]!.selection);
     if (selected && !keys.includes(selected)) keys.push(selected);

@@ -109,6 +109,8 @@ pub enum Command {
         after: u32,
     },
     Visible {
+        #[serde(default)]
+        retain_hidden: bool,
         revision: u32,
         selections: Vec<String>,
         focus: Option<String>,

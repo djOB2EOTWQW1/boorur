@@ -549,10 +549,10 @@ impl Session {
     }
     fn resume(&mut self) -> Reply {
         self.tab.selected.clear();
-        if self
+        let hidden_selection = self
             .site()
-            .is_ok_and(|s| s.selected_post().is_some_and(|p| s.feed().hidden(p)))
-        {
+            .is_ok_and(|s| s.selected_post().is_some_and(|p| s.feed().hidden(p)));
+        if hidden_selection {
             self.release();
         }
         self.tab.seen.clear();
@@ -565,15 +565,15 @@ impl Session {
             .unwrap_or_default();
         Reply::Resumed {
             display: (&view).into(),
-            hidden_selection: self
-                .site()
-                .is_ok_and(|s| selected.as_ref().is_some_and(|p| s.feed().hidden(p))),
+            hidden_selection,
             hidden: self.site().map_or(0, |s| s.feed().matched_count()),
             entries: self.entries(),
             anchor: view.anchor.map(|p| p.number.to_string()),
             offset: view.offset,
             width: view.panel_width,
-            selected: selected.map(|p| p.number.to_string()),
+            selected: selected
+                .filter(|_| !hidden_selection)
+                .map(|p| p.number.to_string()),
             opened: self.tab.source.is_some(),
             tab: self.active.to_string(),
             tabs,
@@ -670,6 +670,7 @@ impl Session {
         revision: u32,
         selections: Vec<String>,
         focus: Option<String>,
+        retain_hidden: bool,
     ) -> Result<()> {
         if focus.as_ref().is_some_and(|s| !selections.contains(s)) {
             return Err(Error::UnknownSelection);
@@ -693,13 +694,18 @@ impl Session {
         let site = self.site()?;
         site.set_filtered_visible(&posts)
             .map_err(|_| Error::UnknownSelection)?;
-        site.set_focus(
-            focus
-                .as_ref()
-                .and_then(|f| selections.iter().position(|k| k == f))
-                .map(|i| &posts[i]),
-        )
-        .map_err(|_| Error::UnknownSelection)?;
+        let keep_hidden = retain_hidden
+            && focus.is_none()
+            && site.selected_post().is_some_and(|p| site.feed().hidden(p));
+        if !keep_hidden {
+            site.set_focus(
+                focus
+                    .as_ref()
+                    .and_then(|f| selections.iter().position(|k| k == f))
+                    .map(|i| &posts[i]),
+            )
+            .map_err(|_| Error::UnknownSelection)?;
+        }
         // Change focus before replacing visibility. Otherwise eviction can clear
         // the old key before we notice that its in-flight request needs aborting.
         let (generation, change) = {
@@ -1011,8 +1017,9 @@ impl Session {
                 revision,
                 selections,
                 focus,
+                retain_hidden,
             } => {
-                self.visible(revision, selections, focus)?;
+                self.visible(revision, selections, focus, retain_hidden)?;
                 Ok(Reply::Done)
             }
             Command::Enqueue { selection } => {
@@ -1090,9 +1097,9 @@ mod tests {
             panic!()
         };
         let key = posts[0].selection.clone();
-        s.visible(1, vec![key.clone()], Some(key)).unwrap();
+        s.visible(1, vec![key.clone()], Some(key), false).unwrap();
         let task = s.tab.sample.as_ref().unwrap().0.abort_handle();
-        s.visible(2, vec![], None).unwrap();
+        s.visible(2, vec![], None, false).unwrap();
         tokio::task::yield_now().await;
         assert!(task.is_finished());
     }
@@ -1119,7 +1126,8 @@ mod tests {
             panic!()
         };
         let key = posts[0].selection.clone();
-        s.visible(1, vec![key.clone()], Some(key.clone())).unwrap();
+        s.visible(1, vec![key.clone()], Some(key.clone()), false)
+            .unwrap();
         use booru_core::blacklist::*;
         let site = s.tab.site.clone().unwrap();
         let rules = ActiveRules::new(
@@ -1136,6 +1144,7 @@ mod tests {
         assert!(s.site().unwrap().replace_filtered_rules(rules));
         let Reply::Resumed {
             hidden_selection,
+            selected,
             posts,
             ..
         } = s.resume()
@@ -1143,6 +1152,18 @@ mod tests {
             panic!()
         };
         assert!(hidden_selection && posts.is_empty());
+        assert!(selected.is_none());
+        s.visible(2, vec![], None, true).unwrap();
+        assert!(matches!(
+            s.resume(),
+            Reply::Resumed {
+                hidden_selection: true,
+                selected: None,
+                ..
+            }
+        ));
+        s.visible(3, vec![], None, false).unwrap();
+        assert!(s.site().unwrap().selected_post().is_none());
         assert!(s.favorite_tag(key, "sky".into()).is_err());
     }
 }
