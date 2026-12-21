@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { applyAppearance, type Appearance } from './app/appearance';
+  import { type Appearance } from './app/appearance';
   import Shell from './app/Shell.svelte';
   import { handleKey } from './actions/keyboard';
   import { fullscreen, type ActionId } from './actions/registry';
-  import { toggleFullscreen } from './bridge/window';
+  import { toggleFullscreen, windowRole } from './bridge/window';
   import { errors } from './text/errors';
 
   let { appearance }: { appearance?: Appearance } = $props();
-  $effect(() => applyAppearance(document.documentElement, appearance));
 
+  const role = windowRole();
   let error = $state('');
   let switching = false;
 
@@ -28,14 +28,16 @@
   };
 
   function dispatch(id: ActionId) {
-    if (id === fullscreen.id) void handlers[id]();
+    if (role === 'main' && id === fullscreen.id) void handlers[id]();
   }
 </script>
 
 <svelte:window
-  onkeydown={(event) => handleKey(event, dispatch)}
+  onkeydown={(event) => {
+    if (role === 'main') handleKey(event, dispatch);
+  }}
   onauxclick={(event) => {
     if (event.button === 1) event.preventDefault();
   }}
 />
-<Shell {error} />
+<Shell {error} {appearance} />

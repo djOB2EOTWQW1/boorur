@@ -1,0 +1,136 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { BridgeFailure, connect, type Client, type ClientUpdate } from '../bridge/client';
+  import type { PreferenceEdit, Preferences } from '../bridge/types';
+  import { acceptPreferences } from '../settings/preferences';
+  import { describe } from '../text/search';
+  import { settingsText as text } from '../text/settings';
+  import { applyAppearance, type Appearance } from './appearance';
+  import { decideStartup, submitWelcome, type StartupDecision } from '../welcome/startup';
+  import Search from '../search/Search.svelte';
+  import Welcome from '../welcome/Welcome.svelte';
+
+  let { appearance }: { appearance?: Appearance } = $props();
+  let api = $state.raw<Client>();
+  let snapshot = $state.raw<Preferences>();
+  let startup = $state.raw<StartupDecision>();
+  let preview = $state<Appearance>();
+  let error = $state('');
+  let disposed = false;
+  let queue: Extract<ClientUpdate, { kind: 'queue' }> | undefined;
+  let listener: ((event: ClientUpdate) => void) | undefined;
+
+  $effect(() =>
+    applyAppearance(
+      document.documentElement,
+      preview ??
+        appearance ??
+        (snapshot && {
+          theme: snapshot.theme,
+          scale: snapshot.interface_scale / 100,
+          motion: snapshot.color_transitions,
+        }),
+    ),
+  );
+
+  function accept(incoming: Preferences) {
+    snapshot = acceptPreferences(snapshot, incoming);
+  }
+
+  function listen(handler: (event: ClientUpdate) => void) {
+    listener = handler;
+    if (queue) handler(queue);
+    return () => {
+      listener = undefined;
+    };
+  }
+
+  async function load() {
+    error = '';
+    try {
+      if (!api) {
+        const client = await connect((event) => {
+          if (disposed) return;
+          if (event.kind === 'preferences') accept(event.preferences);
+          if (event.kind === 'queue') queue = event;
+          listener?.(event);
+        });
+        if (disposed) {
+          await client.disconnect();
+          return;
+        }
+        api = client;
+      }
+      accept(await api.preferences());
+      if (snapshot) startup = decideStartup(snapshot);
+    } catch (reason) {
+      error = describe(reason);
+    }
+  }
+
+  async function save(revision: string, edit: PreferenceEdit) {
+    if (!api) throw new BridgeFailure({ code: 'stale' });
+    const client = api;
+    await submitWelcome(
+      async () => {
+        try {
+          const saved = await client.editPreferences(revision, edit);
+          accept(saved);
+          return saved;
+        } catch (reason) {
+          if (reason instanceof BridgeFailure && reason.detail.code === 'stale') {
+            try {
+              const current = await client.preferences();
+              accept(current);
+              if (current.welcome_completed) return current;
+            } catch {
+              // Keep the original error and the uncommitted form.
+            }
+          }
+          throw reason;
+        }
+      },
+      (decision) => {
+        preview = undefined;
+        startup = decision;
+      },
+    );
+  }
+
+  onMount(() => {
+    void load();
+    return () => {
+      disposed = true;
+      void api?.disconnect().catch(() => {});
+    };
+  });
+</script>
+
+{#if startup?.screen === 'welcome' && snapshot && api}
+  <Welcome
+    preferences={snapshot}
+    {save}
+    pickFolder={api.pickPreferenceFolder}
+    preview={(draft) => (preview = draft)}
+  />
+{:else if startup?.screen === 'search' && api}
+  <Search {api} start={startup} {listen} />
+{:else}
+  <main>
+    {#if error}<p role="alert">{error}</p>
+      <button onclick={load}>{text.retry}</button>
+    {:else}<p role="status">{text.loading}</p>{/if}
+  </main>
+{/if}
+
+<style>
+  main {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    min-height: 100dvh;
+  }
+  [role='alert'] {
+    color: var(--error);
+  }
+</style>

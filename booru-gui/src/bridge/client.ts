@@ -6,6 +6,7 @@ import type {
   Command,
   Context,
   Op,
+  PreferenceEdit,
   Ratings,
   Reply,
   Site,
@@ -35,11 +36,11 @@ function failure(raw: unknown) {
 
 const stale = () => new BridgeFailure({ code: 'stale' });
 
+export type ClientUpdate = Update | { kind: 'reset'; ratings?: Ratings; refresh?: true };
+
 // Serialize short mutations in call order. Searches and downloads only wait
 // for prior mutations, so an in-flight HTTP request never blocks the controls.
-export async function connect(
-  onUpdate: (event: Update | { kind: 'reset'; ratings?: Ratings }) => void,
-) {
+export async function connect(onUpdate: (event: ClientUpdate) => void) {
   const previews = new PreviewBindings();
   let context = '';
   let continuation = 0;
@@ -64,10 +65,13 @@ export async function connect(
       if (context && /^\d+$/.test(context) && BigInt(event.context) <= BigInt(context)) return;
       ++invalidations;
       context = event.context;
-      clear(event.ratings);
+      clear(event.ratings, event.refresh);
       return;
     }
-    if (event.kind !== 'queue' && event.kind !== 'confirm_quit' && event.context !== context)
+    if (
+      (event.kind === 'sample' || event.kind === 'suggestions' || event.kind === 'thumbnails') &&
+      event.context !== context
+    )
       return;
     if (
       event.kind === 'sample' &&
@@ -90,17 +94,12 @@ export async function connect(
     const version = invalidations;
     return invoke<Reply<K>>('bridge_call', { client, context, command }).then(
       (result) => {
-        // A successful account replacement can revoke its own context before
-        // the IPC reply arrives. Only that exact replacement may acknowledge it.
-        if (
-          command.op === 'save_gelbooru' &&
-          !closed &&
-          result &&
-          'context' in result &&
-          result.context === context
-        )
-          return result;
-        if (command.op !== 'disconnect' && (closed || version !== invalidations)) throw stale();
+        const global =
+          command.op === 'preferences' ||
+          command.op === 'edit_preferences' ||
+          command.op === 'open_settings';
+        if (command.op !== 'disconnect' && (closed || (!global && version !== invalidations)))
+          throw stale();
         return result;
       },
       (e) => {
@@ -123,14 +122,18 @@ export async function connect(
     return result;
   }
 
-  function clear(ratings?: Ratings) {
+  function clear(ratings?: Ratings, refresh?: boolean) {
     continuation = 0;
     ++searches;
     ++suggestions;
     ++viewport;
     focused = undefined;
     previews.update([]);
-    onUpdate(ratings === undefined ? { kind: 'reset' } : { kind: 'reset', ratings });
+    onUpdate(
+      ratings === undefined
+        ? { kind: 'reset' }
+        : { kind: 'reset', ratings, ...(refresh ? { refresh: true as const } : {}) },
+    );
   }
 
   function change(command: Command<'open' | 'set_ratings' | 'close'>) {
@@ -162,14 +165,12 @@ export async function connect(
     grantView: (selection: string) => order(() => send({ op: 'grant_view', selection })),
     bindPreview: previews.bind.bind(previews),
     open: (site: Site) => change({ op: 'open', site }),
-    saveGelbooru: (user_id: string, api_key: string) =>
-      order(async () => {
-        const saved = await send({ op: 'save_gelbooru', user_id, api_key });
-        if (saved.context !== context) {
-          context = saved.context;
-          clear(saved.ratings);
-        }
-      }),
+    preferences: () => order(async () => (await send({ op: 'preferences' })).preferences),
+    editPreferences: (revision: string, edit: PreferenceEdit) =>
+      order(async () => (await send({ op: 'edit_preferences', revision, edit })).preferences),
+    pickPreferenceFolder: () =>
+      order(async () => (await send({ op: 'pick_preference_folder' })).choice),
+    openSettings: () => order(() => send({ op: 'open_settings' })),
     close: () => change({ op: 'close' }),
     setRatings: (ratings: Ratings) => change({ op: 'set_ratings', ratings }),
     ratings: () => order(async () => (await send({ op: 'ratings' })).ratings),
@@ -177,7 +178,7 @@ export async function connect(
       const revision = ++suggestions;
       return order(() => send({ op: 'suggest', prefix, limit, revision }));
     },
-    async search(tags: string[], page: number, size: number) {
+    async search(tags: string[], page: number, size: number, recordHistory = false) {
       continuation = 0;
       const revision = ++searches;
       await pending;
@@ -185,12 +186,18 @@ export async function connect(
       ++viewport;
       focused = undefined;
       previews.update([]);
-      const result = await send({ op: 'search', context, revision, tags, page, size }).catch(
-        (error) => {
-          if (revision !== searches) throw stale();
-          throw error;
-        },
-      );
+      const result = await send({
+        op: 'search',
+        context,
+        revision,
+        tags,
+        page,
+        size,
+        ...(recordHistory ? { record_history: true } : {}),
+      }).catch((error) => {
+        if (revision !== searches) throw stale();
+        throw error;
+      });
       if (revision !== searches) throw stale();
       continuation = result.has_next ? revision : 0;
       return result;
@@ -256,13 +263,25 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
   events.onmessage = (event) => {
     if (closed) return;
     if (event.kind === 'disconnected') closed = true;
-    else revoked = BigInt(event.grant);
+    else if (event.kind === 'revoked') revoked = BigInt(event.grant);
     onEvent(event);
   };
   const client = await invoke<string>('bridge_connect', { events }).catch((e) => {
     throw failure(e);
   });
-  function call<K extends 'view' | 'policy' | 'change_policy' | 'disconnect'>(command: Command<K>) {
+  function call<
+    K extends
+      | 'view'
+      | 'policy'
+      | 'change_policy'
+      | 'disconnect'
+      | 'preferences'
+      | 'edit_preferences'
+      | 'pick_preference_folder'
+      | 'clear_history'
+      | 'switch_site'
+      | 'save_gelbooru',
+  >(command: Command<K>) {
     const result = pending.then(async () => {
       if (closed) throw stale();
       const reply = await invoke<Reply<K>>('bridge_call', { client, context: '', command }).catch(
@@ -287,6 +306,14 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
 export async function connectSettings(onEvent: (event: WindowEvent) => void) {
   const { call, disconnect } = await auxiliary(onEvent);
   return {
+    preferences: async () => (await call({ op: 'preferences' })).preferences,
+    editPreferences: async (revision: string, edit: PreferenceEdit) =>
+      (await call({ op: 'edit_preferences', revision, edit })).preferences,
+    pickPreferenceFolder: async () => (await call({ op: 'pick_preference_folder' })).choice,
+    clearHistory: () => call({ op: 'clear_history' }),
+    switchSite: (site: Site) => call({ op: 'switch_site', site }),
+    saveGelbooru: (user_id: string, api_key: string) =>
+      call({ op: 'save_gelbooru', user_id, api_key }),
     policy: (site: Site) => call({ op: 'policy', site }),
     changePolicy: (site: Site, revision: string, ratings: Ratings) =>
       call({ op: 'change_policy', site, revision, ratings }),

@@ -1,0 +1,690 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { BridgeFailure, connectSettings } from '../bridge/client';
+  import type {
+    HistoryPolicy,
+    InterfaceScale,
+    PreferenceEdit,
+    Preferences,
+    Rating,
+    Site,
+    Startup,
+    Theme,
+  } from '../bridge/types';
+  import { applyAppearance, type Appearance } from '../app/appearance';
+  import { describe, labels, sites, text as searchText } from '../text/search';
+  import {
+    historyNames,
+    sectionText,
+    settingsText as text,
+    startupNames,
+    themeNames,
+  } from '../text/settings';
+  import {
+    acceptPreferences,
+    findSettings,
+    historyPrunes,
+    interfaceScales,
+    sections,
+    type Section,
+  } from './preferences';
+  import Welcome from '../welcome/Welcome.svelte';
+
+  let api = $state.raw<Awaited<ReturnType<typeof connectSettings>>>();
+  let preferences = $state.raw<Preferences>();
+  let section = $state<Section>('general');
+  let site = $state<Site>('yande.re');
+  let query = $state('');
+  let error = $state('');
+  let notice = $state('');
+  let busy = $state(false);
+  let welcome = $state(false);
+  let preview = $state<Appearance>();
+  let userId = $state('');
+  let key = $state('');
+  let disposed = false;
+  const matches = $derived(findSettings(query));
+  const shown = $derived(matches.includes(section) ? section : matches[0]);
+  const policy = $derived(preferences?.sites[site]);
+
+  $effect(() =>
+    applyAppearance(
+      document.documentElement,
+      preview ??
+        (preferences && {
+          theme: preferences.theme,
+          scale: preferences.interface_scale / 100,
+          motion: preferences.color_transitions,
+        }),
+    ),
+  );
+
+  function accept(incoming: Preferences) {
+    preferences = acceptPreferences(preferences, incoming);
+  }
+
+  async function load() {
+    error = '';
+    try {
+      if (!api) {
+        const client = await connectSettings((event) => {
+          if (!disposed && event.kind === 'preferences') accept(event.preferences);
+          if (!disposed && event.kind === 'disconnected') {
+            api = undefined;
+            preferences = undefined;
+            error = describe(new BridgeFailure({ code: 'stale' }));
+          }
+        });
+        if (disposed) {
+          await client.disconnect();
+          return;
+        }
+        api = client;
+      }
+      const snapshot = await api.preferences();
+      if (!preferences) site = snapshot.active_site ?? snapshot.default_site;
+      accept(snapshot);
+    } catch (reason) {
+      error = describe(reason);
+    }
+  }
+
+  onMount(() => {
+    void load();
+    return () => {
+      disposed = true;
+      void api?.disconnect().catch(() => {});
+    };
+  });
+
+  async function save(revision: string, edit: PreferenceEdit) {
+    if (!api) throw new BridgeFailure({ code: 'stale' });
+    try {
+      accept(await api.editPreferences(revision, edit));
+    } catch (reason) {
+      if (reason instanceof BridgeFailure && reason.detail.code === 'stale') {
+        try {
+          accept(await api.preferences());
+        } catch {
+          // The original error still identifies the unsuccessful edit.
+        }
+      }
+      throw reason;
+    }
+  }
+
+  async function perform(action: () => Promise<unknown>) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    notice = '';
+    try {
+      await action();
+    } catch (reason) {
+      error = describe(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
+  function edit(change: PreferenceEdit) {
+    if (preferences) return perform(() => save(preferences!.revision, change));
+  }
+
+  function setHistory(event: Event & { currentTarget: HTMLSelectElement }) {
+    if (!preferences) return;
+    const next = event.currentTarget.value as HistoryPolicy;
+    const confirmPrune = historyPrunes(preferences.history, next);
+    event.currentTarget.value = preferences.history;
+    if (!confirmPrune || window.confirm(text.confirmHistory)) {
+      void edit({ kind: 'history', policy: next, confirm_prune: confirmPrune });
+    }
+  }
+
+  function toggleRating(rating: Rating) {
+    if (!policy) return;
+    const current = policy.effective;
+    void edit({
+      kind: 'ratings',
+      site,
+      ratings: current.includes(rating)
+        ? current.filter((value) => value !== rating)
+        : [...current, rating],
+    });
+  }
+
+  function resetChoice(event: Event & { currentTarget: HTMLSelectElement }, value: string) {
+    const chosen = event.currentTarget.value;
+    event.currentTarget.value = value;
+    return chosen;
+  }
+
+  function chooseSection(next: Section) {
+    if (next !== section) {
+      userId = '';
+      key = '';
+    }
+    section = next;
+  }
+
+  function finishWelcome() {
+    welcome = false;
+    preview = undefined;
+  }
+
+  function account(event: SubmitEvent) {
+    event.preventDefault();
+    void perform(async () => {
+      if (!api) return;
+      const secret = key.trim();
+      key = '';
+      await api.saveGelbooru(userId.trim(), secret);
+      userId = '';
+      notice = text.accountSaved;
+    });
+  }
+</script>
+
+<svelte:head><title>{text.title} — boorur</title></svelte:head>
+
+{#if welcome && preferences && api}
+  <Welcome
+    {preferences}
+    pickFolder={api.pickPreferenceFolder}
+    cancel={finishWelcome}
+    preview={(draft) => (preview = draft)}
+    save={async (revision, change) => {
+      await save(revision, change);
+      finishWelcome();
+    }}
+  />
+{:else if preferences && api}
+  <div class="settings">
+    <aside aria-label={text.title}>
+      <div class="filter">
+        <input
+          type="search"
+          aria-label={text.search}
+          placeholder={text.search}
+          bind:value={query}
+        />
+      </div>
+      <nav aria-label={text.title}>
+        {#each sections as item, index (item)}
+          {#if matches.includes(item)}
+            <button
+              type="button"
+              class:current={shown === item}
+              class:divider={index === 2}
+              aria-current={shown === item ? 'page' : undefined}
+              onclick={() => chooseSection(item)}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                {#if item === 'general'}<path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6" />
+                {:else if item === 'appearance'}<rect
+                    x="3"
+                    y="4"
+                    width="18"
+                    height="13"
+                    rx="2"
+                  /><path d="M8 21h8m-4-4v4M3 9h18" />
+                {:else if item === 'sites'}<circle cx="12" cy="12" r="9" /><path
+                    d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"
+                  />
+                {:else}<rect x="5" y="10" width="14" height="11" rx="2" /><path
+                    d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"
+                  />{/if}
+              </svg>
+              {sectionText[item].label}
+            </button>
+          {/if}
+        {/each}
+      </nav>
+    </aside>
+    <main>
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if notice}<p role="status">{notice}</p>{/if}
+      {#if shown}
+        <h1>{sectionText[shown].label}</h1>
+        <fieldset class="page" disabled={busy}>
+          {#if shown === 'general'}
+            <div class="row"><span>{text.language}</span><span>{text.english}</span></div>
+            <label class="row">
+              <span>{text.defaultSite}</span>
+              <select
+                value={preferences.default_site}
+                onchange={(e) =>
+                  edit({
+                    kind: 'default_site',
+                    site: resetChoice(e, preferences!.default_site) as Site,
+                  })}
+              >
+                {#each Object.entries(sites) as [id, name] (id)}<option value={id}>
+                    {name}
+                  </option>{/each}
+              </select>
+            </label>
+            <label class="row">
+              <span>
+                {text.startup}
+                {#if preferences.startup === 'restore_session' || preferences.startup === 'bookmarks'}<small>
+                    {text.startupPending}
+                  </small>{/if}
+              </span>
+              <select
+                value={preferences.startup}
+                onchange={(e) =>
+                  edit({ kind: 'startup', mode: resetChoice(e, preferences!.startup) as Startup })}
+              >
+                {#if preferences.startup === 'restore_session' || preferences.startup === 'bookmarks'}
+                  <option disabled value={preferences.startup}>
+                    {startupNames[preferences.startup]}
+                  </option>
+                {/if}
+                <option value="fresh_feed">{startupNames.fresh_feed}</option>
+                <option value="empty">{startupNames.empty}</option>
+              </select>
+            </label>
+            <div class="row">
+              <span>{text.welcome}</span><button type="button" onclick={() => (welcome = true)}>
+                {text.openWelcome}
+              </button>
+            </div>
+            {@render themeSelect(preferences)}
+            {@render scaleSelect(preferences)}
+            <div class="row">
+              <span>{text.folder}<small>{preferences.download_folder ?? ''}</small></span>
+              <button
+                type="button"
+                onclick={() =>
+                  perform(async () => {
+                    const shownRevision = preferences!.revision;
+                    const folder = await api!.pickPreferenceFolder();
+                    if (folder)
+                      await save(shownRevision, {
+                        kind: 'download_folder',
+                        folder_token: folder.token,
+                      });
+                  })}
+              >
+                {text.browse}
+              </button>
+            </div>
+          {:else if shown === 'appearance'}
+            <div class="themes">
+              {#each Object.entries(themeNames) as [theme, name] (theme)}
+                <button
+                  class="theme"
+                  class:chosen={preferences.theme === theme}
+                  class:graphite={theme === 'B1'}
+                  aria-pressed={preferences.theme === theme}
+                  onclick={() => edit({ kind: 'theme', theme: theme as Theme })}
+                >
+                  <span class="sample" aria-hidden="true">
+                    <span class="mini-top"></span><span class="mini-feed">
+                      <i></i><i></i><i></i><i></i>
+                    </span><span class="mini-panel"><i></i><b></b><b></b></span>
+                  </span>
+                  <span>{name} <small>{theme}</small></span>
+                </button>
+              {/each}
+            </div>
+            {@render scaleSelect(preferences)}
+            <label class="row">
+              <span>{text.transitions}</span>
+              <input
+                type="checkbox"
+                checked={preferences.color_transitions}
+                onchange={(e) => {
+                  const enabled = e.currentTarget.checked;
+                  e.currentTarget.checked = preferences!.color_transitions;
+                  void edit({ kind: 'color_transitions', enabled });
+                }}
+              />
+            </label>
+            <div class="row">
+              <button
+                type="button"
+                onclick={() => {
+                  if (window.confirm(text.confirmReset)) void edit({ kind: 'reset_appearance' });
+                }}
+              >
+                {text.reset}
+              </button>
+            </div>
+          {:else if shown === 'sites'}
+            <div class="row">
+              <span>{text.defaultSite}</span><span>{sites[preferences.default_site]}</span>
+            </div>
+            {#if preferences.active_site}<div class="row">
+                <span>{text.currentSite}</span><span>{sites[preferences.active_site]}</span>
+              </div>{/if}
+            <div class="site-options">
+              {#each Object.entries(sites) as [id, name] (id)}
+                <button
+                  type="button"
+                  aria-pressed={site === id}
+                  onclick={() => {
+                    site = id as Site;
+                    userId = '';
+                    key = '';
+                  }}
+                >
+                  {name}
+                </button>
+              {/each}
+            </div>
+            <button
+              type="button"
+              disabled={preferences.active_site === site}
+              onclick={() => perform(() => api!.switchSite(site))}
+            >
+              {text.useSite}
+            </button>
+            {#if site === 'gelbooru'}
+              <form autocomplete="off" onsubmit={account}>
+                <h2>{searchText.account}</h2>
+                <label class="row">
+                  <span>{searchText.userId}</span><input
+                    inputmode="numeric"
+                    pattern="[0-9]+"
+                    required
+                    bind:value={userId}
+                  />
+                </label>
+                <label class="row">
+                  <span>{searchText.apiKey}</span><input
+                    type="password"
+                    autocomplete="new-password"
+                    required
+                    bind:value={key}
+                  />
+                </label>
+                <p>{searchText.accountHint}</p>
+                <button type="submit">{searchText.saveAccount}</button>
+              </form>
+            {/if}
+            {#if policy}
+              <fieldset class="ratings">
+                <legend>{text.ratings}</legend>
+                {#each policy.supported as rating (rating)}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={policy.effective.includes(rating)}
+                      onchange={(e) => {
+                        e.currentTarget.checked = policy!.effective.includes(rating);
+                        toggleRating(rating);
+                      }}
+                    />
+                    {labels[rating]}
+                  </label>
+                {/each}
+              </fieldset>
+              <button
+                type="button"
+                disabled={policy.inherits}
+                onclick={() => edit({ kind: 'ratings', site, ratings: 'default' })}
+              >
+                {text.inherits}
+              </button>
+            {/if}
+          {:else}
+            <label class="row">
+              <span>{text.history}</span><select value={preferences.history} onchange={setHistory}>
+                {#each Object.entries(historyNames) as [id, name] (id)}<option value={id}>
+                    {name}
+                  </option>{/each}
+              </select>
+            </label>
+            {#if preferences.history_unavailable}<p role="alert">{text.historyUnavailable}</p>{/if}
+            <div class="row">
+              <button
+                type="button"
+                onclick={() => {
+                  if (window.confirm(text.confirmClear))
+                    void perform(async () => {
+                      await api!.clearHistory();
+                      notice = text.historyCleared;
+                    });
+                }}
+              >
+                {text.clearHistory}
+              </button>
+            </div>
+          {/if}
+        </fieldset>
+      {:else}<p>{text.noMatches}</p>{/if}
+    </main>
+  </div>
+{:else}
+  <main>
+    {#if error}<p class="error" role="alert">{error}</p>
+      <button onclick={load}>{text.retry}</button>
+    {:else}<p role="status">{text.loading}</p>{/if}
+  </main>
+{/if}
+
+{#snippet themeSelect(snapshot: Preferences)}
+  <label class="row">
+    <span>{text.theme}</span>
+    <select
+      value={snapshot.theme}
+      onchange={(e) => edit({ kind: 'theme', theme: resetChoice(e, snapshot.theme) as Theme })}
+    >
+      {#each Object.entries(themeNames) as [id, name] (id)}<option value={id}>{name}</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
+{#snippet scaleSelect(snapshot: Preferences)}
+  <label class="row">
+    <span>{text.scale}</span>
+    <select
+      value={String(snapshot.interface_scale)}
+      onchange={(e) =>
+        edit({
+          kind: 'interface_scale',
+          scale: Number(resetChoice(e, String(snapshot.interface_scale))) as InterfaceScale,
+        })}
+    >
+      {#each interfaceScales as scale (scale)}<option value={String(scale)}>{scale}%</option>{/each}
+    </select>
+  </label>
+{/snippet}
+
+<style>
+  .settings {
+    display: grid;
+    grid-template-columns: minmax(10rem, 24%) minmax(0, 1fr);
+    height: 100dvh;
+  }
+  aside {
+    min-width: 0;
+    overflow: auto;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+  }
+  .filter {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+    padding: var(--space-3);
+  }
+  input[type='search'] {
+    width: 100%;
+  }
+  nav {
+    padding: 0 var(--space-2);
+  }
+  nav button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    border: 0;
+    border-inline-start: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    text-align: left;
+  }
+  nav svg {
+    flex: 0 0 var(--icon-size);
+  }
+  nav .current {
+    background: var(--surface-active);
+    border-inline-start-color: var(--accent);
+    color: var(--accent);
+  }
+  nav .divider {
+    border-top: 1px solid var(--border);
+  }
+  main {
+    overflow: auto;
+    min-width: 0;
+    padding: var(--space-6);
+  }
+  h1 {
+    margin: 0 0 var(--space-4);
+    font-size: var(--text-title);
+  }
+  h2 {
+    font-size: 1.1rem;
+    margin: var(--space-4) 0 var(--space-1);
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 2.45rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .row > span {
+    min-width: 0;
+  }
+  small {
+    display: block;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  button,
+  select,
+  input:not([type='checkbox']) {
+    background: var(--surface-active);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    min-height: var(--control-height);
+    padding: 0 var(--space-2);
+    font: inherit;
+    max-width: 100%;
+  }
+  button:disabled {
+    opacity: 0.6;
+  }
+  button[aria-pressed='true'] {
+    border-color: var(--accent);
+  }
+  .site-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-3) 0;
+  }
+  .ratings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: var(--space-4) 0 var(--space-2);
+  }
+  .ratings legend {
+    font-weight: 600;
+  }
+  .error {
+    color: var(--error);
+  }
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+  }
+  .themes .theme {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    text-align: start;
+  }
+  .themes .chosen {
+    border-color: var(--accent);
+  }
+  .sample {
+    display: grid;
+    grid-template: 0.8rem 1fr / 3fr 2fr;
+    gap: 2px;
+    min-height: 5rem;
+    border: 1px solid var(--border);
+    background: #151311;
+    padding: 3px;
+  }
+  .graphite .sample {
+    background: #141619;
+  }
+  .mini-top {
+    grid-column: span 2;
+    background: #2c2a27;
+    border-left: 3px solid #84c5f8;
+  }
+  .graphite .mini-top {
+    background: #292d32;
+  }
+  .mini-feed {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+  }
+  .mini-feed i,
+  .mini-panel i {
+    background-image: url('../assets/theme-previews.webp');
+    background-size: 200% 200%;
+    background-position: left top;
+  }
+  .mini-feed i:nth-child(2) {
+    background-position: right top;
+  }
+  .mini-feed i:nth-child(3) {
+    background-position: left bottom;
+  }
+  .mini-feed i:nth-child(4),
+  .mini-panel i {
+    background-position: right bottom;
+  }
+  .mini-panel {
+    display: grid;
+    grid-template-rows: 1fr 0.2rem 0.2rem;
+    background: #1f1d1b;
+    padding: 2px;
+    gap: 2px;
+  }
+  .graphite .mini-panel {
+    background: #1d2024;
+  }
+  .mini-panel b {
+    width: 75%;
+    background: #736d66;
+  }
+</style>

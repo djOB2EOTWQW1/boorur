@@ -15,6 +15,7 @@ export class Feed {
   private view = initial;
   private tags: string[] = [];
   private first = true;
+  private recordHistory = false;
   constructor(
     private api: Pick<Client, 'search' | 'loadMore'>,
     private render: (view: Snapshot) => void,
@@ -30,9 +31,10 @@ export class Feed {
     this.show({ ...initial, generation: this.view.generation + 1 });
   }
 
-  start(tags: string[]) {
+  start(tags: string[], recordHistory = false) {
     this.reset();
     this.tags = tags;
+    this.recordHistory = recordHistory;
     return this.fetchPage();
   }
 
@@ -48,7 +50,13 @@ export class Feed {
     const { generation, posts, skipped } = this.view;
     this.show({ generation, posts, skipped, phase: 'loading' });
     try {
-      const result = await (this.first ? this.api.search(this.tags, 1, 50) : this.api.loadMore());
+      const recordHistory = this.recordHistory;
+      this.recordHistory = false;
+      const result = await (this.first
+        ? recordHistory
+          ? this.api.search(this.tags, 1, 50, true)
+          : this.api.search(this.tags, 1, 50)
+        : this.api.loadMore());
       if (generation !== this.view.generation) return;
       this.first = false;
       this.show({

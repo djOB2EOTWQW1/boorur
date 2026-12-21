@@ -77,10 +77,62 @@ export type Job = {
 };
 
 export type Folder = { path: string | null; is_default: boolean };
-export type WindowEvent = { kind: 'disconnected' } | { kind: 'revoked'; grant: string };
+export type Startup = 'fresh_feed' | 'empty' | 'restore_session' | 'bookmarks';
+export type Theme = 'A1' | 'B1';
+export type InterfaceScale = 75 | 100 | 125 | 150;
+export type HistoryPolicy = 'never' | 'session' | 'days_7' | 'days_30' | 'days_90' | 'forever';
+export type SitePolicy = {
+  effective: readonly Rating[];
+  inherits: boolean;
+  supported: readonly Rating[];
+};
+export type Preferences = {
+  revision: string;
+  language: 'en';
+  default_site: Site;
+  startup: Startup;
+  theme: Theme;
+  interface_scale: InterfaceScale;
+  color_transitions: boolean;
+  history: HistoryPolicy;
+  history_unavailable: boolean;
+  welcome_completed: boolean;
+  download_folder: string | null;
+  active_site: Site | null;
+  sites: Record<Site, SitePolicy>;
+};
+export type FolderChoice = { token: string; path: string };
+export type PreferenceEdit =
+  | { kind: 'default_site'; site: Site }
+  | { kind: 'startup'; mode: Startup }
+  | { kind: 'theme'; theme: Theme }
+  | { kind: 'interface_scale'; scale: InterfaceScale }
+  | { kind: 'color_transitions'; enabled: boolean }
+  | { kind: 'history'; policy: HistoryPolicy; confirm_prune: boolean }
+  | { kind: 'ratings'; site: Site; ratings: Ratings }
+  | { kind: 'download_folder'; folder_token: string }
+  | { kind: 'reset_appearance' }
+  | {
+      kind: 'welcome';
+      site: Site;
+      theme?: Theme;
+      interface_scale?: InterfaceScale;
+      history?: HistoryPolicy;
+      confirm_prune: boolean;
+      ratings?: Ratings;
+      folder_token?: string;
+    };
+type PreferencesEvent = { kind: 'preferences'; preferences: Preferences };
+export type WindowEvent =
+  { kind: 'disconnected' } | { kind: 'revoked'; grant: string } | PreferencesEvent;
 export type WireUpdate =
-  Update | { kind: 'invalidated'; context: string; ratings: Ratings } | { kind: 'disconnected' };
+  | Update
+  | { kind: 'invalidated'; context: string; ratings: Ratings; refresh?: boolean }
+  | { kind: 'disconnected' };
 export type Update =
+  | PreferencesEvent
+  | { kind: 'switch_site'; site: Site }
+  | { kind: 'account_saved' }
   | { kind: 'sample'; context: string; revision: number; selection: string; uri: string | null }
   | { kind: 'confirm_quit' }
   | { kind: 'queue'; jobs: Job[] }
@@ -98,6 +150,12 @@ export type Resumed = Context & {
   revision: number;
 };
 type Operations = {
+  preferences: [{}, { preferences: Preferences }];
+  edit_preferences: [{ revision: string; edit: PreferenceEdit }, { preferences: Preferences }];
+  pick_preference_folder: [{}, { choice: FolderChoice | null }];
+  clear_history: [{}, null];
+  open_settings: [{}, null];
+  switch_site: [{ site: Site }, null];
   resume: [{}, Resumed];
   new_tab: [{ private: boolean }, Resumed];
   activate: [{ tab: string }, Resumed];
@@ -108,12 +166,22 @@ type Operations = {
   change_policy: [{ site: Site; revision: string; ratings: Ratings }, Policy];
   view: [{}, { post: PostId; grant: string }];
   open: [{ site: Site }, Context];
-  save_gelbooru: [{ user_id: string; api_key: string }, Context];
+  save_gelbooru: [{ user_id: string; api_key: string }, null];
   close: [{}, Context];
   ratings: [{}, Context];
   set_ratings: [{ ratings: Ratings }, Context];
   suggest: [{ revision: number; prefix: string; limit?: number }, null];
-  search: [{ context: string; revision: number; tags: string[]; page: number; size: number }, Page];
+  search: [
+    {
+      context: string;
+      revision: number;
+      tags: string[];
+      page: number;
+      size: number;
+      record_history?: boolean;
+    },
+    Page,
+  ];
   load_more: [{ context: string; revision: number; after: number }, Page];
   visible: [{ revision: number; selections: string[]; focus?: string }, null];
   folder: [{}, Folder];

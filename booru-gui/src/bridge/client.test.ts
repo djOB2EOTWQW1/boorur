@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { connect } from './client';
+import { connect, connectSettings } from './client';
 import type { Command, Update, WireUpdate, Card } from './types';
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -195,15 +195,17 @@ it('accepts samples across scroll, never after closing and reopening a post', as
   expect(receive).toHaveBeenCalledOnce();
 });
 
-it('only sends credentials to the dedicated write command and opens by site ID', async () => {
+it('writes credentials only through Settings and opens main by site ID', async () => {
   const receive = vi.fn();
   const api = await connect(receive);
+  invoke.mockImplementationOnce(async () => 'connection');
+  const settings = await connectSettings(() => {});
   const commands: Command[] = [];
   handle = (cmd) => {
     commands.push(cmd);
-    return { context: cmd.op === 'open' ? 'G' : '0', ratings: 'default' };
+    return cmd.op === 'open' ? { context: 'G', ratings: 'default' } : null;
   };
-  await api.saveGelbooru('12', 'example');
+  await settings.saveGelbooru('12', 'example');
   await api.open('gelbooru');
   expect(commands).toEqual([
     { op: 'save_gelbooru', user_id: '12', api_key: 'example' },
@@ -233,24 +235,16 @@ it('rejects events from a different tab even with matching revision and null sam
   await expect(api.jobs()).rejects.toMatchObject({ detail: { code: 'stale' } });
 });
 
-it.each([true, false])(
-  'accepts account replacement with invalidation delivered first = %s',
-  async (first) => {
-    const api = await connect(() => {});
-    await api.open('gelbooru');
-    handle = (cmd) => {
-      if (cmd.op === 'save_gelbooru') {
-        if (first) emit({ kind: 'invalidated', context: '12', ratings: ['general'] });
-        return { context: '12', ratings: ['general'] };
-      }
-      return { context: '13', ratings: ['general'] };
-    };
-    await api.saveGelbooru('12', 'example');
-    if (!first) emit({ kind: 'invalidated', context: '12', ratings: ['general'] });
-    await api.open('gelbooru');
-    expect(invoke.mock.calls.at(-1)?.[1].context).toBe('12');
-  },
-);
+it('uses the invalidated context when reopening after Settings saves an account', async () => {
+  const receive = vi.fn();
+  const api = await connect(receive);
+  await api.open('gelbooru');
+  emit({ kind: 'invalidated', context: '12', ratings: ['general'] });
+  emit({ kind: 'account_saved' });
+  await api.open('gelbooru');
+  expect(invoke.mock.calls.at(-1)?.[1].context).toBe('12');
+  expect(receive).toHaveBeenCalledWith({ kind: 'account_saved' });
+});
 
 it('refuses unscoped preview events', async () => {
   const api = await connect(() => {});

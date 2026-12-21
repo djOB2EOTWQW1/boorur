@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { windowRole } from '../bridge/window';
+  import type { Appearance } from './appearance';
   import { en } from '../text/en';
   import { actionLabel, bindingLabel, fullscreen } from '../actions/registry';
-  let { error }: { error: string } = $props();
+  let { error, appearance }: { error: string; appearance?: Appearance } = $props();
+  const role = windowRole();
 </script>
 
 <svelte:head><title>{en.title}</title></svelte:head>
@@ -13,9 +16,13 @@
     {/await}
     <footer><kbd>{bindingLabel(fullscreen)}</kbd> {actionLabel(fullscreen)}</footer>
   </main>
-{:else}
-  {#await import('../search/Search.svelte') then { default: Search }}
-    <Search />
+{:else if role === 'settings'}
+  {#await import('../settings/Settings.svelte') then { default: Settings }}
+    <Settings />
+  {/await}
+{:else if role === 'main'}
+  {#await import('./Main.svelte') then { default: Main }}
+    <Main {appearance} />
   {/await}
 {/if}
 {#if error}<span role="alert">{error}</span>{/if}

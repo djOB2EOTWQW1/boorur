@@ -26,8 +26,11 @@ export const fullscreen = action('window.toggleFullscreen', 'toggleFullscreen', 
   allowInInput: true,
 });
 
+export const settings = action('window.openSettings', 'settings.title', 'global', []);
+
 export const actions = [
   fullscreen,
+  settings,
   action('menu.toggle', 'toggleMenu', 'global', ['Alt']),
   action('menu.dismiss', 'dismissMenu', 'menu', ['Escape']),
   action('tags.next', 'next', 'tags', ['ArrowDown'], { allowInInput: true, repeat: true }),

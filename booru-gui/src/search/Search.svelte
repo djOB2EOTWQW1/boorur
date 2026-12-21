@@ -1,15 +1,16 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { BridgeFailure, connect, type Client } from '../bridge/client';
+  import { BridgeFailure, type Client, type ClientUpdate } from '../bridge/client';
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
-  import { actionLabel, bindingLabel, fullscreen } from '../actions/registry';
+  import { actionLabel, bindingLabel, fullscreen, settings } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
   import logo from '../assets/boorur-logo.svg?no-inline';
   import { en } from '../text/en';
   import { bridgeErrors } from '../text/bridge';
-  import { describe, labels, sites, text } from '../text/search';
+  import { describe, sites, text } from '../text/search';
   import { Feed, initial, type Snapshot } from './feed';
-  import { available, selected as selectedRatings, toggle } from './tags';
+  import { available, selected as selectedRatings } from './tags';
+  import { settingsText } from '../text/settings';
   import TagField from './TagField.svelte';
   import Gallery from '../gallery/Gallery.svelte';
 
@@ -18,17 +19,19 @@
   import Downloads from '../downloads/Downloads.svelte';
   import PostPanel from '../post/PostPanel.svelte';
 
+  interface Props {
+    api: Client;
+    start: { site: Site; fresh: boolean };
+    listen: (handler: (event: ClientUpdate) => void) => () => void;
+  }
+  let { api, start, listen }: Props = $props();
+
   let jobs = $state.raw<Job[]>([]);
   let selected = $state.raw<SearchPost>();
   let sample = $state<string | null>();
   let downloads = $state(false);
   let preferred = $state(380);
   let space = $state(0);
-  let account: HTMLDialogElement;
-  let accountError = $state('');
-  let saving = $state(false);
-  let userId = $state('');
-  let apiKey = $state('');
   let quit: HTMLDialogElement;
   let quitError = $state('');
   let quitting = $state(false);
@@ -53,7 +56,7 @@
   }
   function keydown(event: KeyboardEvent) {
     alt.keydown(event);
-    if (account?.open || quit?.open || (menu && event.target === menuDownloads)) return;
+    if (quit?.open || (menu && event.target === menuDownloads)) return;
     if (resolveKey(event, isEditing(event.target), 'panel') !== 'panel.dismiss') return;
     if (!downloads && !selected) return;
     event.preventDefault();
@@ -62,10 +65,7 @@
   }
 
   async function keyup(event: KeyboardEvent) {
-    if (
-      alt.keyup(event, isEditing(event.target), downloads || account?.open || quit?.open) !==
-      'menu.toggle'
-    )
+    if (alt.keyup(event, isEditing(event.target), downloads || quit?.open) !== 'menu.toggle')
       return;
     event.preventDefault();
     if (menu) {
@@ -88,7 +88,6 @@
     }
   }
 
-  let api = $state.raw<Client>();
   let feed = $state.raw<Feed>();
   let view = $state.raw<Snapshot>(initial);
   let messages = $state.raw(new Map<string, string>());
@@ -96,102 +95,137 @@
   let site = $state<Site>('yande.re');
   let policy = $state.raw<Ratings>('default');
   let suggestions = $state.raw<Suggestions>();
-  let busy = $state(true);
+  let busy = $state(false);
+  let hasSearch = $state(false);
+  let credentialsRequired = $state(false);
+  let opened: Site | undefined;
+  let operation = 0;
+  let suggestionRequest = 0;
+  let warming: { site: Site; ready: Promise<boolean> } | undefined;
   let error = $state('');
   let tags: string[] = [];
   let disposed = false;
   let retry = $state<() => void>(() => {});
   const choices = $derived(available(site));
 
-  function search(query: string[]) {
+  function runSearch(query: string[], recordHistory = false) {
+    hasSearch = true;
     choose();
     tags = query;
     messages = new Map();
     cacheWarning = false;
-    void api?.visible([]).catch(() => {});
-    void feed?.start(tags);
+    void api.visible([]).catch(() => {});
+    void feed?.start(tags, recordHistory);
   }
 
-  async function configure(target: Site, ratings?: Ratings) {
-    busy = true;
+  async function configure(target: Site, run = false, history = false, quiet = false) {
+    const current = ++operation;
+    busy = !quiet;
+    credentialsRequired = false;
     error = '';
-    retry = () => configure(target, ratings);
+    site = target;
+    retry = () => {
+      void configure(target, run, history);
+    };
     try {
-      if (!api) {
-        const client = await connect((event) => {
-          if (disposed) return;
-          if (event.kind === 'queue') jobs = event.jobs;
-          else if (event.kind === 'sample') {
-            if (!downloads && event.selection === selected?.selection) sample = event.uri;
-          } else if (event.kind === 'confirm_quit') {
-            if (!quit.open) quit.showModal();
-          } else if (event.kind === 'reset') {
-            if (event.ratings !== undefined) policy = event.ratings;
-            choose();
-            feed?.reset();
-            suggestions = undefined;
-            messages = new Map();
-            cacheWarning = false;
-          } else if (event.kind === 'suggestions') suggestions = event.state;
-          else if (event.kind === 'thumbnails') {
-            const failures = new Map<string, string>();
-            for (const card of event.cards) {
-              if (card.state.status === 'failed')
-                failures.set(card.selection, bridgeErrors[card.state.error.code]);
-            }
-            messages = failures;
-            cacheWarning = event.cards.some((card) => card.cache_errors.length > 0);
-          }
-        });
-        if (disposed) {
-          await client.disconnect();
-          return;
-        }
-        api = client;
-        feed = new Feed(client, (s) => (view = s));
-      }
-      policy = await (ratings === undefined ? api.open(target) : api.setRatings(ratings));
-      if (disposed) return;
-      site = target;
-      search(tags);
-    } catch (e) {
-      error = describe(e);
-      if (target === 'gelbooru' && ratings === undefined) {
-        site = target;
-        if (e instanceof BridgeFailure && e.detail.code === 'credentials_required')
-          account.showModal();
-      }
+      const currentPolicy = await api.open(target);
+      if (disposed || current !== operation) return false;
+      policy = currentPolicy;
+      opened = target;
+      if (run) runSearch(tags, history);
+      return true;
+    } catch (reason) {
+      if (disposed || current !== operation) return false;
+      opened = undefined;
+      error = describe(reason);
+      credentialsRequired =
+        reason instanceof BridgeFailure && reason.detail.code === 'credentials_required';
+      return false;
     } finally {
-      busy = false;
+      if (current === operation) busy = false;
     }
   }
 
-  async function saveAccount(event: SubmitEvent) {
-    event.preventDefault();
-    if (!api || saving) return;
-    saving = true;
-    accountError = '';
+  function search(query: string[]) {
+    tags = query;
+    if (opened === site) runSearch(query, true);
+    else if (warming?.site === site) {
+      const current = operation;
+      void warming.ready.then((ready) => {
+        if (ready && operation === current && !disposed) runSearch(query, true);
+      });
+    } else void configure(site, true, true);
+  }
+
+  async function openSettings() {
     try {
-      await api.saveGelbooru(userId.trim(), apiKey.trim());
-      account.close();
-      await configure('gelbooru');
-    } catch (e) {
-      accountError = describe(e);
-    } finally {
-      saving = false;
+      await api.openSettings();
+    } catch (reason) {
+      error = describe(reason);
+      retry = openSettings;
     }
   }
 
-  function suggest(prefix: string) {
+  async function suggest(prefix: string) {
+    const request = ++suggestionRequest;
     suggestions = undefined;
-    void api?.suggest(prefix).catch(() => {});
+    if (!prefix) return;
+    if (opened !== site) {
+      if (warming?.site !== site) {
+        const ready = configure(site, false, false, true);
+        warming = { site, ready };
+        void ready.then(() => {
+          if (warming?.ready === ready) warming = undefined;
+        });
+      }
+      if (!(await warming.ready)) return;
+    }
+    if (!disposed && request === suggestionRequest) void api.suggest(prefix).catch(() => {});
   }
 
   onMount(() => {
-    void configure(site);
+    feed = new Feed(api, (snapshot) => (view = snapshot));
+    site = start.site;
+    const unlisten = listen((event) => {
+      if (disposed) return;
+      if (event.kind === 'queue') jobs = event.jobs;
+      else if (event.kind === 'sample') {
+        if (!downloads && event.selection === selected?.selection) sample = event.uri;
+      } else if (event.kind === 'confirm_quit') {
+        if (!quit.open) quit.showModal();
+      } else if (event.kind === 'switch_site') {
+        if (site !== event.site || !opened) void configure(event.site, hasSearch);
+      } else if (event.kind === 'account_saved') {
+        if (site === 'gelbooru')
+          void configure(site, hasSearch || (credentialsRequired && start.fresh));
+      } else if (event.kind === 'reset') {
+        if (event.ratings !== undefined) policy = event.ratings;
+        choose();
+        feed?.reset();
+        suggestions = undefined;
+        messages = new Map();
+        cacheWarning = false;
+        if (event.refresh && opened && !busy && hasSearch) {
+          const version = operation;
+          void tick().then(() => {
+            if (version === operation && !disposed) runSearch(tags);
+          });
+        }
+      } else if (event.kind === 'suggestions') suggestions = event.state;
+      else if (event.kind === 'thumbnails') {
+        const failures = new Map<string, string>();
+        for (const card of event.cards) {
+          if (card.state.status === 'failed')
+            failures.set(card.selection, bridgeErrors[card.state.error.code]);
+        }
+        messages = failures;
+        cacheWarning = event.cards.some((card) => card.cache_errors.length > 0);
+      }
+    });
+    if (start.fresh) void configure(start.site, true);
     return () => {
       disposed = true;
-      void api?.disconnect().catch(() => {});
+      unlisten();
     };
   });
 </script>
@@ -216,40 +250,24 @@
       {en.title}
     </h1>
     <div class="site">
-      <label for="site">{text.site}</label>
-      <select
-        id="site"
-        value={site}
-        disabled={busy || !api}
-        onchange={(event) => configure(event.currentTarget.value as Site)}
-      >
-        {#each Object.entries(sites) as [key, label]}<option value={key}>{label}</option>{/each}
-      </select>
-      {#if site === 'gelbooru'}
-        <button disabled={busy} onclick={() => account.showModal()}>{text.account}</button>
-      {/if}
+      <button class="settings" aria-label={actionLabel(settings)} onclick={openSettings}>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          aria-hidden="true"
+        >
+          <path
+            d="m10 3-.8 2.4-2 .9L5 5.2 3.2 8.3l1.9 1.7v2.3l-1.9 1.8L5 17.2l2.2-.9 2 .9.8 2.4h3.6l.8-2.4 2-.9 2.2.9 1.8-3.1-1.8-1.8V10l1.8-1.7-1.8-3.1-2.2 1.1-2-.9-.8-2.4Z"
+          />
+          <circle cx="11.8" cy="11.3" r="3" />
+        </svg>
+        {actionLabel(settings)}
+      </button>
+      <span>{sites[site]}</span>
     </div>
     <TagField disabled={busy || !!error} {suggestions} {suggest} submit={search} />
-    <fieldset disabled={busy || !!error}>
-      <legend>{text.ratings}</legend>
-      <button
-        class="reset"
-        disabled={policy === 'default'}
-        onclick={() => configure(site, 'default')}
-      >
-        {text.defaults}
-      </button>
-      {#each choices as rating (rating)}
-        <label class="rating">
-          <input
-            type="checkbox"
-            checked={selectedRatings(policy).includes(rating)}
-            onchange={() => configure(site, toggle(policy, rating))}
-          />
-          {labels[rating]}
-        </label>
-      {/each}
-    </fieldset>
     <button
       class="download-nav"
       data-downloads
@@ -282,8 +300,13 @@
   <div class="workspace" bind:clientWidth={space}>
     <section>
       {#if error}
-        <div class="notice" role="alert">{error}<button onclick={retry}>{text.retry}</button></div>
-      {:else if api && feed}
+        <div class="notice" role="alert">
+          {error}
+          <button onclick={credentialsRequired ? openSettings : retry}>
+            {credentialsRequired ? settingsText.accountRequired : text.retry}
+          </button>
+        </div>
+      {:else if hasSearch && feed}
         {#key view.generation}
           <Gallery
             {api}
@@ -298,7 +321,7 @@
               : text.none}
           />
         {/key}
-      {:else}<div class="notice">{text.loading}</div>{/if}
+      {:else if busy}<div class="notice">{text.loading}</div>{/if}
     </section>
     {#if api && selected}
       <PostPanel
@@ -317,49 +340,6 @@
 {#if downloads && api}
   <Downloads {api} {jobs} back={() => showQueue(false)} />
 {/if}
-<dialog
-  bind:this={account}
-  aria-labelledby="account-title"
-  oncancel={(event) => {
-    if (saving) event.preventDefault();
-  }}
-  onclose={() => {
-    userId = '';
-    apiKey = '';
-    accountError = '';
-  }}
->
-  <form onsubmit={saveAccount} autocomplete="off">
-    <h2 id="account-title">{text.account}</h2>
-    <p>{text.accountHint}</p>
-    <label>
-      {text.userId}<input
-        type="text"
-        inputmode="numeric"
-        pattern="[0-9]+"
-        required
-        bind:value={userId}
-        disabled={saving}
-      />
-    </label>
-    <label>
-      {text.apiKey}<input
-        type="password"
-        autocomplete="new-password"
-        required
-        bind:value={apiKey}
-        disabled={saving}
-      />
-    </label>
-    {#if accountError}<div role="alert">{accountError}</div>{/if}
-    <div class="account-actions">
-      <button type="button" disabled={saving} onclick={() => account.close()}>{text.cancel}</button>
-      <button type="submit" disabled={saving || !userId.trim() || !apiKey.trim()}>
-        {saving ? text.verifying : text.saveAccount}
-      </button>
-    </div>
-  </form>
-</dialog>
 <dialog
   bind:this={quit}
   onclose={() => {
@@ -431,42 +411,6 @@
     background: var(--surface);
     padding: 24px;
   }
-  form,
-  form label {
-    display: grid;
-    gap: 12px;
-  }
-  form label {
-    gap: 6px;
-    font-weight: 600;
-  }
-  form p {
-    margin: 0;
-    color: var(--muted);
-    line-height: var(--leading);
-  }
-  form input {
-    min-width: 0;
-    background: var(--canvas);
-    color: var(--text);
-    font: inherit;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: 9px;
-    cursor: text;
-  }
-  form [role='alert'] {
-    color: var(--error);
-  }
-  .account-actions {
-    display: flex;
-    gap: 8px;
-    justify-content: flex-end;
-    margin-top: 6px;
-  }
-  .account-actions button[type='submit'] {
-    color: var(--accent);
-  }
   dialog h2 {
     margin: 0;
   }
@@ -501,16 +445,22 @@
     width: var(--control-height);
     height: var(--control-height);
   }
-  .site {
-    display: grid;
-    gap: 8px;
+  .site,
+  .site .settings {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
   }
-  .search :global(label),
-  legend {
+  .site .settings svg {
+    width: var(--icon-size);
+  }
+  .site > span {
+    color: var(--muted);
+  }
+  .search :global(label) {
     font-weight: 600;
   }
   .search :global(input[type='text']),
-  select,
   .search :global(button),
   dialog button,
   :global(.downloads button) {
@@ -525,8 +475,7 @@
   .search :global(input[type='text']) {
     min-height: var(--search-height);
   }
-  .search :global(input[type='text']),
-  select {
+  .search :global(input[type='text']) {
     width: 100%;
     min-width: 0;
   }
@@ -535,9 +484,7 @@
   }
   .search :global(button),
   dialog button,
-  :global(.downloads button),
-  select,
-  input {
+  :global(.downloads button) {
     cursor: pointer;
   }
   .search :global(button:hover:not(:disabled)),
@@ -550,41 +497,6 @@
   :global(.downloads button:disabled) {
     opacity: 0.6;
     cursor: default;
-  }
-  fieldset {
-    margin: 0;
-    padding: 0;
-    position: relative;
-    border: 0;
-    display: grid;
-    gap: 10px;
-  }
-  legend {
-    padding: 0 0 12px;
-  }
-  .search .reset {
-    position: absolute;
-    right: 0;
-    top: -34px;
-    background: none;
-    border: none;
-    padding: 0;
-    min-height: 20px;
-    font-size: var(--text-sm);
-    color: var(--accent);
-  }
-  .search .rating {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    cursor: pointer;
-    font-weight: 400;
-  }
-  input[type='checkbox'] {
-    accent-color: var(--accent);
-    margin: 0;
-    width: 16px;
-    height: 16px;
   }
   footer {
     border-top: 1px solid var(--border);
@@ -616,9 +528,6 @@
     aside {
       gap: 16px;
       padding: 14px 16px;
-    }
-    fieldset {
-      gap: 6px;
     }
     footer {
       gap: 4px;
