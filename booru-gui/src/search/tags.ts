@@ -3,7 +3,8 @@ import type { Rating, Ratings, Site } from '../bridge/types';
 export function token(value: string, caret: number) {
   const prefix = value.slice(0, caret).match(/\S*$/u)?.[0] ?? '';
   const tail = value.slice(caret).match(/^\S*/u)?.[0] ?? '';
-  return { prefix, start: caret - prefix.length, end: caret + tail.length };
+  const name = prefix.replace(/^-/, '');
+  return { prefix: name, start: caret - name.length, end: caret + tail.length };
 }
 
 export function complete(
@@ -37,4 +38,17 @@ export function selected(ratings: Ratings): readonly Rating[] {
 export function toggle(ratings: Ratings, rating: Rating): Ratings {
   const values = selected(ratings);
   return values.includes(rating) ? values.filter((r) => r !== rating) : [...values, rating];
+}
+
+export function syntax(source: string) {
+  return source.split(/(\s+)/u).map((value) => ({
+    value,
+    kind: /^(?:-|-?(?:rating|order|score|id|type|status|source):)$/iu.test(value)
+      ? 'invalid'
+      : value.startsWith('-')
+        ? 'negative'
+        : /^[a-z_]+:.+/iu.test(value)
+          ? 'service'
+          : 'tag',
+  }));
 }

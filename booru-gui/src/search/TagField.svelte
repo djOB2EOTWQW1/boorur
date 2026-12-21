@@ -6,9 +6,12 @@
   import { text } from '../text/search';
   import { en } from '../text/en';
   import { bridgeErrors } from '../text/bridge';
-  import { token, complete, splitTags } from './tags';
+  import { t } from '../text/catalog';
+  import type { Client } from '../bridge/client';
+  import { token, syntax, complete, splitTags } from './tags';
 
   let {
+    choices,
     locked = false,
     value = $bindable(''),
     disabled,
@@ -16,6 +19,7 @@
     suggest,
     submit,
   }: {
+    choices: Client['searchChoices'];
     locked?: boolean;
     value?: string;
     disabled: boolean;
@@ -27,9 +31,42 @@
 
   let active = $state(-1);
   let prefix = $state('');
-  let items = $derived(prefix && suggestions?.status === 'ready' ? suggestions.items : []);
-
+  let local = $state.raw<Awaited<ReturnType<Client['searchChoices']>>>();
+  let sequence = 0;
+  let scroll = $state(0);
+  let issue = $state(false);
+  let items = $derived(
+    prefix && suggestions?.status === 'ready'
+      ? suggestions.items
+      : !value && local
+        ? [
+            ...local.favorites.map((name) => ({ name, post_count: null, category: null })),
+            ...local.recent.map((tags) => ({
+              name: tags.join(' '),
+              post_count: null,
+              category: null,
+            })),
+          ]
+        : [],
+  );
+  async function load() {
+    const request = ++sequence;
+    try {
+      const data = await choices();
+      if (request === sequence && !input.value && document.activeElement === input) local = data;
+    } catch {
+      if (request === sequence) issue = true;
+    }
+  }
   function sync() {
+    issue = false;
+    if (!input.value) {
+      dismiss();
+      void load();
+      return;
+    }
+    local = undefined;
+    sequence++;
     if (input.selectionStart !== input.selectionEnd) {
       dismiss();
       return;
@@ -41,6 +78,9 @@
     suggest(next);
   }
   function dismiss() {
+    local = undefined;
+    sequence++;
+    issue = false;
     if (prefix) suggest('');
     prefix = '';
     active = -1;
@@ -52,6 +92,14 @@
   async function accept(index: number) {
     const item = items[index];
     if (!item) return;
+    if (!value && local) {
+      value = item.name + ' ';
+      dismiss();
+      await tick();
+      input.focus();
+      input.setSelectionRange(value.length, value.length);
+      return;
+    }
     const result = complete(
       value,
       input.selectionStart ?? 0,
@@ -74,7 +122,9 @@
       event,
       true,
       'tags',
-      (id) => id === 'tags.submit' || (id === 'tags.dismiss' ? !!prefix : items.length > 0),
+      (id) =>
+        id === 'tags.submit' ||
+        (id === 'tags.dismiss' ? !!prefix || items.length > 0 || issue : items.length > 0),
     );
     if (!action) return;
     if (action === 'tags.submit') {
@@ -123,6 +173,10 @@
       aria-expanded={items.length > 0}
       aria-autocomplete="list"
       aria-activedescendant={active >= 0 ? 'tag-' + active : undefined}
+      onfocus={() => {
+        if (!input.value) void load();
+      }}
+      onscroll={() => (scroll = input.scrollLeft)}
       oninput={sync}
       onclick={sync}
       onselect={sync}
@@ -132,9 +186,19 @@
       onkeydown={key}
       onblur={dismiss}
     />
+    <div aria-hidden="true" class="paint" class:privateField={locked}>
+      <div style:transform={'translateX(' + -scroll + 'px)'}>
+        {#each syntax(value) as part}<span class={part.kind}>{part.value}</span>{/each}
+      </div>
+    </div>
     {#if items.length}
       <div id="suggestions" role="listbox" aria-label={text.suggestions}>
         {#each items as item, index}
+          {#if local && !value}{#if index === 0 && local.favorites.length}<h4>
+                {t('favoriteTags')}
+              </h4>{/if}{#if index === local.favorites.length}<h4>
+                {t('recentSearches')}
+              </h4>{/if}{/if}
           <button
             type="button"
             id={'tag-' + index}
@@ -144,13 +208,14 @@
             onmousedown={(e) => e.preventDefault()}
             onclick={() => accept(index)}
           >
-            <span>{item.name}</span>
+            <span data-tag-category={item.category}>{item.name}</span>
             {#if item.post_count !== null}<small>{item.post_count}</small>{/if}
           </button>
         {/each}
       </div>
     {/if}
   </div>
+  {#if issue}<small role="alert">{bridgeErrors.unavailable}</small>{/if}
   {#if prefix && suggestions?.status === 'failed'}
     <small role="alert">{bridgeErrors[suggestions.error.code]}</small>
   {/if}
@@ -172,6 +237,42 @@
 </div>
 
 <style>
+  .entry #query {
+    color: transparent;
+    caret-color: var(--text);
+  }
+  .entry #query::selection {
+    background: var(--surface-active);
+  }
+  .paint {
+    position: absolute;
+    inset: 1px calc(var(--space-2) + 1px);
+    overflow: hidden;
+    white-space: pre;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+  }
+  .paint.privateField {
+    left: calc(2.1rem + 1px);
+  }
+  .negative {
+    color: var(--tag-artist);
+  }
+  .service {
+    color: var(--accent);
+  }
+  .invalid {
+    color: var(--error);
+    text-decoration: underline wavy;
+  }
+  h4 {
+    margin: 0;
+    padding: 8px;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
   .lock {
     position: absolute;
     left: 0.55rem;

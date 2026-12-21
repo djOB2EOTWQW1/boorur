@@ -526,6 +526,7 @@
       </span>
       {#key currentTab}<TagField
           {locked}
+          choices={api.searchChoices}
           bind:value={input}
           disabled={transitioning || !currentTab || busy || !!error}
           {suggestions}
