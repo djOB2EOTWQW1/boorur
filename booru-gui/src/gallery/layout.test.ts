@@ -75,3 +75,29 @@ it('scales cards independently and keeps the approved 6 px gap', () => {
   expect(larger.width).toBeGreaterThan(ordinary.width);
   expect(ordinary.width * ordinary.columns + (ordinary.columns - 1) * 6).toBeCloseTo(624);
 });
+
+import { rowCells } from './layout';
+it.each([126, 128])(
+  'keeps both row layouts within %i slots through a partial last row',
+  (capacity) => {
+    const g = geometry(3516, 2144, capacity, 0.6);
+    for (const mode of [1, 2]) {
+      let y = 0;
+      const cards = [];
+      const dims = new Map<number, [number, number]>([
+        [0, [4, 1]],
+        [1, [1, 4]],
+      ]);
+      for (let i = 0; i < 1501; i += g.columns) {
+        const row = rowCells(g, mode, i, 1501, dims);
+        if (!i) {
+          expect(row[0]!.width === row[1]!.width).toBe(mode === 1);
+          expect(row.at(-1)!.left + row.at(-1)!.width).toBeCloseTo(3516);
+        }
+        for (const cell of row) cards.push({ ...cell, start: y, end: y + cell.size });
+        y += row[0]!.size + gap;
+      }
+      expect(visible(cards, y - 2144, 2144, capacity).at(-1)?.index).toBe(1500);
+    }
+  },
+);

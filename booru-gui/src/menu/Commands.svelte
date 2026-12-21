@@ -10,11 +10,15 @@
     multiple,
     popup,
     run,
+    layout,
+    changeLayout,
     close,
   }: {
     command: (op: Operation, key?: string) => void;
     multiple: boolean;
     popup?: { key: string; x: number; y: number };
+    layout: number;
+    changeLayout: (n: number) => void;
     run: (id: 'fullscreen' | 'downloads' | 'settings' | 'search') => void;
     close: () => void;
   } = $props();
@@ -80,6 +84,9 @@
           </button>
         {/each}
       {:else if section === 'view'}
+        {#each ['masonry', 'cells', 'rows'] as const as id, i}
+          <button aria-pressed={layout === i} onclick={() => changeLayout(i)}>{t(id)}</button>
+        {/each}
         <button onclick={() => run('fullscreen')}>
           {t('toggleFullscreen')}<kbd>{bindingLabel(actions[0])}</kbd>
         </button>
@@ -94,6 +101,9 @@
 </nav>
 
 <style>
+  nav .commands button[aria-pressed='true'] {
+    color: var(--accent);
+  }
   nav {
     position: relative;
     display: flex;

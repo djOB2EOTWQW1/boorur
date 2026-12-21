@@ -16,6 +16,7 @@ export function geometry(container: number, viewportHeight = 0, capacity = 128, 
   const width = Math.max(1, (container - (columns - 1) * gap) / columns);
   return {
     columns,
+    floor,
     width,
     height: (w: number, h: number) => Math.max(floor, w > 0 && h > 0 ? (width * h) / w : width),
   };
@@ -41,4 +42,30 @@ export function position(anchor: NonNullable<ReturnType<typeof anchorAt>>, item:
 
 export function nearEnd(top: number, height: number, total: number) {
   return height > 0 && total - top - height <= height * 1.5;
+}
+
+// A virtual row owns all its cells. In justified mode their aspect ratios
+// determine the widths, while the viewport budget sets a minimum height.
+export function rowCells(
+  g: ReturnType<typeof geometry>,
+  mode: number,
+  first: number,
+  count: number,
+  dimensions: Map<number, [number, number]>,
+) {
+  const length = Math.max(0, Math.min(count - first, g.columns));
+  const ratios = Array.from({ length }, (_, i) => {
+    const [w, h] = dimensions.get(first + i) ?? [1, 1];
+    return mode === 2 && w > 0 && h > 0 ? w / h : 1;
+  });
+  const unit =
+    (g.width * g.columns) / Math.max(1e-6, ratios.reduce((a, b) => a + b, 0) + g.columns - length);
+  let left = 0;
+  const size = Math.max(g.floor, Math.min(unit, g.width * 3));
+  return ratios.map((ratio, i) => {
+    const width = ratio * unit;
+    const item = { index: first + i, left, width, size };
+    left += width + gap;
+    return item;
+  });
 }

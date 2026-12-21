@@ -4,7 +4,16 @@
   import type { Client } from '../bridge/client';
   import type { Feed, Snapshot } from '../search/feed';
   import { describe, text } from '../text/search';
-  import { galleryCapacity, anchorAt, geometry, gap, nearEnd, position, visible } from './layout';
+  import {
+    rowCells,
+    galleryCapacity,
+    anchorAt,
+    geometry,
+    gap,
+    nearEnd,
+    position,
+    visible,
+  } from './layout';
   import { isEditing, resolveKey } from '../actions/keyboard';
   import { resolvePointer, resolveWheel } from '../actions/pointer';
   import type { ActionId } from '../actions/registry';
@@ -21,6 +30,7 @@
     paused,
     initialPosition,
     preferred,
+    display = $bindable(),
   }: {
     api: Client;
     feed: Feed;
@@ -32,13 +42,14 @@
     paused: boolean;
     initialPosition?: { anchor: string | null; offset: number };
     preferred: number;
+    display: import('../bridge/types').DisplayOptions;
   } = $props();
   let container: HTMLDivElement;
   let width = $state(0),
     height = $state(0),
     top = $state(0);
   const capacity = $derived(galleryCapacity(!!focus));
-  let cardScale = $state(1);
+  let cardScale = $derived((display.card_size ?? 100) / 100);
   let layout = $derived(geometry(width, height, capacity, cardScale));
   const dimensions = new Map<number, [number, number]>();
   const grid = createVirtualizer<HTMLDivElement, HTMLElement>({
@@ -49,7 +60,31 @@
     gap,
     laneAssignmentMode: 'measured',
   });
-  let items = $derived($grid.getVirtualItems());
+  let mode = $derived(display.layout);
+  let items = $derived(
+    $grid
+      .getVirtualItems()
+      .flatMap((item) =>
+        mode
+          ? rowCells(layout, mode, item.index * layout.columns, view.posts.length, dimensions).map(
+              (cell) => ({ ...cell, start: item.start, end: item.end }),
+            )
+          : [
+              {
+                index: item.index,
+                start: item.start,
+                end: item.end,
+                size: item.size,
+                width: layout.width,
+                left: item.lane * (layout.width + gap),
+              },
+            ],
+      ),
+  );
+  function virtualIndex(index: number) {
+    return mode ? Math.floor(index / layout.columns) : index;
+  }
+
   let total = $derived($grid.getTotalSize());
   let showing = $derived(
     visible(items, top, height, capacity).filter((i) => i.index < view.posts.length),
@@ -58,11 +93,12 @@
   let initial = true;
   export function remember() {
     if (paused) return Promise.resolve();
-    const a = anchorAt($grid.getVirtualItems(), container.scrollTop);
+    const a = anchorAt(items, container.scrollTop);
     return api.remember(
       a ? (view.posts[a.index]?.selection ?? null) : null,
       a?.offset ?? 0,
       preferred,
+      $state.snapshot(display),
     );
   }
   let restored = 0;
@@ -77,15 +113,20 @@
       const index = view.posts.findIndex((p) => p.post.number === initialPosition?.anchor);
       if (index >= 0) anchor = { index, offset: initialPosition!.offset };
     }
-    anchor ??= anchorAt(gridNow.getVirtualItems(), container.scrollTop);
+    anchor ??= lastAnchor;
+    const n = view.posts.length;
+    const rows = mode;
     gridNow.setOptions({
-      count: view.posts.length,
-      lanes: g.columns,
-      estimateSize: (index) => g.height(...(dimensions.get(index) ?? ([1, 1] as const))),
+      count: rows ? Math.ceil(n / g.columns) : n,
+      lanes: rows ? 1 : g.columns,
+      estimateSize: (index) =>
+        rows
+          ? (rowCells(g, rows, index * g.columns, n, dimensions)[0]?.size ?? g.width)
+          : g.height(...(dimensions.get(index) ?? ([1, 1] as const))),
     });
     gridNow.measure();
     gridNow.getTotalSize();
-    const target = anchor && gridNow.measurementsCache[anchor.index];
+    const target = anchor && gridNow.measurementsCache[virtualIndex(anchor.index)];
     if (anchor && target) {
       const y = position(anchor, target);
       void tick().then(() => {
@@ -97,6 +138,7 @@
   }
   const count = $derived(view.posts.length);
   $effect(() => {
+    void mode;
     const currentLayout = layout;
     if (width && height && count) untrack(() => reflow(currentLayout));
   });
@@ -104,7 +146,10 @@
     if (paused) return;
     if (action === 'feed.scaleUp' || action === 'feed.scaleDown') {
       event.preventDefault();
-      cardScale = Math.min(2, Math.max(0.6, cardScale + (action === 'feed.scaleUp' ? 0.1 : -0.1)));
+      display.card_size = Math.min(
+        200,
+        Math.max(60, Math.round(cardScale * 100) + (action === 'feed.scaleUp' ? 10 : -10)),
+      );
     } else if (action === 'feed.previous' || action === 'feed.next') {
       const current = view.posts.findIndex((post) => post.selection === focus);
       const next =
@@ -117,7 +162,10 @@
       event.preventDefault();
       if (event.target instanceof HTMLElement && event.target !== container) container.focus();
       choose(next);
-      $grid.scrollToIndex(next, { align: 'auto' });
+      anchor = undefined;
+      void tick().then(() => {
+        if (container?.isConnected) $grid.scrollToIndex(virtualIndex(next), { align: 'auto' });
+      });
     }
   }
 
@@ -136,14 +184,19 @@
         reflow();
       });
   }
+  let lastAnchor: ReturnType<typeof anchorAt>;
   function scroll() {
     top = container.scrollTop;
-    if (Math.abs(top - restored) > 1) anchor = undefined;
+    if (Math.abs(top - restored) > 1) {
+      anchor = undefined;
+      lastAnchor = anchorAt(items, top);
+    }
   }
   $effect(() => {
     if (!paused && width && height && count) {
       void top;
       void preferred;
+      $state.snapshot(display);
       void focus;
       const frame = requestAnimationFrame(() => void remember().catch(() => {}));
       return () => cancelAnimationFrame(frame);
@@ -194,19 +247,15 @@
       {@const post = view.posts[item.index]!}
       <article
         data-index={item.index}
-        title={text.post(post.post.number, post.rating)}
-        style:width={layout.width + 'px'}
+        style:width={item.width + 'px'}
         style:height={item.size + 'px'}
-        style:transform={'translate(' +
-          item.lane * (layout.width + gap) +
-          'px,' +
-          item.start +
-          'px)'}
+        style:transform={'translate(' + item.left + 'px,' + item.start + 'px)'}
       >
         <button
           class="tile"
           aria-label={text.post(post.post.number, post.rating)}
           aria-pressed={post.selection === focus}
+          oncontextmenu={(e) => e.preventDefault()}
           onclick={(event) => {
             if (event.detail === 0 || resolvePointer(event, 'feed') === 'feed.select')
               choose(item.index);

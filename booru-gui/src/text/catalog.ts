@@ -3,6 +3,9 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  masonry: 'Masonry',
+  cells: 'Grid',
+  rows: 'Justified rows',
   favoriteTags: 'Favorite tags',
   recentSearches: 'Recent searches',
   hidden: 'Hidden by blacklist',

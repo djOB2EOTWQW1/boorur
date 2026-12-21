@@ -197,7 +197,8 @@
     opened = result.opened ? site : undefined;
     tags = item.tags;
     input = drafts.get(currentTab) ?? tags.join(' ');
-    preferred = result.width ?? 380;
+    display = result.display;
+    preferred = result.width ?? 0;
     selected = result.posts.find((p) => p.post.number === result.selected);
     position = { anchor: result.anchor, offset: result.offset };
     sample = undefined;
@@ -220,7 +221,16 @@
   let selected = $state.raw<SearchPost>();
   let sample = $state<string | null>();
   let downloads = $state(false);
-  let preferred = $state(380);
+  let display = $state<import('../bridge/types').DisplayOptions>({
+    layout: 0,
+    pinned: false,
+    card_size: null,
+    image_height: null,
+    wrap_tags: false,
+    image_collapsed: false,
+    info_collapsed: false,
+  });
+  let preferred = $state(0);
   let space = $state(0);
   let quit: HTMLDialogElement;
   let quitError = $state('');
@@ -477,6 +487,11 @@
         multiple={entries.length > 1}
         {popup}
         run={execute}
+        layout={display.layout}
+        changeLayout={(n) => {
+          display.layout = n;
+          menu = false;
+        }}
         close={() => (popup = undefined)}
       />
     {/if}
@@ -570,6 +585,7 @@
             bind:this={gallery}
             initialPosition={position}
             {preferred}
+            bind:display
             {api}
             {feed}
             {view}
