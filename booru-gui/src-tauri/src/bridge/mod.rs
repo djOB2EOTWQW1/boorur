@@ -23,7 +23,6 @@ use tokio::sync::OnceCell;
 struct Bridge {
     session: OnceCell<Mutex<Option<Session>>>,
     previews: Previews,
-    #[cfg(not(feature = "bridge-offline"))]
     credentials: tokio::sync::Mutex<()>,
 }
 
@@ -48,6 +47,64 @@ impl Bridge {
         self.previews.lock().unwrap().replace(std::iter::empty());
     }
 
+    fn with_settings<T>(
+        &self,
+        client: &str,
+        action: impl FnOnce(&mut Session) -> Result<T>,
+    ) -> Result<T> {
+        let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+        let session = guard.as_mut().ok_or(Error::Stale)?;
+        session.check_settings(client)?;
+        action(session)
+    }
+
+    async fn save_gelbooru(&self, client: &str, user_id: String, api_key: String) -> Result<Reply> {
+        use booru_api::gelbooru::GelbooruProvider;
+        self.with_settings(client, |_| Ok(()))?;
+        let _write = self.credentials.lock().await;
+        let provider =
+            GelbooruProvider::new(&user_id, &api_key).map_err(|_| Error::InvalidCredentials)?;
+        #[cfg(not(feature = "bridge-offline"))]
+        {
+            use booru_core::Provider;
+            use booru_storage::SiteCredentials;
+            provider
+                .suggest_tags("landsc", std::num::NonZeroU32::MIN)
+                .await
+                .map_err(|e| match e {
+                    booru_core::ProviderError::AccessDenied { .. } => Error::InvalidCredentials,
+                    other => other.into(),
+                })?;
+            let credentials = SiteCredentials {
+                account: user_id.trim().into(),
+                api_key: api_key.trim().into(),
+            };
+            let site = provider.site_id().clone();
+            // The write is admitted only while the verifying window is still connected.
+            self.with_settings(client, |_| Ok(()))?;
+            tokio::task::spawn_blocking(move || credentials.save(&site))
+                .await
+                .map_err(|_| Error::CredentialStore)?
+                .map_err(|_| Error::CredentialStore)?;
+            let mut session = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+            let session = session.as_mut().ok_or(Error::Stale)?;
+            session.account_changed();
+            session.check_settings(client)?;
+            Ok(Reply::Done)
+        }
+        #[cfg(feature = "bridge-offline")]
+        {
+            drop(provider);
+            if api_key != "offlinefixture" {
+                return Err(Error::InvalidCredentials);
+            }
+            self.with_settings(client, |session| {
+                session.account_changed();
+                Ok(Reply::Done)
+            })
+        }
+    }
+
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
             Command::Open { site } => {
@@ -64,55 +121,22 @@ impl Bridge {
                     .map_err(|_| Error::Unavailable)??;
                 self.with_client(client, |s| s.open(provider, generation))
             }
-            Command::SaveGelbooru { user_id, api_key } => {
-                self.with_client(client, |_| Ok(()))?;
-                #[cfg(feature = "bridge-offline")]
-                {
-                    drop((user_id, api_key));
-                    Err(Error::Unavailable)
-                }
-                #[cfg(not(feature = "bridge-offline"))]
-                {
-                    use booru_api::gelbooru::GelbooruProvider;
-                    use booru_core::Provider;
-                    use booru_storage::SiteCredentials;
-                    let provider = GelbooruProvider::new(&user_id, &api_key)
-                        .map_err(|_| Error::InvalidCredentials)?;
-                    // Validate before replacing a working account. Never return credentials over IPC.
-                    provider
-                        .suggest_tags("landsc", std::num::NonZeroU32::MIN)
-                        .await
-                        .map_err(|e| match e {
-                            booru_core::ProviderError::AccessDenied { .. } => {
-                                Error::InvalidCredentials
-                            }
-                            other => other.into(),
-                        })?;
-                    let _write = self.credentials.lock().await;
-                    self.with_client(client, |_| Ok(()))?;
-                    let credentials = SiteCredentials {
-                        account: user_id.trim().into(),
-                        api_key: api_key.trim().into(),
-                    };
-                    tokio::task::spawn_blocking(move || credentials.save(provider.site_id()))
-                        .await
-                        .map_err(|_| Error::CredentialStore)??;
-                    let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
-                    let session = guard.as_mut().ok_or(Error::Stale)?;
-                    let owner = session.check_client(client);
-                    let reply = session.account_changed();
-                    owner.map(|_| reply)
-                }
-            }
+            Command::SaveGelbooru { .. } => Err(Error::AccessDenied),
             Command::Search {
                 context,
                 revision,
                 tags,
+                record_history,
                 page,
                 size,
             } => {
                 let request = self.with_client(client, |s| {
-                    s.search(&context, revision, tags, PageRequest { number: page, size })
+                    let search =
+                        s.search(&context, revision, tags, PageRequest { number: page, size })?;
+                    if record_history {
+                        s.record_confirmed_search();
+                    }
+                    Ok(search)
                 })?;
                 let result = request.await;
                 self.with_client(client, |s| s.finish(&context, revision, result))
@@ -177,39 +201,95 @@ async fn bridge_call(
     command: serde_json::Value,
 ) -> Result<Reply> {
     let command = serde_json::from_value(command).map_err(|_| Error::InvalidArguments)?;
-    if window.label() != "main" {
-        return state.aux(window.label(), &client, command);
+    let label = window.label();
+    if label == "settings" {
+        match command {
+            Command::SaveGelbooru { user_id, api_key } => {
+                return state.save_gelbooru(&client, user_id, api_key).await;
+            }
+            Command::PickPreferenceFolder => {
+                state.with_settings(&client, |_| Ok(()))?;
+                let choice = pick_folder(&window).await?;
+                return state.with_settings(&client, |s| s.new_preference_folder(&client, choice));
+            }
+            other => {
+                let app = window.app_handle().clone();
+                return tokio::task::spawn_blocking(move || {
+                    app.state::<Bridge>().aux("settings", &client, other)
+                })
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            }
+        }
     }
-    let client = format!("{client}:{context}");
+    if label != "main" {
+        return state.aux(label, &client, command);
+    }
+    let scope = format!("{client}:{context}");
     match command {
-        Command::SelectFolder {} => {
-            state.with_client(&client, |_| Ok(()))?;
-            let (send, recv) = tokio::sync::oneshot::channel();
+        Command::OpenSettings => {
+            state.with_client(&scope, |_| Ok(()))?;
+            let app = window.app_handle().clone();
+            let (done, ready) = tokio::sync::oneshot::channel();
             window
-                .dialog()
-                .file()
-                .set_parent(&window)
-                .pick_folder(move |path| {
-                    let _ = send.send(path);
-                });
-            let choice = recv.await.map_err(|_| Error::Unavailable)?;
-            state.with_client(&client, |s| match choice {
-                Some(path) => {
-                    s.set_folder(Some(path.into_path().map_err(|_| Error::InvalidFolder)?))
-                }
+                .run_on_main_thread(move || {
+                    let _ = done.send(crate::window_state::open_settings(&app));
+                })
+                .map_err(|_| Error::Unavailable)?;
+            ready
+                .await
+                .map_err(|_| Error::Unavailable)?
+                .map_err(|_| Error::Unavailable)?;
+            Ok(Reply::Done)
+        }
+        Command::PickPreferenceFolder => {
+            state.with_client(&scope, |_| Ok(()))?;
+            let choice = pick_folder(&window).await?;
+            state.with_client(&scope, |s| s.new_preference_folder(&client, choice))
+        }
+        command @ Command::EditPreferences { .. } => {
+            let app = window.app_handle().clone();
+            tokio::task::spawn_blocking(move || {
+                app.state::<Bridge>()
+                    .with_client(&scope, |s| s.execute(command))
+            })
+            .await
+            .map_err(|_| Error::Unavailable)?
+        }
+        Command::SelectFolder {} => {
+            state.with_client(&scope, |_| Ok(()))?;
+            let choice = pick_folder(&window).await?;
+            state.with_client(&scope, |s| match choice {
+                Some(path) => s.set_folder(Some(path)),
                 None => Ok(s.folder()),
             })
         }
         Command::CancelAndQuit => {
-            let mut jobs = state.with_client(&client, |s| Ok(s.cancel_all()))?;
+            let mut jobs = state.with_client(&scope, |s| Ok(s.cancel_all()))?;
             jobs.wait_for(|v| v.iter().all(|j| !j.state.active()))
                 .await
                 .map_err(|_| Error::Unavailable)?;
             window.close().map_err(|_| Error::Unavailable)?;
             Ok(Reply::Done)
         }
-        other => state.call(&client, other).await,
+        other => state.call(&scope, other).await,
     }
+}
+
+async fn pick_folder(window: &WebviewWindow) -> Result<Option<std::path::PathBuf>> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .pick_folder(move |path| {
+            let _ = send.send(path);
+        });
+    receive
+        .await
+        .map_err(|_| Error::Unavailable)?
+        .map(|path| path.into_path().map_err(|_| Error::InvalidFolder))
+        .transpose()
 }
 
 pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {

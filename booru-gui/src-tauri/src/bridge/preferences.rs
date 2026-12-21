@@ -1,0 +1,435 @@
+use super::{Session, dto::*};
+use booru_core::{RatingSelection, SiteId};
+use booru_storage::{
+    AppPaths, DownloadPreferences, GuiPreferences, HistoryPolicy, InterfaceScale, Language,
+    PreferenceError, PreferenceSnapshot, Startup, Theme,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const SITES: [&str; 3] = ["yande.re", "danbooru", "gelbooru"];
+
+#[derive(Debug, Serialize)]
+pub(in crate::bridge) struct SitePolicy {
+    effective: Ratings,
+    inherits: bool,
+    supported: Ratings,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::bridge) struct Preferences {
+    revision: String,
+    language: Language,
+    default_site: String,
+    startup: Startup,
+    theme: Theme,
+    interface_scale: InterfaceScale,
+    color_transitions: bool,
+    history: HistoryPolicy,
+    history_unavailable: bool,
+    welcome_completed: bool,
+    download_folder: Option<String>,
+    active_site: Option<String>,
+    sites: BTreeMap<&'static str, SitePolicy>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(in crate::bridge) enum PreferenceEdit {
+    DefaultSite {
+        site: String,
+    },
+    Startup {
+        mode: Startup,
+    },
+    Theme {
+        theme: Theme,
+    },
+    InterfaceScale {
+        scale: InterfaceScale,
+    },
+    ColorTransitions {
+        enabled: bool,
+    },
+    History {
+        policy: HistoryPolicy,
+        confirm_prune: bool,
+    },
+    Ratings {
+        site: String,
+        ratings: Ratings,
+    },
+    DownloadFolder {
+        folder_token: String,
+    },
+    ResetAppearance,
+    Welcome {
+        site: String,
+        theme: Option<Theme>,
+        interface_scale: Option<InterfaceScale>,
+        history: Option<HistoryPolicy>,
+        #[serde(default)]
+        confirm_prune: bool,
+        ratings: Option<Ratings>,
+        folder_token: Option<String>,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct HistoryState {
+    pub(super) store: Option<booru_storage::History>,
+    pub(super) blocked: bool,
+}
+
+pub(super) fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs() as i64)
+}
+
+fn site_id(site: &str) -> Result<SiteId> {
+    if !SITES.contains(&site) {
+        return Err(Error::UnknownSite);
+    }
+    SiteId::new(site).map_err(|_| Error::UnknownSite)
+}
+
+fn rating_edit(prefs: &mut GuiPreferences, site: &SiteId, ratings: Ratings) -> Result<()> {
+    let choice = match RatingSelection::try_from(ratings)? {
+        RatingSelection::Default => None,
+        RatingSelection::Explicit(set) => {
+            if set
+                .iter()
+                .any(|r| !super::supported(site.as_str()).contains(r))
+            {
+                return Err(Error::InvalidArguments);
+            }
+            Some(set)
+        }
+    };
+    prefs.set_ratings(site, choice);
+    Ok(())
+}
+
+pub(super) fn history_prunes(previous: HistoryPolicy, next: HistoryPolicy) -> bool {
+    use HistoryPolicy::*;
+    let retention = |policy| match policy {
+        Never => 0,
+        Session => 1,
+        Days7 => 7,
+        Days30 => 30,
+        Days90 => 90,
+        Forever => u32::MAX,
+    };
+    retention(next) < retention(previous)
+}
+
+impl Session {
+    fn preference_view(&self, snapshot: &PreferenceSnapshot) -> Preferences {
+        let p = &snapshot.preferences;
+        Preferences {
+            revision: snapshot.revision.to_string(),
+            language: p.language,
+            default_site: p.default_site.as_str().into(),
+            startup: p.startup,
+            theme: p.theme,
+            interface_scale: p.interface_scale,
+            color_transitions: p.color_transitions,
+            history: p.history,
+            history_unavailable: self.history.blocked,
+            welcome_completed: p.welcome_completed,
+            download_folder: p
+                .downloads
+                .directory()
+                .unwrap_or(&self.default_folder)
+                .to_str()
+                .map(str::to_owned),
+            active_site: self.tab.site.as_ref().map(|s| s.as_str().into()),
+            sites: SITES
+                .into_iter()
+                .map(|name| {
+                    let site = site_id(name).unwrap();
+                    let supported = super::supported(name);
+                    let effective = snapshot.ratings(&site, supported);
+                    let supported = RatingSelection::Explicit(supported.iter().copied().collect());
+                    (
+                        name,
+                        SitePolicy {
+                            effective: (&effective).into(),
+                            inherits: !snapshot.has_ratings_override(&site),
+                            supported: (&supported).into(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn preferences_reply(&self) -> Reply {
+        Reply::Preferences {
+            preferences: self.preference_view(&self.preferences.snapshot()),
+        }
+    }
+
+    pub(super) fn broadcast_preferences(&self) {
+        let snapshot = self.preferences.snapshot();
+        if let Some(main) = &self.events {
+            let _ = main.send(Event::Preferences {
+                preferences: self.preference_view(&snapshot),
+            });
+        }
+        self.windows.send_settings(Event::Preferences {
+            preferences: self.preference_view(&snapshot),
+        });
+    }
+
+    pub(super) fn select_preference_folder(
+        &mut self,
+        owner: &str,
+        path: Option<PathBuf>,
+    ) -> Result<Reply> {
+        let Some(path) = path else {
+            return Ok(Reply::PreferenceFolder { choice: None });
+        };
+        let display = path
+            .to_str()
+            .filter(|_| path.is_absolute())
+            .ok_or(Error::InvalidFolder)?
+            .to_owned();
+        let token = self
+            .preference_folder_serial
+            .checked_add(1)
+            .ok_or(Error::Unavailable)?;
+        self.preference_folder_serial = token;
+        let token = token.to_string();
+        self.preference_folders
+            .insert(owner.to_owned(), (token.clone(), path));
+        Ok(Reply::PreferenceFolder {
+            choice: Some(FolderChoice {
+                token,
+                path: display,
+            }),
+        })
+    }
+
+    fn set_preference_folder(
+        &self,
+        prefs: &mut GuiPreferences,
+        owner: &str,
+        token: &str,
+    ) -> Result<()> {
+        let (_, path) = self
+            .preference_folders
+            .get(owner)
+            .filter(|(candidate, _)| candidate == token)
+            .ok_or(Error::Stale)?;
+        prefs.downloads = DownloadPreferences::new(
+            Some(path.clone()),
+            prefs.downloads.quality(),
+            prefs.downloads.folders().to_vec(),
+            prefs.downloads.filename().into(),
+        )
+        .map_err(|_| Error::InvalidFolder)?;
+        Ok(())
+    }
+
+    pub(super) fn preference_edit(
+        &mut self,
+        owner: &str,
+        is_main: bool,
+        revision: &str,
+        edit: PreferenceEdit,
+    ) -> Result<Reply> {
+        let before = self.preferences.snapshot();
+        if before.revision.to_string() != revision {
+            return Err(Error::Stale);
+        }
+        if (is_main
+            && (!matches!(edit, PreferenceEdit::Welcome { .. })
+                || before.preferences.welcome_completed))
+            || (!is_main && !before.preferences.welcome_completed)
+        {
+            return Err(Error::AccessDenied);
+        }
+        let mut next = before.preferences.clone();
+        let mut ratings_site = None;
+        let mut used_folder = false;
+        let mut confirm_prune = false;
+        match edit {
+            PreferenceEdit::DefaultSite { site } => next.default_site = site_id(&site)?,
+            PreferenceEdit::Startup { mode } => {
+                if !matches!(mode, Startup::FreshFeed | Startup::Empty) {
+                    return Err(Error::InvalidArguments);
+                }
+                next.startup = mode;
+            }
+            PreferenceEdit::Theme { theme } => next.theme = theme,
+            PreferenceEdit::InterfaceScale { scale } => next.interface_scale = scale,
+            PreferenceEdit::ColorTransitions { enabled } => next.color_transitions = enabled,
+            PreferenceEdit::History {
+                policy,
+                confirm_prune: confirm,
+            } => {
+                next.history = policy;
+                confirm_prune = confirm;
+            }
+            PreferenceEdit::Ratings { site, ratings } => {
+                let site = site_id(&site)?;
+                rating_edit(&mut next, &site, ratings)?;
+                ratings_site = Some(site);
+            }
+            PreferenceEdit::DownloadFolder { folder_token } => {
+                self.set_preference_folder(&mut next, owner, &folder_token)?;
+                used_folder = true;
+            }
+            PreferenceEdit::ResetAppearance => {
+                let defaults = GuiPreferences::default();
+                next.theme = defaults.theme;
+                next.interface_scale = defaults.interface_scale;
+                next.color_transitions = defaults.color_transitions;
+            }
+            PreferenceEdit::Welcome {
+                site,
+                theme,
+                interface_scale,
+                history,
+                confirm_prune: confirm,
+                ratings,
+                folder_token,
+            } => {
+                let site = site_id(&site)?;
+                next.default_site = site.clone();
+                next.theme = theme.unwrap_or(next.theme);
+                next.interface_scale = interface_scale.unwrap_or(next.interface_scale);
+                next.history = history.unwrap_or(next.history);
+                confirm_prune = confirm;
+                if let Some(ratings) = ratings {
+                    rating_edit(&mut next, &site, ratings)?;
+                    ratings_site = Some(site);
+                }
+                if let Some(token) = folder_token {
+                    self.set_preference_folder(&mut next, owner, &token)?;
+                    used_folder = true;
+                }
+                next.welcome_completed = true;
+            }
+        }
+        if history_prunes(before.preferences.history, next.history) && !confirm_prune {
+            return Err(Error::InvalidArguments);
+        }
+        let snapshot = match self.preferences.apply(before.revision, |p| *p = next) {
+            Ok(snapshot) => snapshot,
+            Err(PreferenceError::Conflict) => {
+                self.reload_preferences(&before)?;
+                return Err(Error::Stale);
+            }
+            Err(_) => return Err(Error::Unavailable),
+        };
+        if used_folder {
+            self.preference_folders.remove(owner);
+        }
+        if let Some(site) = ratings_site {
+            self.apply_ratings(
+                &site,
+                snapshot.ratings(&site, super::supported(site.as_str())),
+                snapshot.uses_default_ratings(&site),
+                true,
+            );
+        }
+        self.apply_local_preferences(&before, &snapshot)?;
+        self.broadcast_preferences();
+        Ok(self.preferences_reply())
+    }
+
+    pub(super) fn reload_preferences(&mut self, before: &PreferenceSnapshot) -> Result<()> {
+        let fresh = self.preferences.refresh().map_err(|_| Error::Unavailable)?;
+        if fresh.revision != before.revision {
+            for name in SITES {
+                let site = site_id(name)?;
+                let supported = super::supported(name);
+                let ratings = fresh.ratings(&site, supported);
+                let default = fresh.uses_default_ratings(&site);
+                if ratings != before.ratings(&site, supported)
+                    || default != before.uses_default_ratings(&site)
+                {
+                    self.apply_ratings(&site, ratings, default, true);
+                }
+            }
+            self.apply_local_preferences(before, &fresh)?;
+            self.broadcast_preferences();
+        }
+        Ok(())
+    }
+
+    fn apply_local_preferences(
+        &mut self,
+        before: &PreferenceSnapshot,
+        after: &PreferenceSnapshot,
+    ) -> Result<()> {
+        if before.preferences.downloads != after.preferences.downloads
+            && self.temporary_folder.is_none()
+        {
+            self.set_folder(None)?;
+        }
+        if before.preferences.history != after.preferences.history || self.history.blocked {
+            let _ = self.reset_history(after.preferences.history);
+        }
+        Ok(())
+    }
+
+    fn reset_history(&mut self, policy: HistoryPolicy) -> Result<()> {
+        self.history.store = None;
+        let result = booru_storage::History::open(&self.paths, policy, now());
+        self.history.blocked = result.is_err();
+        self.history.store = Some(result.map_err(|_| Error::Unavailable)?);
+        Ok(())
+    }
+
+    pub(super) fn clear_history(&mut self) -> Result<Reply> {
+        if self.history.store.is_none() {
+            self.reset_history(self.preferences.snapshot().preferences.history)?;
+        }
+        self.history
+            .store
+            .as_mut()
+            .unwrap()
+            .clear()
+            .map_err(|_| Error::Unavailable)?;
+        self.history.blocked = false;
+        self.broadcast_preferences();
+        Ok(Reply::Done)
+    }
+
+    pub(super) fn record_search(&mut self) {
+        let policy = self.preferences.snapshot().preferences.history;
+        if self.history.blocked || policy == HistoryPolicy::Never {
+            return;
+        }
+        if self.history.store.is_none() && self.reset_history(policy).is_err() {
+            return;
+        }
+        if let (Some(store), Some(id)) = (&mut self.history.store, self.tab.id) {
+            self.history.blocked = store.record_search(&self.facade, id, now()).is_err();
+        }
+    }
+
+    pub(super) fn request_site_change(&self, site: &str) -> Result<Reply> {
+        let site = site_id(site)?;
+        let main = self.events.as_ref().ok_or(Error::Stale)?;
+        main.send(Event::SwitchSite {
+            site: site.as_str().into(),
+        })
+        .map_err(|_| Error::Stale)?;
+        Ok(Reply::Done)
+    }
+
+    pub(super) fn open_history_on_start(&mut self, paths: &AppPaths) {
+        if paths.history_file().exists() {
+            let _ = self.reset_history(self.preferences.snapshot().preferences.history);
+        }
+    }
+}

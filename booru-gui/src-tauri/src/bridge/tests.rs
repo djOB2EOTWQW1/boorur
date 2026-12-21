@@ -589,10 +589,7 @@ async fn gelbooru_offline_uses_general_and_rejects_malformed_credentials() {
     let result = client
         .call(json!({"op":"save_gelbooru","user_id":"bad","api_key":"dummy"}))
         .await;
-    assert!(matches!(
-        result,
-        Err(Error::InvalidCredentials | Error::Unavailable)
-    ));
+    assert!(matches!(result, Err(Error::AccessDenied)));
     let opened = client
         .call(json!({"op":"open","site":"gelbooru"}))
         .await
@@ -847,4 +844,214 @@ async fn stale_account_provider_cannot_be_installed_after_replacement() {
             Ok(())
         })
         .unwrap();
+}
+
+#[tokio::test]
+async fn welcome_and_settings_share_a_revision_and_enforce_roles() {
+    let mut c = Client::new();
+    let (send, mut updates) = mpsc::unbounded_channel::<Value>();
+    let events = Channel::new(move |message| {
+        let InvokeResponseBody::Json(body) = message else {
+            panic!("binary event")
+        };
+        let _ = send.send(serde_json::from_str(&body).unwrap());
+        Ok(())
+    });
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| s.attach("settings", events))
+        .unwrap();
+    let viewer = c
+        .bridge
+        .with_client(&c.scope(), |s| s.attach("viewer", Channel::new(|_| Ok(()))))
+        .unwrap();
+    let read = json!({"op":"preferences"});
+    let first = c.call(read.clone()).await.unwrap();
+    assert_eq!(first["preferences"]["welcome_completed"], false);
+    assert_eq!(first["preferences"]["interface_scale"], 100);
+    let edit = json!({"op":"edit_preferences","revision":first["preferences"]["revision"],
+        "edit":{"kind":"welcome","site":"danbooru","theme":"B1","interface_scale":125,"ratings":[]}});
+    assert!(matches!(
+        c.bridge.aux(
+            "viewer",
+            &viewer,
+            serde_json::from_value(read.clone()).unwrap()
+        ),
+        Err(Error::AccessDenied)
+    ));
+    let saved = c.call(edit.clone()).await.unwrap();
+    assert_eq!(saved["preferences"]["default_site"], "danbooru");
+    assert_eq!(saved["preferences"]["welcome_completed"], true);
+    assert_eq!(
+        saved["preferences"]["sites"]["danbooru"]["effective"],
+        json!([])
+    );
+    assert!(matches!(c.call(edit).await, Err(Error::Stale)));
+    assert_eq!(
+        c.event(|v| v["kind"] == "preferences").await["preferences"],
+        saved["preferences"]
+    );
+    let update = updates.recv().await.unwrap();
+    assert_eq!(update["preferences"], saved["preferences"]);
+    let settings_copy = c
+        .bridge
+        .aux("settings", &settings, serde_json::from_value(read).unwrap())
+        .unwrap();
+    assert_eq!(serde_json::to_value(settings_copy).unwrap(), saved);
+}
+
+#[tokio::test]
+async fn preference_folder_is_a_single_use_native_choice_and_survives_cancel() {
+    let c = Client::new();
+    let dir = tempfile::tempdir().unwrap();
+    let choice = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.new_preference_folder(&c.id, Some(dir.path().into()))
+        })
+        .unwrap();
+    let token = serde_json::to_value(choice).unwrap()["choice"]["token"].clone();
+    c.bridge
+        .with_client(&c.scope(), |s| s.new_preference_folder(&c.id, None))
+        .unwrap();
+    let fabricated = c
+        .call(json!({"op":"edit_preferences","revision":"0","edit":{
+            "kind":"welcome", "site":"yande.re", "path":dir.path()
+        }}))
+        .await;
+    assert!(matches!(fabricated, Err(Error::InvalidArguments)));
+    let saved = c
+        .call(json!({"op":"edit_preferences","revision":"0","edit":{
+            "kind":"welcome", "site":"yande.re", "folder_token":token
+        }}))
+        .await
+        .unwrap();
+    assert_eq!(saved["preferences"]["download_folder"], json!(dir.path()));
+    assert_eq!(
+        c.call(json!({"op":"folder"})).await.unwrap()["path"],
+        json!(dir.path())
+    );
+
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let reused: Command =
+        serde_json::from_value(json!({"op":"edit_preferences","revision":"1","edit":{
+            "kind":"download_folder", "folder_token":token
+        }}))
+        .unwrap();
+    assert!(matches!(
+        c.bridge.aux("settings", &settings, reused),
+        Err(Error::Stale)
+    ));
+}
+
+#[cfg(feature = "bridge-offline")]
+#[tokio::test]
+async fn verified_settings_account_revokes_main_context_without_echoing_credentials() {
+    let mut c = Client::new();
+    let mut account_events = Vec::new();
+    c.call(json!({"op":"open","site":"gelbooru"}))
+        .await
+        .unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let original = c.scope();
+    assert!(matches!(
+        c.bridge
+            .save_gelbooru(&settings, "8".into(), "rejected".into())
+            .await,
+        Err(Error::InvalidCredentials)
+    ));
+    assert_eq!(c.scope(), original);
+    let response = c
+        .bridge
+        .save_gelbooru(&settings, "8".into(), "offlinefixture".into())
+        .await
+        .unwrap();
+    assert!(serde_json::to_value(response).unwrap().is_null());
+    assert_ne!(c.scope(), original);
+    account_events.push(c.event(|e| e["kind"] == "invalidated").await);
+    account_events.push(c.event(|e| e["kind"] == "account_saved").await);
+    assert!(
+        !serde_json::to_string(&account_events)
+            .unwrap()
+            .contains("offlinefixture")
+    );
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            s.detach("settings");
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        c.bridge
+            .save_gelbooru(&settings, "8".into(), "offlinefixture".into())
+            .await,
+        Err(Error::Stale)
+    ));
+}
+
+#[tokio::test]
+async fn records_only_confirmed_normal_searches_and_preserves_favorite_tags_on_clear() {
+    let c = Client::new();
+    let root = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            Ok(s.offline_root.as_ref().unwrap().path().to_path_buf())
+        })
+        .unwrap();
+    let paths =
+        booru_storage::AppPaths::new(root.join("config"), root.join("data"), root.join("cache"));
+    c.call(json!({"op":"edit_preferences","revision":"0","edit":{
+        "kind":"welcome", "site":"danbooru", "history":"forever"
+    }}))
+    .await
+    .unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let context = c.open().await;
+    for (revision, tag, record) in [(1, "sky", true), (2, "replay", false)] {
+        c.call(
+            json!({"op":"search","context":context,"revision":revision,"tags":[tag],
+            "record_history":record,"page":1,"size":50}),
+        )
+        .await
+        .unwrap();
+    }
+    c.call(json!({"op":"new_tab","private":true}))
+        .await
+        .unwrap();
+    let private = c.open().await;
+    c.call(
+        json!({"op":"search","context":private,"revision":1,"tags":["private"],
+        "record_history":true,"page":1,"size":50}),
+    )
+    .await
+    .unwrap();
+
+    let mut history =
+        booru_storage::History::open(&paths, booru_storage::HistoryPolicy::Forever, 0).unwrap();
+    let recent = history.recent(0).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].tags[0].as_str(), "sky");
+    let site = booru_core::SiteId::new("danbooru").unwrap();
+    let favorite = booru_core::Tag::new("sky").unwrap();
+    history.favorite(&site, &favorite, true).unwrap();
+    c.bridge
+        .aux("settings", &settings, Command::ClearHistory)
+        .unwrap();
+    assert!(history.recent(0).unwrap().is_empty());
+    assert_eq!(history.favorites(&site).unwrap(), vec![favorite]);
 }

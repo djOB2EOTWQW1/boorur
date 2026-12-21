@@ -135,7 +135,9 @@ pub fn open(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         track_position,
     });
     #[cfg(feature = "bridge-offline")]
-    if let Ok(mode) = std::env::var("BOORU_BRIDGE_WINDOWS") {
+    if let Ok(mode) =
+        std::env::var("BOORU_SETTINGS_REPORT").or_else(|_| std::env::var("BOORU_BRIDGE_WINDOWS"))
+    {
         let (width, height) = match mode.as_str() {
             "small" => (800., 500.),
             "large" => (2560., 1440.),
@@ -159,6 +161,46 @@ pub fn open(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(not(any(feature = "packaging-spike", feature = "gui-bench")))]
+pub fn open_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("settings") {
+        window.unminimize()?;
+        window.show()?;
+        return window.set_focus();
+    }
+    let work = app
+        .get_webview_window("main")
+        .and_then(|main| main.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let mut bounds = Geometry {
+        width: 1000,
+        height: 700,
+        position: None,
+        maximized: false,
+    };
+    if let Some(monitor) = &work {
+        bounds.fit(&[WorkArea::from(monitor)]);
+    }
+    #[cfg(feature = "bridge-offline")]
+    if std::env::var("BOORU_SETTINGS_REPORT").as_deref() == Ok("compact") {
+        bounds.width = 800;
+        bounds.height = 500;
+    }
+    let builder =
+        WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("index.html".into()))
+            .title("Settings — boorur")
+            .inner_size(bounds.width.into(), bounds.height.into())
+            .min_inner_size(800., 500.)
+            .disable_drag_drop_handler();
+    #[cfg(feature = "bridge-offline")]
+    let builder = if std::env::var_os("BOORU_SETTINGS_REPORT").is_some() {
+        builder.on_document_title_changed(report)
+    } else {
+        builder
+    };
+    builder.build().map(|_| ())
 }
 
 pub fn record(window: &Window, event: &WindowEvent) {

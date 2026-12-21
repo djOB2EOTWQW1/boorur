@@ -1,3 +1,6 @@
+#[path = "preferences.rs"]
+pub(super) mod preferences;
+
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -100,6 +103,7 @@ fn subscribe<T: Send + Sync + Clone + 'static>(
 
 #[derive(Default)]
 struct Tab {
+    site: Option<booru_core::SiteId>,
     id: Option<SessionId>,
     source: Option<Arc<dyn Provider>>,
     private: bool,
@@ -136,6 +140,11 @@ pub struct Session {
     windows: super::windows::Windows,
     epoch: u64,
     preferences: PreferenceStore,
+    paths: AppPaths,
+    history: preferences::HistoryState,
+    preference_folders: HashMap<String, (String, PathBuf)>,
+    preference_folder_serial: u64,
+    temporary_folder: Option<PathBuf>,
     rules: RuleStore,
     account: u64,
     facade: AppFacade,
@@ -169,7 +178,7 @@ impl Session {
         let ratings = booru_storage::AppConfig::load(paths)
             .map_err(|_| Error::Unavailable)?
             .ratings;
-        Ok(Self {
+        let mut session = Self {
             active: 0,
             parked: HashMap::new(),
             snapshots: booru_storage::SessionState::new(paths),
@@ -181,6 +190,11 @@ impl Session {
             epoch: 0,
             account: 1,
             preferences,
+            paths: paths.clone(),
+            history: Default::default(),
+            preference_folders: Default::default(),
+            preference_folder_serial: 0,
+            temporary_folder: None,
             rules: RuleStore::open(paths).map_err(|_| Error::Unavailable)?,
             facade,
             provider,
@@ -197,7 +211,10 @@ impl Session {
             jobs,
             #[cfg(any(test, feature = "bridge-offline"))]
             offline_root: None,
-        })
+        };
+        session.set_folder(None)?;
+        session.open_history_on_start(paths);
+        Ok(session)
     }
 
     pub fn connect(&mut self, events: Channel<Event>) -> String {
@@ -205,6 +222,7 @@ impl Session {
         if let Some(old) = self.events.take() {
             let _ = old.send(Event::Disconnected);
         }
+        self.preference_folders.remove(&self.client.to_string());
         self.client += 1;
         self.confirming = false;
         self.queue = Some(subscribe(self.jobs.clone(), events.clone(), |jobs| {
@@ -234,10 +252,16 @@ impl Session {
         if label == "main" {
             Ok(self.connect(events))
         } else {
+            if let Some(owner) = self.windows.owner(label) {
+                self.preference_folders.remove(owner);
+            }
             self.windows.attach(label, events)
         }
     }
     pub fn detach(&mut self, label: &str) {
+        if let Some(owner) = self.windows.owner(label) {
+            self.preference_folders.remove(owner);
+        }
         self.windows.detach(label)
     }
     pub fn aux(&mut self, label: &str, client: &str, cmd: Command) -> Result<Reply> {
@@ -255,6 +279,12 @@ impl Session {
                     post: (&post.post().id).into(),
                 })
             }
+            ("settings", Command::Preferences) => Ok(self.preferences_reply()),
+            ("settings", Command::EditPreferences { revision, edit }) => {
+                self.preference_edit(client, false, &revision, edit)
+            }
+            ("settings", Command::ClearHistory) => self.clear_history(),
+            ("settings", Command::SwitchSite { site }) => self.request_site_change(&site),
             ("settings", Command::Policy { site }) => self.policy(&site, None),
             (
                 "settings",
@@ -281,12 +311,21 @@ impl Session {
                 RatingSelection::Default => None,
                 RatingSelection::Explicit(set) => Some(set),
             };
-            let snapshot = self
+            let before = self.preferences.snapshot();
+            let snapshot = match self
                 .preferences
                 .apply(expected, |p| p.set_ratings(&site, selected))
-                .map_err(|_| Error::Unavailable)?;
+            {
+                Ok(snapshot) => snapshot,
+                Err(booru_storage::PreferenceError::Conflict) => {
+                    self.reload_preferences(&before)?;
+                    return Err(Error::Stale);
+                }
+                Err(_) => return Err(Error::Unavailable),
+            };
             let ratings = snapshot.ratings(&site, supported(name));
             self.apply_ratings(&site, ratings, snapshot.uses_default_ratings(&site), true);
+            self.broadcast_preferences();
             snapshot
         } else {
             self.preferences.snapshot()
@@ -322,18 +361,18 @@ impl Session {
             tab.ratings = ratings.clone();
         }
         if active && notify {
-            self.notify_reset();
+            self.notify_reset(true);
         }
     }
-    fn notify_reset(&self) {
+    fn notify_reset(&self, refresh: bool) {
         if let Some(channel) = &self.events {
             let _ = channel.send(Event::Invalidated {
                 context: self.tab.context.to_string(),
                 ratings: self.display_ratings(),
+                refresh,
             });
         }
     }
-    #[cfg(not(feature = "bridge-offline"))]
     pub fn account_changed(&mut self) -> Reply {
         let site = booru_core::SiteId::new("gelbooru").unwrap();
         self.facade
@@ -345,16 +384,30 @@ impl Session {
                 self.facade.close_session(id);
             }
             *tab = Tab {
+                site: tab.site.clone(),
                 private: tab.private,
                 ..Default::default()
             };
         }
         if matches(&self.tab) {
             self.reset();
-            self.notify_reset();
+            self.tab.site = Some(site);
+            self.notify_reset(false);
+        }
+        if let Some(main) = &self.events {
+            let _ = main.send(Event::AccountSaved);
         }
         self.context()
     }
+
+    pub fn check_settings(&mut self, client: &str) -> Result<()> {
+        self.windows.check("settings", client)
+    }
+
+    pub fn new_preference_folder(&mut self, owner: &str, choice: Option<PathBuf>) -> Result<Reply> {
+        self.select_preference_folder(owner, choice)
+    }
+
     fn switch(&mut self, key: u64, tab: Tab) -> Result<Reply> {
         self.retire();
         if let Some(id) = self.tab.id {
@@ -520,6 +573,11 @@ impl Session {
         self.site()?.start_search(tags, true);
         self.request(revision)
     }
+
+    pub fn record_confirmed_search(&mut self) {
+        self.record_search();
+    }
+
     fn request(
         &mut self,
         revision: u32,
@@ -698,18 +756,19 @@ impl Session {
     }
 
     pub fn set_folder(&mut self, chosen: Option<PathBuf>) -> Result<Reply> {
-        let (folder, store) = match chosen {
+        let snapshot = self.preferences.snapshot();
+        let fallback = snapshot.preferences.downloads.directory();
+        let (folder, store) = match chosen.as_deref().or(fallback) {
             Some(path) => {
                 if !path.is_absolute() || path.to_str().is_none() {
                     return Err(Error::InvalidFolder);
                 }
-                let store = self
-                    .default_store
-                    .with_files(FileStore::in_directory(&path));
-                (path, Arc::new(store))
+                let store = self.default_store.with_files(FileStore::in_directory(path));
+                (path.to_path_buf(), Arc::new(store))
             }
             None => (self.default_folder.clone(), self.default_store.clone()),
         };
+        self.temporary_folder = chosen;
         self.folder = folder;
         self.facade.set_download_store(store);
         Ok(self.folder())
@@ -758,13 +817,23 @@ impl Session {
             .preferences
             .snapshot()
             .ratings(site, supported(site.as_str()));
+        self.tab.site = Some(site.clone());
         self.tab.source = Some(provider);
         self.activate(std::num::NonZeroU32::new(50).unwrap())?;
+        self.broadcast_preferences();
         Ok(self.context())
     }
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
+            Command::Preferences => Ok(self.preferences_reply()),
+            Command::EditPreferences { revision, edit } => {
+                self.preference_edit(&self.client.to_string(), true, &revision, edit)
+            }
+            Command::PickPreferenceFolder
+            | Command::ClearHistory
+            | Command::OpenSettings
+            | Command::SwitchSite { .. } => Err(Error::AccessDenied),
             Command::View => Err(Error::AccessDenied),
             Command::GrantView { selection } => {
                 if self.tab.focus.as_ref() != Some(&selection) {

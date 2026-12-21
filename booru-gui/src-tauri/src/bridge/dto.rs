@@ -1,4 +1,5 @@
 //! Wire values contain no provider URLs. Decimal strings preserve u64 values in JS.
+use super::session::preferences::{PreferenceEdit, Preferences};
 use booru_core::{
     AutocompleteState, DownloadError, DownloadJob, DownloadState, PostId, ProviderError, Rating,
     RatingSelection, RetryError, SavedFile, SkipReason, SkippedPost, visibility::VisiblePost,
@@ -9,6 +10,17 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Preferences,
+    EditPreferences {
+        revision: String,
+        edit: PreferenceEdit,
+    },
+    PickPreferenceFolder,
+    ClearHistory,
+    OpenSettings,
+    SwitchSite {
+        site: String,
+    },
     GrantView {
         selection: String,
     },
@@ -55,6 +67,8 @@ pub enum Command {
         context: String,
         revision: u32,
         tags: Vec<String>,
+        #[serde(default)]
+        record_history: bool,
         page: NonZeroU32,
         size: NonZeroU32,
     },
@@ -92,6 +106,12 @@ pub enum Command {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Preferences {
+        preferences: Preferences,
+    },
+    PreferenceFolder {
+        choice: Option<FolderChoice>,
+    },
     View {
         post: Id,
         grant: String,
@@ -139,9 +159,22 @@ pub enum Reply {
     Done,
 }
 
+#[derive(Debug, Serialize)]
+pub struct FolderChoice {
+    pub token: String,
+    pub path: String,
+}
+
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    Preferences {
+        preferences: Preferences,
+    },
+    SwitchSite {
+        site: String,
+    },
+    AccountSaved,
     Revoked {
         grant: String,
     },
@@ -149,6 +182,8 @@ pub enum Event {
     Invalidated {
         context: String,
         ratings: Ratings,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
     },
     Sample {
         context: String,

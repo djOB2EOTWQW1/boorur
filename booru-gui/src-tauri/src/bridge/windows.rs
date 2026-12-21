@@ -18,6 +18,19 @@ impl Windows {
             _ => Err(Error::AccessDenied),
         }
     }
+    pub fn owner(&mut self, label: &str) -> Option<&str> {
+        self.slot(label)
+            .ok()?
+            .as_ref()
+            .map(|(owner, _)| owner.as_str())
+    }
+
+    pub fn send_settings(&self, event: Event) {
+        if let Some((_, channel)) = &self.settings {
+            let _ = channel.send(event);
+        }
+    }
+
     pub fn attach(&mut self, label: &str, events: Channel<Event>) -> Result<String> {
         self.serial += 1;
         let id = format!("{label}-{}", self.serial);
