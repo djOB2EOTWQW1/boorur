@@ -669,3 +669,25 @@ async fn confirmed_private_preview_survives_blacklist_and_cache_clear() {
         GIF
     );
 }
+
+#[tokio::test]
+async fn active_index_skips_private_and_closed_budget_drops_large_feed() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let state = SessionState::new(&paths);
+    let mut a = app(&paths, &Media::new());
+    let (one, _) = loaded(&mut a, false).await;
+    let (private, _) = loaded(&mut a, true).await;
+    let (two, _) = loaded(&mut a, false).await;
+    state
+        .save_active(&a, &[one, private, two], RestoreSession, Some(two))
+        .unwrap();
+    let (ids, active) = state
+        .restore_active(&mut a, RestoreSession, |_| Some(RatingSelection::Default))
+        .unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(active, Some(ids[1]));
+    assert!(state.close_bounded(&mut a, one, 10, 1).unwrap());
+    let back = a.reopen_closed().unwrap();
+    assert_eq!(a.tab_phase(back), Some(TabPhase::Draft));
+}

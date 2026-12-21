@@ -13,6 +13,8 @@ use std::{
 const VERSION: u32 = 1;
 #[derive(Serialize, Deserialize)]
 struct Document {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active: Option<usize>,
     version: u32,
     tabs: Vec<serde_json::Value>,
 }
@@ -158,10 +160,14 @@ fn ratings(r: &RatingSelection) -> Option<Vec<String>> {
 }
 
 struct TempFeed {
+    bytes: u64,
     site: SiteId,
     file: Mutex<fs::File>,
 }
 impl SavedFeed for TempFeed {
+    fn stored_bytes(&self) -> u64 {
+        self.bytes
+    }
     fn read(&self) -> Option<FeedImage> {
         let mut file = self.file.lock().ok()?;
         file.rewind().ok()?;
@@ -188,6 +194,7 @@ impl SessionState {
             writer.flush()?;
             drop(writer);
             Ok(Arc::new(TempFeed {
+                bytes: file.metadata()?.len(),
                 site: draft.site,
                 file: Mutex::new(file),
             }))
@@ -195,10 +202,26 @@ impl SessionState {
     }
 
     pub fn save(&self, app: &AppFacade, order: &[SessionId], mode: Startup) -> io::Result<()> {
+        self.save_active(app, order, mode, None)
+    }
+    pub fn save_active(
+        &self,
+        app: &AppFacade,
+        order: &[SessionId],
+        mode: Startup,
+        current: Option<SessionId>,
+    ) -> io::Result<()> {
+        let mut active = None;
         let path = self.0.session_file();
         let mut tabs = Vec::new();
         if mode == Startup::RestoreSession {
-            for t in order.iter().filter_map(|&id| app.startup_tab(id)) {
+            for &id in order {
+                let Some(t) = app.startup_tab(id) else {
+                    continue;
+                };
+                if Some(id) == current {
+                    active = Some(tabs.len());
+                }
                 let d = t.draft;
                 tabs.push(serde_json::to_value(Draft {
                     site: d.site.as_str().into(),
@@ -222,6 +245,7 @@ impl SessionState {
         serde_json::to_writer(
             &mut file,
             &Document {
+                active,
                 version: VERSION,
                 tabs,
             },
@@ -239,11 +263,19 @@ impl SessionState {
         mode: Startup,
         resolve: impl Fn(&SiteId) -> Option<RatingSelection>,
     ) -> io::Result<Vec<SessionId>> {
+        self.restore_active(app, mode, resolve).map(|p| p.0)
+    }
+    pub fn restore_active(
+        &self,
+        app: &mut AppFacade,
+        mode: Startup,
+        resolve: impl Fn(&SiteId) -> Option<RatingSelection>,
+    ) -> io::Result<(Vec<SessionId>, Option<SessionId>)> {
         if mode != Startup::RestoreSession {
-            return Ok(vec![]);
+            return Ok((vec![], None));
         }
         let file = match fs::File::open(self.0.session_file()) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], None)),
             v => v?,
         };
         let doc: Document = serde_json::from_reader(io::BufReader::new(file))
@@ -251,10 +283,12 @@ impl SessionState {
         if doc.version != VERSION {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(doc
+        let mut active = None;
+        let ids = doc
             .tabs
             .into_iter()
-            .filter_map(|v| {
+            .enumerate()
+            .filter_map(|(i, v)| {
                 let d: Draft = serde_json::from_value(v).ok()?;
                 let site = SiteId::new(&d.site).ok()?;
                 let current = resolve(&site)?;
@@ -272,7 +306,7 @@ impl SessionState {
                         f.temporary = false;
                         f
                     });
-                Some(app.restore_tab(OrdinaryTab {
+                let id = app.restore_tab(OrdinaryTab {
                     draft: SessionDraft {
                         site,
                         query: SearchQuery {
@@ -281,9 +315,14 @@ impl SessionState {
                         },
                     },
                     feed,
-                }))
+                });
+                if Some(i) == doc.active {
+                    active = Some(id);
+                }
+                Some(id)
             })
-            .collect())
+            .collect();
+        Ok((ids, active))
     }
 }
 
@@ -293,6 +332,19 @@ impl SessionState {
             self.unload(app, id)?;
         }
         Ok(app.close_detached(id, limit))
+    }
+    /// Returns true if only the query fits.
+    pub fn close_bounded(
+        &self,
+        app: &mut AppFacade,
+        id: SessionId,
+        limit: usize,
+        budget: u64,
+    ) -> io::Result<bool> {
+        if !self.close(app, id, limit)? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(app.trim_closed(budget))
     }
     pub fn unload_others(&self, app: &mut AppFacade, keep: SessionId) -> io::Result<usize> {
         if app.privacy(keep).is_none() {

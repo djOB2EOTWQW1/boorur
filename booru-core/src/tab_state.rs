@@ -35,6 +35,9 @@ pub struct FeedImage {
 }
 
 pub trait SavedFeed: Send + Sync {
+    fn stored_bytes(&self) -> u64 {
+        0
+    }
     fn read(&self) -> Option<FeedImage>;
 }
 impl SavedFeed for FeedImage {
@@ -196,6 +199,22 @@ impl AppFacade {
         self.closed.push_front(self.tabs.remove(&id).unwrap());
         self.closed.truncate(limit);
         true
+    }
+    pub fn trim_closed(&mut self, budget: u64) -> bool {
+        let mut left = budget;
+        for (i, t) in self.closed.iter_mut().enumerate() {
+            let size = t.suspended.as_ref().map_or(0, |s| s.data.stored_bytes());
+            if size > left {
+                if i == 0 {
+                    t.suspended = None;
+                    return true;
+                }
+                self.closed.truncate(i);
+                break;
+            }
+            left -= size;
+        }
+        false
     }
     pub fn reopen_closed(&mut self) -> Option<SessionId> {
         let tab = self.closed.pop_front()?;
