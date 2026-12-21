@@ -18,6 +18,7 @@
     message,
     sample,
     close,
+    tagClick,
   }: {
     api: Client;
     post: SearchPost;
@@ -27,6 +28,7 @@
     message?: string;
     sample?: string | null;
     close: () => void;
+    tagClick: (tag: string, e: MouseEvent) => void;
   } = $props();
   const width = $derived(panelWidth(preferred, space));
   let start = 0;
@@ -75,7 +77,7 @@
   {#key post.selection}
     <PostImage {api} {post} {sample} {message} />
     <PostActions {api} {post} {jobs} />
-    <PostTags tags={post.tags} />
+    <PostTags {tagClick} tags={post.tags} />
   {/key}
 </div>
 

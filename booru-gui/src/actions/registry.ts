@@ -39,6 +39,7 @@ export const actions = [
   action('tags.dismiss', 'dismiss', 'tags', ['Escape'], { allowInInput: true }),
   action('tags.submit', 'submit', 'tags', ['Enter'], { allowInInput: true }),
   action('tags.openBackground', 'openTagBackground', 'tags', ['Ctrl+Click']),
+  action('tags.openNow', 'openTag', 'tags', ['Ctrl+Shift+Click']),
   action('panel.dismiss', 'closePanel', 'panel', ['Escape'], { allowInInput: true }),
   action('panel.widen', 'widenPanel', 'divider', ['ArrowLeft'], { repeat: true }),
   action('panel.narrow', 'narrowPanel', 'divider', ['ArrowRight'], { repeat: true }),

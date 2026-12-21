@@ -3,6 +3,20 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  newTab: 'New tab',
+  privateTab: 'Private tab',
+  ordinaryTab: 'New ordinary tab',
+  duplicateTab: 'Duplicate tab',
+  closeTab: 'Close tab',
+  reopenTab: 'Reopen closed tab',
+  unloadTab: 'Unload tab',
+  others: 'Unload other tabs',
+  tabs: 'Tabs',
+  findTab: 'Find a tab',
+  nextTab: 'Next recent tab',
+  largeTab: 'Only the query could be kept for this large tab.',
+  openTag: 'Open tag in new tab',
+  noClosed: 'No recently closed tabs.',
   idle: 'Unload inactive tabs after (minutes)',
   memory: 'Unload above (MiB)',
   saveFailed: 'Could not save your tabs. Check storage and try closing again.',

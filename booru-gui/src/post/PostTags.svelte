@@ -1,12 +1,15 @@
 <script lang="ts">
   import { labels } from '../text/downloads';
-  let { tags }: { tags: string[] } = $props();
+  let { tags, tagClick }: { tags: string[]; tagClick: (tag: string, e: MouseEvent) => void } =
+    $props();
 </script>
 
 <div class="post-tags">
   <strong>{labels.tags} · {tags.length}</strong>
   <ul>
-    {#each tags as tag}<li>{tag}</li>{:else}<li>{labels.missing}</li>{/each}
+    {#each tags as tag}<li><button onclick={(e) => tagClick(tag, e)}>{tag}</button></li>{:else}<li>
+        {labels.missing}
+      </li>{/each}
   </ul>
 </div>
 
@@ -29,7 +32,10 @@
     margin: 0;
     overflow: auto;
   }
-  li {
+  .post-tags li button {
+    min-height: 0;
+    border: 0;
+    font: inherit;
     background: var(--surface-active);
     padding: 3px 8px;
     border-radius: 4px;

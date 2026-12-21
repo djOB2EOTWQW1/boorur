@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Lock from '../tabs/Lock.svelte';
   import { tick } from 'svelte';
   import { resolveKey } from '../actions/keyboard';
   import type { Suggestions } from '../bridge/types';
@@ -8,12 +9,14 @@
   import { token, complete, splitTags } from './tags';
 
   let {
+    locked = false,
     value = $bindable(''),
     disabled,
     suggestions,
     suggest,
     submit,
   }: {
+    locked?: boolean;
     value?: string;
     disabled: boolean;
     suggestions?: Suggestions;
@@ -105,6 +108,7 @@
 <div class="field">
   <label for="query">{text.tags}</label>
   <div class="entry">
+    {#if locked}<span class="lock"><Lock /></span>{/if}
     <input
       id="query"
       type="text"
@@ -168,6 +172,17 @@
 </div>
 
 <style>
+  .lock {
+    position: absolute;
+    left: 0.55rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--accent);
+    display: flex;
+  }
+  .entry .lock + input[type='text'] {
+    padding-left: 2.1rem;
+  }
   .field {
     display: grid;
     gap: 8px;

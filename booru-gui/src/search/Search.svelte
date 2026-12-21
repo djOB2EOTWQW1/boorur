@@ -30,19 +30,172 @@
   }
   let { jobs, api, start, listen, downloadFolder }: Props = $props();
 
+  import TabBar from '../tabs/TabBar.svelte';
+  import { Navigation, type Operation } from '../tabs/model';
+  import { resolvePointer } from '../actions/pointer';
+  const navigation = new Navigation();
+  const drafts = new Map<string, string>();
   let entries = $state.raw<Entry[]>([]);
   let currentTab = $state('');
+  let gallery = $state<Gallery>();
+  let transitioning = $state(false);
+  let locked = $derived(entries.find((x) => x.key === currentTab)?.private ?? false);
+  let keys = $derived(entries.map((x) => x.key));
+  let popup = $state<{ key: string; x: number; y: number }>();
+  function context(e: MouseEvent, key: string) {
+    e.preventDefault();
+    popup = {
+      key,
+      x: Math.max(0, Math.min(e.clientX, innerWidth - 280)),
+      y: Math.min(e.clientY, innerHeight / 3),
+    };
+  }
+  function reorder(order: string[]) {
+    entries = order.map((key) => entries.find((x) => x.key === key)!);
+    return api.reorder(order);
+  }
+  function move(from: string, to: string) {
+    if (from === to || !keys.includes(from) || transitioning) return;
+    const order = keys.filter((x) => x !== from);
+    order.splice(keys.indexOf(to), 0, from);
+    void reorder(order).catch((e) => (settingsIssue = describe(e)));
+  }
+  function tagClick(tag: string, e: MouseEvent) {
+    const action = resolvePointer(e, 'tags');
+    if (action === 'tags.openBackground' || action === 'tags.openNow')
+      command('new', currentTab, [tag], action === 'tags.openBackground');
+    else if (!e.altKey && !e.ctrlKey && !e.metaKey)
+      input = [input.trim(), (e.shiftKey ? '-' : '') + tag].filter(Boolean).join(' ');
+  }
+  let chain = Promise.resolve();
+  function command(op: Operation, key?: string, query: string[] = [], background = false) {
+    popup = undefined;
+    menu = false;
+    chain = chain
+      .then(async () => {
+        if (disposed || !currentTab) return;
+        transitioning = true;
+        settingsIssue = '';
+        const source = key ?? currentTab;
+        const item = entries.find((x) => x.key === source);
+        if (!item) return;
+        drafts.set(currentTab, input);
+        await gallery?.remember().catch(() => {});
+        async function activate(target: string) {
+          if (target === currentTab) return;
+          present(await api.activate(target));
+        }
+        async function create(parent: Entry, site: Site, privateMode: boolean) {
+          const result = await api.draftTab(site, query, privateMode);
+          entries = result.entries;
+          const added = entries.at(-1)!.key;
+          await reorder(
+            navigation.child(
+              entries.map((x) => x.key),
+              parent.key,
+              added,
+            ),
+          );
+          if (!background) await activate(added);
+        }
+        async function unload(target: string) {
+          const tab = entries.find((x) => x.key === target);
+          if (!tab || tab.unloaded || tab.pending || target === currentTab) return;
+          try {
+            await api.unload(target);
+            dim(target);
+          } catch (e) {
+            if (!(e instanceof BridgeFailure && e.detail.code === 'stale')) throw e;
+          }
+        }
+        switch (op) {
+          case 'activate':
+            await activate(source);
+            break;
+          case 'next': {
+            const k = navigation.next(keys, currentTab);
+            if (k) await activate(k);
+            break;
+          }
+          case 'close':
+          case 'unload': {
+            if (source === currentTab) {
+              const target = navigation.successor(keys, source);
+              if (target) await activate(target);
+              else if (op === 'close') await create(item, site, item.private);
+              else return;
+            }
+            if (op === 'unload') await unload(source);
+            else {
+              const result = await api.dropTab(source);
+              if (result.truncated) settingsIssue = t('largeTab');
+              entries = entries.filter((x) => x.key !== source);
+              navigation.forget(source);
+              drafts.delete(source);
+            }
+            break;
+          }
+          case 'others':
+            await activate(source);
+            for (const k of keys) await unload(k);
+            break;
+          case 'duplicate': {
+            await activate(source);
+            const value = input;
+            const copy = await api.duplicateTab();
+            drafts.set(copy.tab, value);
+            present(copy);
+            await reorder(
+              navigation.child(
+                entries.map((x) => x.key),
+                source,
+                copy.tab,
+              ),
+            );
+            break;
+          }
+          case 'reopen':
+            try {
+              present(await api.reopenTab());
+            } catch (e) {
+              present(await api.resume());
+              if (e instanceof BridgeFailure && e.detail.code === 'stale')
+                settingsIssue = t('noClosed');
+              else throw e;
+            }
+            break;
+          default:
+            await create(
+              item,
+              op === 'new' || op === 'ordinary' || op === 'private' ? (item.site ?? site) : op,
+              op === 'private' || (op !== 'ordinary' && item.private),
+            );
+        }
+      })
+      .catch((e) => {
+        settingsIssue = describe(e);
+      })
+      .finally(() => (transitioning = false));
+  }
+  function dim(key: string) {
+    entries = entries.map((x) => (x.key === key ? { ...x, unloaded: true } : x));
+  }
   let input = $state('');
   let position = $state.raw<{ anchor: string | null; offset: number }>();
   function present(result: Resumed) {
     entries = result.entries;
+    operation++;
+    suggestionRequest++;
+    warming = undefined;
+    busy = false;
     currentTab = result.tab;
+    navigation.visit(currentTab);
     const item = entries.find((x) => x.key === currentTab)!;
     site = item.site ?? start.site;
     policy = result.ratings;
     opened = result.opened ? site : undefined;
     tags = item.tags;
-    input = tags.join(' ');
+    input = drafts.get(currentTab) ?? tags.join(' ');
     preferred = result.width ?? 380;
     selected = result.posts.find((p) => p.post.number === result.selected);
     position = { anchor: result.anchor, offset: result.offset };
@@ -152,6 +305,7 @@
     requestedFeed = true;
     choose();
     tags = query;
+    entries = entries.map((x) => (x.key === currentTab ? { ...x, site, tags: query } : x));
     messages = new Map();
     cacheWarning = false;
     void api.visible([]).catch(() => {});
@@ -165,6 +319,7 @@
     credentialsRequired = false;
     error = '';
     site = target;
+    entries = entries.map((x) => (x.key === currentTab ? { ...x, site } : x));
     retry = () => {
       void configure(target, run, history);
     };
@@ -267,8 +422,21 @@
         cacheWarning = event.cards.some((card) => card.cache_errors.length > 0);
       }
     });
+    const timer = setInterval(() => {
+      if (!transitioning && entries.length > 1)
+        void api
+          .sweep()
+          .then((r) => {
+            if (r.tab) dim(r.tab);
+          })
+          .catch((e) => {
+            if (!(e instanceof BridgeFailure && e.detail.code === 'stale'))
+              settingsIssue = describe(e);
+          });
+    }, 3000);
     void initialize().catch((e) => (settingsIssue = describe(e)));
     return () => {
+      clearInterval(timer);
       disposed = true;
       unlisten();
     };
@@ -290,6 +458,14 @@
 {/if}
 <main class="search" class:covered={downloads} inert={downloads}>
   <aside>
+    {#if entries.length > 1}<TabBar
+        {entries}
+        current={currentTab}
+        {context}
+        {command}
+        {move}
+      />{/if}
+    {#if popup}<button onclick={() => command('close', popup?.key)}>{t('closeTab')}</button>{/if}
     <h1>
       <img class="brand" src={logo} alt="" />
       {en.title}
@@ -314,6 +490,7 @@
     </div>
     {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
     <TagField
+      {locked}
       bind:value={input}
       disabled={busy || !!error}
       {suggestions}
@@ -361,6 +538,7 @@
       {:else if hasSearch && feed}
         {#key view.generation}
           <Gallery
+            bind:this={gallery}
             initialPosition={position}
             {preferred}
             {api}
@@ -379,6 +557,7 @@
     </section>
     {#if api && selected}
       <PostPanel
+        {tagClick}
         {api}
         post={selected}
         {jobs}
