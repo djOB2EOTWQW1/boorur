@@ -368,6 +368,10 @@ impl PreferenceSnapshot {
         })
     }
 
+    pub fn has_ratings_override(&self, site: &SiteId) -> bool {
+        self.preferences.ratings.contains_key(site.as_str())
+    }
+
     /// Preserve the inherited Default mode separately from an explicit site set.
     pub fn uses_default_ratings(&self, site: &SiteId) -> bool {
         self.inherited == RatingSelection::Default
@@ -457,6 +461,26 @@ impl PreferenceStore {
     /// Clone the value and drop the watch borrow before applying an edit.
     pub fn subscribe(&self) -> watch::Receiver<PreferenceSnapshot> {
         self.current.subscribe()
+    }
+
+    /// Reconcile both files after an external edit, keeping revisions monotonic.
+    pub fn refresh(&mut self) -> Result<PreferenceSnapshot, PreferenceError> {
+        let saved = read_gui(&self.paths)?;
+        let inherited = AppConfig::load(&self.paths)?.ratings;
+        let current = self.snapshot();
+        if saved == current.preferences && inherited == current.inherited {
+            return Ok(current);
+        }
+        let next = PreferenceSnapshot {
+            revision: current
+                .revision
+                .checked_add(1)
+                .ok_or(PreferenceError::RevisionExhausted)?,
+            preferences: saved,
+            inherited,
+        };
+        self.current.send_replace(next.clone());
+        Ok(next)
     }
 
     /// Apply a typed edit under exclusive access. Recheck both input files

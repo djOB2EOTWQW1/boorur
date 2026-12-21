@@ -531,3 +531,26 @@ fn appearance_fields_default_on_older_profiles_and_round_trip() {
     .unwrap();
     assert!(PreferenceStore::open(&paths).is_err());
 }
+
+#[test]
+fn refresh_loads_external_edits_without_overwriting_them_or_reusing_revisions() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let mut other = PreferenceStore::open(&paths).unwrap();
+    store.apply(0, |p| p.welcome_completed = true).unwrap();
+    other.refresh().unwrap();
+    other.apply(1, |p| p.theme = Theme::B1).unwrap();
+    assert!(matches!(
+        store.apply(1, |_| {}),
+        Err(PreferenceError::Conflict)
+    ));
+    let snapshot = store.refresh().unwrap();
+    assert_eq!(snapshot.revision, 2);
+    assert_eq!(snapshot.preferences.theme, Theme::B1);
+    assert!(snapshot.preferences.welcome_completed);
+    assert_eq!(store.refresh().unwrap().revision, 2);
+    assert!(matches!(
+        store.apply(1, |_| {}),
+        Err(PreferenceError::Conflict)
+    ));
+}
