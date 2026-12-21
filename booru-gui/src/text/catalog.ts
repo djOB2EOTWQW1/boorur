@@ -3,6 +3,10 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  idle: 'Unload inactive tabs after (minutes)',
+  memory: 'Unload above (MiB)',
+  saveFailed: 'Could not save your tabs. Check storage and try closing again.',
+  restoreFailed: 'Could not restore the session. Starting with an empty tab.',
   next: 'Next suggestion',
   previous: 'Previous suggestion',
   accept: 'Accept suggestion',

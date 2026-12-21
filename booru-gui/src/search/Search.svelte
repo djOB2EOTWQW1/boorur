@@ -5,6 +5,8 @@
   import { actionLabel, bindingLabel, fullscreen, settings } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
   import logo from '../assets/boorur-logo.svg?no-inline';
+  import { t } from '../text/catalog';
+  import type { Entry, Resumed } from '../bridge/types';
   import { en } from '../text/en';
   import { bridgeErrors } from '../text/bridge';
   import { describe, sites, text } from '../text/search';
@@ -20,14 +22,47 @@
   import PostPanel from '../post/PostPanel.svelte';
 
   interface Props {
+    jobs: Job[];
     api: Client;
     start: { site: Site; fresh: boolean };
     listen: (handler: (event: ClientUpdate) => void) => () => void;
     downloadFolder: string | null | undefined;
   }
-  let { api, start, listen, downloadFolder }: Props = $props();
+  let { jobs, api, start, listen, downloadFolder }: Props = $props();
 
-  let jobs = $state.raw<Job[]>([]);
+  let entries = $state.raw<Entry[]>([]);
+  let currentTab = $state('');
+  let input = $state('');
+  let position = $state.raw<{ anchor: string | null; offset: number }>();
+  function present(result: Resumed) {
+    entries = result.entries;
+    currentTab = result.tab;
+    const item = entries.find((x) => x.key === currentTab)!;
+    site = item.site ?? start.site;
+    policy = result.ratings;
+    opened = result.opened ? site : undefined;
+    tags = item.tags;
+    input = tags.join(' ');
+    preferred = result.width ?? 380;
+    selected = result.posts.find((p) => p.post.number === result.selected);
+    position = { anchor: result.anchor, offset: result.offset };
+    sample = undefined;
+    error = '';
+    requestedFeed = hasSearch = result.opened;
+    feed?.restore(result.posts, !!result.after);
+    if (item.pending) search(tags);
+  }
+  async function initialize() {
+    try {
+      const result = await api.startupTabs();
+      if (disposed) return;
+      present(result);
+      if (start.fresh && !result.opened) void configure(start.site, true);
+    } catch {
+      settingsIssue = t('restoreFailed');
+      if (!disposed) present(await api.resume());
+    }
+  }
   let selected = $state.raw<SearchPost>();
   let sample = $state<string | null>();
   let downloads = $state(false);
@@ -112,6 +147,7 @@
   const choices = $derived(available(site));
 
   function runSearch(query: string[], recordHistory = false) {
+    position = undefined;
     hasSearch = true;
     requestedFeed = true;
     choose();
@@ -195,8 +231,11 @@
     site = start.site;
     const unlisten = listen((event) => {
       if (disposed) return;
-      if (event.kind === 'queue') jobs = event.jobs;
-      else if (event.kind === 'sample') {
+      if (event.kind === 'save_failed') {
+        settingsIssue = t('saveFailed');
+        quitting = false;
+        quit.close();
+      } else if (event.kind === 'sample') {
         if (!downloads && event.selection === selected?.selection) sample = event.uri;
       } else if (event.kind === 'confirm_quit') {
         if (!quit.open) quit.showModal();
@@ -228,11 +267,7 @@
         cacheWarning = event.cards.some((card) => card.cache_errors.length > 0);
       }
     });
-    if (start.fresh) void configure(start.site, true);
-    else
-      void api.chooseSite(start.site).catch((reason) => {
-        if (!disposed) settingsIssue = describe(reason);
-      });
+    void initialize().catch((e) => (settingsIssue = describe(e)));
     return () => {
       disposed = true;
       unlisten();
@@ -278,7 +313,13 @@
       <span>{sites[site]}</span>
     </div>
     {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
-    <TagField disabled={busy || !!error} {suggestions} {suggest} submit={search} />
+    <TagField
+      bind:value={input}
+      disabled={busy || !!error}
+      {suggestions}
+      {suggest}
+      submit={search}
+    />
     <button
       class="download-nav"
       data-downloads
@@ -320,6 +361,8 @@
       {:else if hasSearch && feed}
         {#key view.generation}
           <Gallery
+            initialPosition={position}
+            {preferred}
             {api}
             {feed}
             {view}

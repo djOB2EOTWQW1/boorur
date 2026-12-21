@@ -8,18 +8,20 @@
   import { token, complete, splitTags } from './tags';
 
   let {
+    value = $bindable(''),
     disabled,
     suggestions,
     suggest,
     submit,
   }: {
+    value?: string;
     disabled: boolean;
     suggestions?: Suggestions;
     suggest: (prefix: string) => void;
     submit: (tags: string[]) => void;
   } = $props();
   let input: HTMLInputElement;
-  let value = $state('');
+
   let active = $state(-1);
   let prefix = $state('');
   let items = $derived(prefix && suggestions?.status === 'ready' ? suggestions.items : []);

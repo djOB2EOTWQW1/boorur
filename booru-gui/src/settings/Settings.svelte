@@ -274,7 +274,7 @@
             <label class="row">
               <span>
                 {text.startup}
-                {#if preferences.startup === 'restore_session' || preferences.startup === 'bookmarks'}<small>
+                {#if preferences.startup === 'bookmarks'}<small>
                     {text.startupPending}
                   </small>{/if}
               </span>
@@ -283,15 +283,55 @@
                 onchange={(e) =>
                   edit({ kind: 'startup', mode: resetChoice(e, preferences!.startup) as Startup })}
               >
-                {#if preferences.startup === 'restore_session' || preferences.startup === 'bookmarks'}
+                {#if preferences.startup === 'bookmarks'}
                   <option disabled value={preferences.startup}>
                     {startupNames[preferences.startup]}
                   </option>
                 {/if}
                 <option value="fresh_feed">{startupNames.fresh_feed}</option>
-                <option value="empty">{startupNames.empty}</option>
+                <option value="restore_session">{startupNames.restore_session}</option><option
+                  value="empty"
+                >
+                  {startupNames.empty}
+                </option>
               </select>
             </label>
+            {#each ['minutes', 'mib'] as const as unit}
+              {@const label = unit === 'minutes' ? text.idle : text.memory}
+              {@const value =
+                unit === 'minutes' ? preferences.unload_minutes : preferences.unload_mib}
+              {@const change = (v: number | null) =>
+                edit({
+                  kind: 'unload',
+                  minutes: unit === 'minutes' ? v : (preferences!.unload_minutes ?? null),
+                  mib: unit === 'mib' ? v : (preferences!.unload_mib ?? null),
+                })}
+              <div class="row">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!value}
+                    onchange={(e) =>
+                      change(e.currentTarget.checked ? (unit === 'minutes' ? 15 : 768) : null)}
+                  />
+                  {label}
+                </label>
+                <input
+                  aria-label={label}
+                  type="number"
+                  min="1"
+                  max="4294967295"
+                  style="width:7rem"
+                  value={value ?? (unit === 'minutes' ? 15 : 768)}
+                  disabled={!value}
+                  onchange={(e) => {
+                    const el = e.currentTarget;
+                    if (el.validity.valid && el.value) void change(el.valueAsNumber);
+                    else el.value = String(value);
+                  }}
+                />
+              </div>
+            {/each}
             <div class="row">
               <span>{text.welcome}</span><button type="button" onclick={() => (welcome = true)}>
                 {text.openWelcome}

@@ -96,3 +96,12 @@ it('rejects a stale suggestion after selection or moving the caret', () => {
   expect(complete('cloud sk', 5, 'sky', 'sk', 5)).toBeUndefined();
   expect(complete('cloud sk', 8, 'sky', 'sk', 8)).toEqual({ value: 'cloud sky ', caret: 10 });
 });
+it('restores without automatic paging and continues on demand', async () => {
+  const x = setup();
+  x.feed.restore(page('1').posts, true);
+  x.feed.more();
+  expect(x.api.loadMore).not.toHaveBeenCalled();
+  await x.feed.resume();
+  expect(x.state.posts.length).toBe(2);
+  expect(x.api.search).not.toHaveBeenCalled();
+});

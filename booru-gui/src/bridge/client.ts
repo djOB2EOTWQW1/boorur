@@ -145,7 +145,11 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     });
   }
 
-  function restore(command: Command<'resume' | 'new_tab' | 'activate'>) {
+  function restore(
+    command: Command<
+      'startup_tabs' | 'duplicate_tab' | 'reopen_tab' | 'resume' | 'new_tab' | 'activate'
+    >,
+  ) {
     clear();
     return order(async () => {
       const result = await send(command);
@@ -157,6 +161,17 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   }
 
   return {
+    startupTabs: () => restore({ op: 'startup_tabs' }),
+    duplicateTab: () => restore({ op: 'duplicate_tab' }),
+    reopenTab: () => restore({ op: 'reopen_tab' }),
+    draftTab: (site: Site, tags: string[], isPrivate: boolean) =>
+      order(() => send({ op: 'draft_tab', site, tags, private: isPrivate })),
+    reorder: (keys: string[]) => order(() => send({ op: 'reorder', keys })),
+    remember: (anchor: string | null, offset: number, width: number) =>
+      order(() =>
+        send({ op: 'remember', anchor, offset: Math.round(offset), width: Math.round(width) }),
+      ),
+    sweep: () => order(() => send({ op: 'sweep' })),
     resume: () => restore({ op: 'resume' }),
     newTab: (isPrivate = false) => restore({ op: 'new_tab', private: isPrivate }),
     activate: (tab: string) => restore({ op: 'activate', tab }),

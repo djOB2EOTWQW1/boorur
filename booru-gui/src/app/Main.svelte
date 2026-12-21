@@ -17,7 +17,7 @@
   let preview = $state<Appearance>();
   let error = $state('');
   let disposed = false;
-  let queue: Extract<ClientUpdate, { kind: 'queue' }> | undefined;
+  let queue = $state.raw<Extract<ClientUpdate, { kind: 'queue' }>>();
   let listener: ((event: ClientUpdate) => void) | undefined;
 
   $effect(() =>
@@ -112,7 +112,13 @@
     preview={(draft) => (preview = draft)}
   />
 {:else if startup?.screen === 'search' && api}
-  <Search {api} start={startup} {listen} downloadFolder={snapshot?.download_folder} />
+  <Search
+    jobs={queue?.jobs ?? []}
+    {api}
+    start={startup}
+    {listen}
+    downloadFolder={snapshot?.download_folder}
+  />
 {:else}
   <main>
     {#if error}<p role="alert">{error}</p>

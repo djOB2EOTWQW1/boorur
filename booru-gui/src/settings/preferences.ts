@@ -22,6 +22,8 @@ const searchLabels: Record<Section, readonly string[]> = {
     text.english,
     text.defaultSite,
     text.startup,
+    text.idle,
+    text.memory,
     text.startupPending,
     ...Object.values(startupNames),
     text.welcome,

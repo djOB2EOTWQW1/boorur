@@ -9,6 +9,8 @@ export const sectionText = {
 } as const;
 
 export const settingsText = {
+  idle: t('idle'),
+  memory: t('memory'),
   title: t('settings.title'),
   search: t('settings.search'),
   noMatches: t('settings.noMatches'),

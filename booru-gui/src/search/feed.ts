@@ -26,6 +26,16 @@ export class Feed {
     this.render(view);
   }
 
+  restore(posts: SearchPost[], more: boolean) {
+    this.first = false;
+    this.recordHistory = false;
+    this.show({
+      ...initial,
+      posts,
+      generation: this.view.generation + 1,
+      phase: more ? 'paused' : 'end',
+    });
+  }
   reset() {
     this.first = true;
     this.show({ ...initial, generation: this.view.generation + 1 });

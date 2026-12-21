@@ -91,6 +91,8 @@ export type Preferences = {
   language: 'en';
   default_site: Site;
   startup: Startup;
+  unload_minutes?: number | null;
+  unload_mib?: number | null;
   theme: Theme;
   interface_scale: InterfaceScale;
   color_transitions: boolean;
@@ -104,6 +106,7 @@ export type Preferences = {
 export type FolderChoice = { token: string; path: string };
 export type PreferenceEdit =
   | { kind: 'default_site'; site: Site }
+  | { kind: 'unload'; minutes: number | null; mib: number | null }
   | { kind: 'startup'; mode: Startup }
   | { kind: 'theme'; theme: Theme }
   | { kind: 'interface_scale'; scale: InterfaceScale }
@@ -134,6 +137,7 @@ export type Update =
   | { kind: 'switch_site'; site: Site }
   | { kind: 'account_saved' }
   | { kind: 'sample'; context: string; revision: number; selection: string; uri: string | null }
+  | { kind: 'save_failed' }
   | { kind: 'confirm_quit' }
   | { kind: 'queue'; jobs: Job[] }
   | { kind: 'suggestions'; context: string; revision: number; state: Suggestions }
@@ -141,7 +145,21 @@ export type Update =
 
 export type Context = { context: string; ratings: Ratings };
 export type Policy = { ratings: Ratings; revision: string };
+export type Entry = {
+  key: string;
+  site: Site | null;
+  private: boolean;
+  tags: string[];
+  pending: boolean;
+  unloaded: boolean;
+};
 export type Resumed = Context & {
+  entries: Entry[];
+  anchor: string | null;
+  offset: number;
+  width: number | null;
+  selected: string | null;
+  opened: boolean;
   tab: string;
   tabs: string[];
   private: boolean;
@@ -157,10 +175,17 @@ type Operations = {
   open_settings: [{}, null];
   switch_site: [{ site: Site }, null];
   resume: [{}, Resumed];
+  startup_tabs: [{}, Resumed];
+  duplicate_tab: [{}, Resumed];
+  reopen_tab: [{}, Resumed];
+  draft_tab: [{ site: Site; tags: string[]; private: boolean }, { entries: Entry[] }];
+  reorder: [{ keys: string[] }, null];
+  remember: [{ anchor: string | null; offset: number; width: number }, null];
+  sweep: [{}, { tab: string | null }];
   new_tab: [{ private: boolean }, Resumed];
   activate: [{ tab: string }, Resumed];
   unload: [{ tab: string }, null];
-  drop_tab: [{ tab: string }, null];
+  drop_tab: [{ tab: string }, { truncated: boolean }];
   grant_view: [{ selection: string }, null];
   policy: [{ site: Site }, Policy];
   change_policy: [{ site: Site; revision: string; ratings: Ratings }, Policy];

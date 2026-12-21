@@ -19,6 +19,8 @@
     focus,
     choose,
     paused,
+    initialPosition,
+    preferred,
   }: {
     api: Client;
     feed: Feed;
@@ -28,6 +30,8 @@
     focus?: string;
     choose: (index: number) => void;
     paused: boolean;
+    initialPosition?: { anchor: string | null; offset: number };
+    preferred: number;
   } = $props();
   let container: HTMLDivElement;
   let width = $state(0),
@@ -51,6 +55,16 @@
     visible(items, top, height, capacity).filter((i) => i.index < view.posts.length),
   );
   let anchor: ReturnType<typeof anchorAt>;
+  let initial = true;
+  export function remember() {
+    if (paused) return Promise.resolve();
+    const a = anchorAt($grid.getVirtualItems(), container.scrollTop);
+    return api.remember(
+      a ? (view.posts[a.index]?.selection ?? null) : null,
+      a?.offset ?? 0,
+      preferred,
+    );
+  }
   let restored = 0;
   let frame = 0;
   let version = 0;
@@ -58,6 +72,11 @@
   function reflow(g = layout) {
     const gridNow = $grid;
     const current = ++version;
+    if (initial) {
+      initial = false;
+      const index = view.posts.findIndex((p) => p.post.number === initialPosition?.anchor);
+      if (index >= 0) anchor = { index, offset: initialPosition!.offset };
+    }
     anchor ??= anchorAt(gridNow.getVirtualItems(), container.scrollTop);
     gridNow.setOptions({
       count: view.posts.length,
@@ -121,6 +140,15 @@
     top = container.scrollTop;
     if (Math.abs(top - restored) > 1) anchor = undefined;
   }
+  $effect(() => {
+    if (!paused && width && height && count) {
+      void top;
+      void preferred;
+      void focus;
+      const frame = requestAnimationFrame(() => void remember().catch(() => {}));
+      return () => cancelAnimationFrame(frame);
+    }
+  });
   let last = '';
   let visibilityError = $state('');
   function update(keys: string[], selected?: string) {
