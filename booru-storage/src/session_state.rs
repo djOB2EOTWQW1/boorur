@@ -37,6 +37,16 @@ struct Image {
     panel_open: bool,
     pinned: bool,
     panel_width: Option<u32>,
+    #[serde(default)]
+    layout: u8,
+    #[serde(default)]
+    card_size: Option<u32>,
+    #[serde(default)]
+    wrap_tags: bool,
+    #[serde(default)]
+    image_collapsed: bool,
+    #[serde(default)]
+    info_collapsed: bool,
     image_height: Option<u32>,
     temporary: bool,
 }
@@ -118,6 +128,11 @@ impl Image {
             panel_open: v.panel_open,
             pinned: v.pinned,
             panel_width: v.panel_width,
+            layout: v.layout,
+            card_size: v.card_size,
+            wrap_tags: v.wrap_tags,
+            image_collapsed: v.image_collapsed,
+            info_collapsed: v.info_collapsed,
             image_height: v.image_height,
             temporary: f.temporary,
         }
@@ -145,6 +160,11 @@ impl Image {
                 panel_open: self.panel_open,
                 pinned: self.pinned,
                 panel_width: self.panel_width,
+                layout: self.layout,
+                card_size: self.card_size,
+                wrap_tags: self.wrap_tags,
+                image_collapsed: self.image_collapsed,
+                info_collapsed: self.info_collapsed,
                 image_height: self.image_height,
             },
         })

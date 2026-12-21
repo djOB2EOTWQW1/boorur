@@ -33,6 +33,10 @@ async fn loaded(app: &mut AppFacade, private: bool) -> (SessionId, visibility::V
     s.view.offset = 42;
     s.view.anchor = Some(p.post().id.clone());
     s.view.panel_open = true;
+    s.view.layout = 2;
+    s.view.card_size = Some(210);
+    s.view.wrap_tags = true;
+    s.view.image_collapsed = true;
     s.reveal_filtered(true);
     (id, p)
 }
@@ -61,6 +65,9 @@ async fn unload_and_restart_reissue_permissions_and_check_policy() {
     assert_eq!(ids.len(), 1);
     let s = activate(&mut b, ids[0]);
     assert_eq!(s.view.offset, 42);
+    assert_eq!(s.view.layout, 2);
+    assert_eq!(s.view.card_size, Some(210));
+    assert!(s.view.wrap_tags && s.view.image_collapsed);
     assert!(s.view.panel_open);
     assert!(!s.feed().temporary());
     assert_eq!(s.feed().visible().next().unwrap().post(), old.post());

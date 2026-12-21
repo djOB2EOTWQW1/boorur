@@ -22,6 +22,11 @@ pub struct TabView {
     pub panel_open: bool,
     pub pinned: bool,
     pub panel_width: Option<u32>,
+    pub layout: u8,
+    pub card_size: Option<u32>,
+    pub wrap_tags: bool,
+    pub image_collapsed: bool,
+    pub info_collapsed: bool,
     pub image_height: Option<u32>,
 }
 
