@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { connect } from './client';
-import type { Command, Update, Card } from './types';
+import type { Command, Update, WireUpdate, Card } from './types';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: class {} }));
-let emit: (event: Update) => void;
+let emit: (event: WireUpdate) => void;
 let handle: (cmd: Command) => unknown;
 
 beforeEach(() => {
@@ -12,7 +12,7 @@ beforeEach(() => {
   invoke.mockImplementation(async (name, { events, command, client }) => {
     if (name === 'bridge_connect') {
       emit = (e) => events.onmessage(e);
-      return 'connection';
+      return 'connection:0';
     }
     expect(name).toBe('bridge_call');
     expect(client).toBe('connection');
@@ -209,4 +209,24 @@ it('only sends credentials to the dedicated write command and opens by site ID',
     { op: 'open', site: 'gelbooru' },
   ]);
   expect(receive.mock.calls).toEqual([[{ kind: 'reset' }]]);
+});
+
+it('rejects events from a different tab even with matching revision and null sample', async () => {
+  const receive = vi.fn();
+  const api = await connect(receive);
+  await api.open('danbooru');
+  await api.visible(['a'], 'a');
+  const el = image();
+  api.bindPreview(el, 'a');
+  receive.mockClear();
+  emit({ kind: 'thumbnails', revision: 2, context: 'other', cards: [card] });
+  emit({ kind: 'sample', revision: 2, context: 'other', selection: 'a', uri: null });
+  expect(el.getAttribute('src')).toBeNull();
+  expect(receive).not.toHaveBeenCalled();
+  emit({ kind: 'thumbnails', revision: 2, context: 'A', cards: [card] });
+  expect(el.getAttribute('src')).toBeTruthy();
+  emit({ kind: 'invalidated', context: '9', ratings: [] });
+  expect(el.getAttribute('src')).toBeNull();
+  emit({ kind: 'disconnected' });
+  await expect(api.jobs()).rejects.toMatchObject({ detail: { code: 'stale' } });
 });

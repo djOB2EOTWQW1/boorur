@@ -1,7 +1,18 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { bridgeErrors } from '../text/bridge';
 import { PreviewBindings } from './previews';
-import type { BridgeError, Command, Context, Op, Ratings, Reply, Site, Update } from './types';
+import type {
+  BridgeError,
+  Command,
+  Context,
+  Op,
+  Ratings,
+  Reply,
+  Site,
+  Update,
+  WireUpdate,
+  WindowEvent,
+} from './types';
 
 export class BridgeFailure extends Error {
   constructor(readonly detail: BridgeError) {
@@ -38,9 +49,23 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
   let closed = false;
   let pending = Promise.resolve();
 
-  const events = new Channel<Update>();
+  let invalidations = 0;
+  const events = new Channel<WireUpdate>();
   events.onmessage = (event) => {
     if (closed) return;
+    if (event.kind === 'disconnected') {
+      closed = true;
+      clear();
+      return;
+    }
+    if (event.kind === 'invalidated') {
+      if (context && /^\d+$/.test(context) && BigInt(event.context) <= BigInt(context)) return;
+      ++invalidations;
+      context = event.context;
+      clear();
+      return;
+    }
+    if (event.context !== undefined && event.context !== context) return;
     if (
       event.kind === 'sample' &&
       (event.selection !== focused || event.revision !== focusRevision)
@@ -53,18 +78,31 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     }
     onUpdate(event);
   };
-  const client = await invoke<string>('bridge_connect', { events }).catch((e) => {
+  const connection = await invoke<string>('bridge_connect', { events }).catch((e) => {
     throw failure(e);
   });
+  const [client, initial = ''] = connection.split(':');
+  if (!invalidations) context = initial;
   function send<K extends Op>(command: Command<K>): Promise<Reply<K>> {
-    return invoke<Reply<K>>('bridge_call', { client, command }).catch((e) => {
-      throw failure(e);
-    });
+    const version = invalidations;
+    return invoke<Reply<K>>('bridge_call', { client, context, command }).then(
+      (result) => {
+        if (command.op !== 'disconnect' && (closed || version !== invalidations)) throw stale();
+        return result;
+      },
+      (e) => {
+        throw failure(e);
+      },
+    );
   }
 
   function order<T>(action: () => Promise<T>) {
     if (closed) return Promise.reject(stale());
-    const result = pending.then(action);
+    const version = invalidations;
+    const result = pending.then(() => {
+      if (closed || version !== invalidations) throw stale();
+      return action();
+    });
     pending = result.then(
       () => {},
       () => {},
@@ -91,7 +129,24 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     });
   }
 
+  function restore(command: Command<'resume' | 'new_tab' | 'activate'>) {
+    clear();
+    return order(async () => {
+      const result = await send(command);
+      context = result.context;
+      searches = Math.max(searches, result.revision);
+      continuation = result.after ?? 0;
+      return result;
+    });
+  }
+
   return {
+    resume: () => restore({ op: 'resume' }),
+    newTab: (isPrivate = false) => restore({ op: 'new_tab', private: isPrivate }),
+    activate: (tab: string) => restore({ op: 'activate', tab }),
+    unload: (tab: string) => order(() => send({ op: 'unload', tab })),
+    dropTab: (tab: string) => order(() => send({ op: 'drop_tab', tab })),
+    grantView: (selection: string) => order(() => send({ op: 'grant_view', selection })),
     bindPreview: previews.bind.bind(previews),
     open: (site: Site) => change({ op: 'open', site }),
     saveGelbooru: (user_id: string, api_key: string) =>
@@ -108,6 +163,9 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
       const revision = ++searches;
       await pending;
       if (closed || revision !== searches) throw stale();
+      ++viewport;
+      focused = undefined;
+      previews.update([]);
       const result = await send({ op: 'search', context, revision, tags, page, size }).catch(
         (error) => {
           if (revision !== searches) throw stale();
@@ -116,9 +174,6 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
       );
       if (revision !== searches) throw stale();
       continuation = result.has_next ? revision : 0;
-      ++viewport;
-      focused = undefined;
-      previews.update([]);
       return result;
     },
     async loadMore() {
@@ -157,6 +212,7 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
     folder: () => order(() => send({ op: 'folder' })),
     selectFolder: () => order(() => send({ op: 'select_folder' })),
     defaultFolder: () => order(() => send({ op: 'default_folder' })),
+    keepRunning: () => order(() => send({ op: 'keep_running' })),
     cancelAndQuit: () => order(() => send({ op: 'cancel_and_quit' })),
     jobs: () => order(async () => (await send({ op: 'jobs' })).jobs),
     cancel: (job_id: string) => order(() => send({ op: 'cancel', job_id })),
@@ -172,3 +228,53 @@ export async function connect(onUpdate: (event: Update | { kind: 'reset' }) => v
 }
 
 export type Client = Awaited<ReturnType<typeof connect>>;
+
+async function auxiliary(onEvent: (event: WindowEvent) => void) {
+  const events = new Channel<WindowEvent>();
+  let closed = false;
+  let pending = Promise.resolve();
+  let revoked = 0n;
+  events.onmessage = (event) => {
+    if (closed) return;
+    if (event.kind === 'disconnected') closed = true;
+    else revoked = BigInt(event.grant);
+    onEvent(event);
+  };
+  const client = await invoke<string>('bridge_connect', { events }).catch((e) => {
+    throw failure(e);
+  });
+  function call<K extends 'view' | 'policy' | 'change_policy' | 'disconnect'>(command: Command<K>) {
+    const result = pending.then(async () => {
+      if (closed) throw stale();
+      const reply = await invoke<Reply<K>>('bridge_call', { client, context: '', command }).catch(
+        (e) => {
+          throw failure(e);
+        },
+      );
+      if (command.op === 'disconnect') closed = true;
+      else if (closed || (reply && 'grant' in reply && BigInt(reply.grant) <= revoked))
+        throw stale();
+      return reply;
+    });
+    pending = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  return { call, disconnect: () => call({ op: 'disconnect' }) };
+}
+
+export async function connectSettings(onEvent: (event: WindowEvent) => void) {
+  const { call, disconnect } = await auxiliary(onEvent);
+  return {
+    policy: (site: Site) => call({ op: 'policy', site }),
+    changePolicy: (site: Site, revision: string, ratings: Ratings) =>
+      call({ op: 'change_policy', site, revision, ratings }),
+    disconnect,
+  };
+}
+export async function connectViewer(onEvent: (event: WindowEvent) => void) {
+  const { call, disconnect } = await auxiliary(onEvent);
+  return { view: () => call({ op: 'view' }), disconnect };
+}

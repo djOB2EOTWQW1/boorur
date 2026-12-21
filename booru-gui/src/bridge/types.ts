@@ -77,6 +77,11 @@ export type Job = {
 };
 
 export type Folder = { path: string | null; is_default: boolean };
+export type WindowEvent = { kind: 'disconnected' } | { kind: 'revoked'; grant: string };
+export type WireUpdate =
+  | (Update & { context?: string })
+  | { kind: 'invalidated'; context: string; ratings: Ratings }
+  | { kind: 'disconnected' };
 export type Update =
   | { kind: 'sample'; revision: number; selection: string; uri: string | null }
   | { kind: 'confirm_quit' }
@@ -85,7 +90,25 @@ export type Update =
   | { kind: 'thumbnails'; revision: number; cards: Card[] };
 
 export type Context = { context: string; ratings: Ratings };
+export type Policy = { ratings: Ratings; revision: string };
+export type Resumed = Context & {
+  tab: string;
+  tabs: string[];
+  private: boolean;
+  posts: SearchPost[];
+  after: number | null;
+  revision: number;
+};
 type Operations = {
+  resume: [{}, Resumed];
+  new_tab: [{ private: boolean }, Resumed];
+  activate: [{ tab: string }, Resumed];
+  unload: [{ tab: string }, null];
+  drop_tab: [{ tab: string }, null];
+  grant_view: [{ selection: string }, null];
+  policy: [{ site: Site }, Policy];
+  change_policy: [{ site: Site; revision: string; ratings: Ratings }, Policy];
+  view: [{}, { post: PostId; grant: string }];
   open: [{ site: Site }, Context];
   save_gelbooru: [{ user_id: string; api_key: string }, null];
   close: [{}, Context];
@@ -99,6 +122,7 @@ type Operations = {
   select_folder: [{}, Folder];
   default_folder: [{}, Folder];
   cancel_and_quit: [{}, null];
+  keep_running: [{}, null];
   download: [{ selection: string }, { post: PostId; file: SavedFile }];
   enqueue: [{ selection: string }, { job_id: string }];
   jobs: [{}, { jobs: Job[] }];
