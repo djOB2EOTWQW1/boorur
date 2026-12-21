@@ -1,0 +1,20 @@
+import { expect, it } from 'vitest';
+import { resolvePointer, resolveWheel } from './pointer';
+
+const plain = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+const click = { ...plain, button: 0, detail: 1 };
+
+it('routes plain and modified clicks by context', () => {
+  expect(resolvePointer(click, 'feed')).toBe('feed.select');
+  expect(resolvePointer({ ...click, ctrlKey: true }, 'tags')).toBe('tags.openBackground');
+  expect(resolvePointer({ ...click, detail: 2 }, 'divider')).toBe('panel.reset');
+  expect(resolvePointer({ ...click, button: 1 }, 'feed')).toBeUndefined();
+});
+
+it('keeps plain feed scrolling and routes viewer wheel separately', () => {
+  const wheel = { ...plain, deltaY: 1, defaultPrevented: false };
+  expect(resolveWheel(wheel, 'feed')).toBeUndefined();
+  expect(resolveWheel({ ...wheel, ctrlKey: true }, 'feed')).toBe('feed.scaleDown');
+  expect(resolveWheel(wheel, 'viewer')).toBe('viewer.zoomOut');
+  expect(resolveWheel({ ...wheel, ctrlKey: true }, 'viewer')).toBe('viewer.next');
+});

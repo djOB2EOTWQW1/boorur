@@ -1,6 +1,6 @@
 <script lang="ts">
   import { en } from '../text/en';
-  import { fullscreen } from '../actions/registry';
+  import { actionLabel, bindingLabel, fullscreen } from '../actions/registry';
   let { error }: { error: string } = $props();
 </script>
 
@@ -11,7 +11,7 @@
     {#await import('./Packaging.svelte') then { default: Packaging }}
       <Packaging />
     {/await}
-    <footer><kbd>{fullscreen.defaultBinding}</kbd> {en[fullscreen.labelKey]}</footer>
+    <footer><kbd>{bindingLabel(fullscreen)}</kbd> {actionLabel(fullscreen)}</footer>
   </main>
 {:else}
   {#await import('../search/Search.svelte') then { default: Search }}

@@ -1,9 +1,10 @@
+import { t } from './catalog';
 export const en = {
-  next: 'Next suggestion',
-  previous: 'Previous suggestion',
-  accept: 'Accept suggestion',
-  dismiss: 'Dismiss suggestions',
-  submit: 'Search',
-  title: 'boorur',
-  toggleFullscreen: 'Toggle fullscreen',
+  next: t('next'),
+  previous: t('previous'),
+  accept: t('accept'),
+  dismiss: t('dismiss'),
+  submit: t('submit'),
+  title: t('title'),
+  toggleFullscreen: t('toggleFullscreen'),
 } as const;

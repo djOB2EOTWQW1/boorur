@@ -1,55 +1,105 @@
-import type { en } from '../text/en';
+import { t, type MessageKey } from '../text/catalog';
+
+export type Context =
+  'global' | 'tags' | 'feed' | 'panel' | 'divider' | 'menu' | 'viewer' | 'video' | 'modal';
 
 export type Action = {
   id: string;
-  labelKey: keyof typeof en;
-  context: 'global' | 'tags';
-  defaultBinding: string;
-  allowInInput: boolean;
+  label: MessageKey;
+  context: Context;
+  bindings: readonly string[];
+  allowInInput?: boolean;
+  repeat?: boolean;
 };
 
-export const fullscreen = {
-  id: 'window.toggleFullscreen',
-  labelKey: 'toggleFullscreen',
-  context: 'global',
-  defaultBinding: 'F11',
-  allowInInput: true,
-} as const satisfies Action;
-
-function tagAction<T extends keyof typeof en>(labelKey: T, defaultBinding: string) {
-  return {
-    id: `tags.${labelKey}`,
-    context: 'tags',
-    labelKey,
-    defaultBinding,
-    allowInInput: true,
-  } as const satisfies Action;
+function action<T extends string>(
+  id: T,
+  label: MessageKey,
+  context: Context,
+  bindings: readonly string[],
+  options: Pick<Action, 'allowInInput' | 'repeat'> = {},
+) {
+  return { id, label, context, bindings, ...options };
 }
 
-export const tagActions = [
-  tagAction('next', 'ArrowDown'),
-  tagAction('previous', 'ArrowUp'),
-  tagAction('accept', 'Tab'),
-  tagAction('dismiss', 'Escape'),
-  tagAction('submit', 'Enter'),
+export const fullscreen = action('window.toggleFullscreen', 'toggleFullscreen', 'global', ['F11'], {
+  allowInInput: true,
+});
+
+export const actions = [
+  fullscreen,
+  action('menu.toggle', 'toggleMenu', 'global', ['Alt']),
+  action('menu.dismiss', 'dismissMenu', 'menu', ['Escape']),
+  action('tags.next', 'next', 'tags', ['ArrowDown'], { allowInInput: true, repeat: true }),
+  action('tags.previous', 'previous', 'tags', ['ArrowUp'], { allowInInput: true, repeat: true }),
+  action('tags.accept', 'accept', 'tags', ['Tab'], { allowInInput: true }),
+  action('tags.dismiss', 'dismiss', 'tags', ['Escape'], { allowInInput: true }),
+  action('tags.submit', 'submit', 'tags', ['Enter'], { allowInInput: true }),
+  action('tags.openBackground', 'openTagBackground', 'tags', ['Ctrl+Click']),
+  action('panel.dismiss', 'closePanel', 'panel', ['Escape'], { allowInInput: true }),
+  action('panel.widen', 'widenPanel', 'divider', ['ArrowLeft'], { repeat: true }),
+  action('panel.narrow', 'narrowPanel', 'divider', ['ArrowRight'], { repeat: true }),
+  action('panel.reset', 'resetPanel', 'divider', ['DoubleClick', 'Enter', ' ']),
+  action('feed.select', 'selectPost', 'feed', ['Click']),
+  action('feed.previous', 'previousPost', 'feed', ['ArrowLeft'], { repeat: true }),
+  action('feed.next', 'nextPost', 'feed', ['ArrowRight'], { repeat: true }),
+  action('feed.scaleUp', 'enlargeCards', 'feed', ['+', 'Ctrl+WheelUp'], { repeat: true }),
+  action('feed.scaleDown', 'shrinkCards', 'feed', ['-', '−', 'Ctrl+WheelDown'], { repeat: true }),
+  action('viewer.previous', 'previousPost', 'viewer', ['ArrowLeft', 'Ctrl+WheelUp'], {
+    repeat: true,
+  }),
+  action('viewer.next', 'nextPost', 'viewer', ['ArrowRight', 'Ctrl+WheelDown'], { repeat: true }),
+  action('viewer.zoomIn', 'zoomIn', 'viewer', ['WheelUp']),
+  action('viewer.zoomOut', 'zoomOut', 'viewer', ['WheelDown']),
+  action('video.toggleControls', 'toggleVideoControls', 'video', ['Tab']),
 ] as const;
-export type TagAction = (typeof tagActions)[number]['id'];
-export const actions = [fullscreen] as const;
+
 export type ActionId = (typeof actions)[number]['id'];
 
-export function indexBindings<T extends Action>(entries: readonly T[]): ReadonlyMap<string, T> {
-  const bindings = new Map<string, T>();
-  for (const action of entries) {
-    if (bindings.has(action.defaultBinding)) {
-      throw new Error(`Duplicate binding: ${action.defaultBinding}`);
+export function indexBindings<T extends Action>(entries: readonly T[]) {
+  const contexts = new Map<Context, Map<string, T>>();
+  for (const entry of entries) {
+    const bindings = contexts.get(entry.context) ?? new Map<string, T>();
+    for (const binding of entry.bindings) {
+      if (
+        bindings.has(binding) ||
+        contexts.get('global')?.has(binding) ||
+        (entry.context === 'global' && [...contexts.values()].some((other) => other.has(binding)))
+      ) {
+        throw new Error(`Duplicate binding: ${binding} in ${entry.context}`);
+      }
+      bindings.set(binding, entry);
     }
-    bindings.set(action.defaultBinding, action);
+    contexts.set(entry.context, bindings);
   }
-  return bindings;
+  return contexts;
 }
 
-export const panelActions = {
-  dismiss: 'Escape',
-  wider: 'ArrowLeft',
-  narrower: 'ArrowRight',
-} as const;
+const bindings = indexBindings(actions);
+
+export function lookup(binding: string, context: Context, global = false) {
+  return (
+    bindings.get(context)?.get(binding) ??
+    (global ? bindings.get('global')?.get(binding) : undefined)
+  );
+}
+
+export type Modifiers = Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>;
+
+export function chord(event: Modifiers, key: string, shift = event.shiftKey) {
+  return [
+    event.ctrlKey && 'Ctrl',
+    event.altKey && 'Alt',
+    shift && 'Shift',
+    event.metaKey && 'Meta',
+    key,
+  ]
+    .filter(Boolean)
+    .join('+');
+}
+
+export function bindingLabel(action: Action) {
+  return action.bindings.map((binding) => (binding === ' ' ? 'Space' : binding)).join(' / ');
+}
+
+export const actionLabel = (action: Action) => t(action.label);

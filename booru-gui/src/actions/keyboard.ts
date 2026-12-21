@@ -1,50 +1,73 @@
-import { actions, tagActions, type TagAction, indexBindings, type ActionId } from './registry';
+import { chord, lookup, type ActionId, type Context, type Modifiers } from './registry';
 
-const tags = indexBindings(tagActions);
-const bindings = indexBindings(actions);
+type Key = Modifiers & Pick<KeyboardEvent, 'key' | 'repeat' | 'isComposing' | 'defaultPrevented'>;
 
-type Key = Pick<
-  KeyboardEvent,
-  | 'key'
-  | 'ctrlKey'
-  | 'altKey'
-  | 'shiftKey'
-  | 'metaKey'
-  | 'repeat'
-  | 'isComposing'
-  | 'defaultPrevented'
->;
-
-export function resolveKey(event: Key, editing: boolean): ActionId | undefined;
-export function resolveKey(event: Key, editing: boolean, context: 'tags'): TagAction | undefined;
 export function resolveKey(
   event: Key,
   editing: boolean,
-  context?: 'tags',
-): ActionId | TagAction | undefined {
-  if (event.defaultPrevented || event.isComposing || event.repeat) return;
-  const chord = [
-    event.ctrlKey && 'Ctrl',
-    event.altKey && 'Alt',
-    event.shiftKey && 'Shift',
-    event.metaKey && 'Meta',
-    event.key,
-  ]
-    .filter(Boolean)
-    .join('+');
-  const action = (context === 'tags' ? tags : bindings).get(chord);
-  if (!action || (editing && !action.allowInInput)) return;
-  return action.id;
+  context: Context = 'global',
+  available?: (id: ActionId) => boolean,
+): ActionId | undefined {
+  if (event.defaultPrevented || event.isComposing || event.key === 'Alt' || event.key === 'Process')
+    return;
+  const key = /^[A-Z]$/.test(event.key) ? event.key.toLowerCase() : event.key;
+  const action = lookup(chord(event, key, key === '+' ? false : event.shiftKey), context, true);
+  if (!action || (editing && !action.allowInInput) || (event.repeat && !action.repeat)) return;
+  return available && !available(action.id) ? undefined : action.id;
+}
+
+export function isEditing(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches('input, textarea, select'))
+  );
 }
 
 export function handleKey(event: KeyboardEvent, dispatch: (id: ActionId) => void) {
-  const target = event.target;
-  const editing =
-    target instanceof HTMLElement &&
-    (target.isContentEditable || target.matches('input, textarea, select'));
-  const action = resolveKey(event, editing);
+  const action = resolveKey(event, isEditing(event.target));
   if (action) {
     event.preventDefault();
     dispatch(action);
+  }
+}
+
+export class SoloAlt {
+  private pending = false;
+
+  keydown(event: Key) {
+    if (
+      event.key !== 'Alt' ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.metaKey ||
+      event.isComposing ||
+      event.defaultPrevented
+    ) {
+      this.cancel();
+    } else if (!event.repeat) {
+      this.pending = true;
+    }
+  }
+
+  keyup(event: Key, editing: boolean, modal: boolean) {
+    if (event.key !== 'Alt') return;
+    const pending = this.pending;
+    this.cancel();
+    if (
+      pending &&
+      !editing &&
+      !modal &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      !event.isComposing &&
+      !event.defaultPrevented
+    ) {
+      return lookup('Alt', 'global')?.id;
+    }
+  }
+
+  cancel() {
+    this.pending = false;
   }
 }

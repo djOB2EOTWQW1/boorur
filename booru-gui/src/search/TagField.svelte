@@ -65,7 +65,12 @@
     input.setSelectionRange(result.caret, result.caret);
   }
   function key(event: KeyboardEvent) {
-    const action = resolveKey(event, true, 'tags');
+    const action = resolveKey(
+      event,
+      true,
+      'tags',
+      (id) => id === 'tags.submit' || (id === 'tags.dismiss' ? !!prefix : items.length > 0),
+    );
     if (!action) return;
     if (action === 'tags.submit') {
       event.preventDefault();
@@ -74,13 +79,10 @@
       return;
     }
     if (action === 'tags.dismiss') {
-      if (prefix) {
-        event.preventDefault();
-        dismiss();
-      }
+      event.preventDefault();
+      dismiss();
       return;
     }
-    if (!items.length) return;
     event.preventDefault();
     if (action === 'tags.accept') void accept(Math.max(0, active));
     else {

@@ -1,3 +1,4 @@
+import { t } from './catalog';
 export const errors = {
-  fullscreen: 'Could not change fullscreen mode.',
+  fullscreen: t('errors.fullscreen'),
 } as const;

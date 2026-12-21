@@ -5,6 +5,9 @@
   import type { Feed, Snapshot } from '../search/feed';
   import { describe, text } from '../text/search';
   import { galleryCapacity, anchorAt, geometry, gap, nearEnd, position, visible } from './layout';
+  import { isEditing, resolveKey } from '../actions/keyboard';
+  import { resolvePointer, resolveWheel } from '../actions/pointer';
+  import type { ActionId } from '../actions/registry';
   import Preview from './Preview.svelte';
 
   let {
@@ -31,7 +34,8 @@
     height = $state(0),
     top = $state(0);
   const capacity = $derived(galleryCapacity(!!focus));
-  let layout = $derived(geometry(width, height, capacity));
+  let cardScale = $state(1);
+  let layout = $derived(geometry(width, height, capacity, cardScale));
   const dimensions = new Map<number, [number, number]>();
   const grid = createVirtualizer<HTMLDivElement, HTMLElement>({
     count: 0,
@@ -77,6 +81,33 @@
   $effect(() => {
     if (width && height && capacity && count) untrack(reflow);
   });
+  function dispatch(action: ActionId | undefined, event: Event) {
+    if (paused) return;
+    if (action === 'feed.scaleUp' || action === 'feed.scaleDown') {
+      event.preventDefault();
+      cardScale = Math.min(2, Math.max(0.6, cardScale + (action === 'feed.scaleUp' ? 0.1 : -0.1)));
+    } else if (action === 'feed.previous' || action === 'feed.next') {
+      const current = view.posts.findIndex((post) => post.selection === focus);
+      const next =
+        current < 0
+          ? action === 'feed.next'
+            ? showing[0]?.index
+            : undefined
+          : current + (action === 'feed.next' ? 1 : -1);
+      if (next === undefined || !view.posts[next]) return;
+      event.preventDefault();
+      if (event.target instanceof HTMLElement && event.target !== container) container.focus();
+      choose(next);
+      $grid.scrollToIndex(next, { align: 'auto' });
+    }
+  }
+
+  function listenWheel(node: HTMLDivElement) {
+    const wheel = (event: WheelEvent) => dispatch(resolveWheel(event, 'feed'), event);
+    node.addEventListener('wheel', wheel, { passive: false });
+    return { destroy: () => node.removeEventListener('wheel', wheel) };
+  }
+
   function measured(index: number, w: number, h: number) {
     if (dimensions.has(index)) return;
     dimensions.set(index, [w, h]);
@@ -117,6 +148,7 @@
   });
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The scrollable results region supports keyboard navigation.) -->
 <div
   class="viewport"
   role="region"
@@ -124,7 +156,10 @@
   bind:this={container}
   bind:clientWidth={width}
   bind:clientHeight={height}
+  tabindex="0"
   onscroll={scroll}
+  onkeydown={(event) => dispatch(resolveKey(event, isEditing(event.target), 'feed'), event)}
+  use:listenWheel
 >
   <div class="space" style:height={total + 'px'}>
     {#each showing as item (view.posts[item.index]!.selection)}
@@ -144,7 +179,10 @@
           class="tile"
           aria-label={text.post(post.post.number, post.rating)}
           aria-pressed={post.selection === focus}
-          onclick={() => choose(item.index)}
+          onclick={(event) => {
+            if (event.detail === 0 || resolvePointer(event, 'feed') === 'feed.select')
+              choose(item.index);
+          }}
         >
           <Preview
             {api}

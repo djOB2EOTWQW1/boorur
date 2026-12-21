@@ -2,7 +2,8 @@
   import { onMount, tick } from 'svelte';
   import { BridgeFailure, connect, type Client } from '../bridge/client';
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
-  import { fullscreen, panelActions } from '../actions/registry';
+  import { actionLabel, bindingLabel, fullscreen } from '../actions/registry';
+  import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
   import { en } from '../text/en';
   import { bridgeErrors } from '../text/bridge';
   import { describe, labels, sites, text } from '../text/search';
@@ -31,6 +32,10 @@
   let quitError = $state('');
   let quitting = $state(false);
   let nav: HTMLButtonElement;
+  const alt = new SoloAlt();
+  let menu = $state(false);
+  let menuDownloads = $state<HTMLButtonElement>();
+  let previousFocus: HTMLElement | null = null;
   const count = $derived(jobs.filter(active).length);
 
   function choose(index?: number) {
@@ -44,17 +49,33 @@
     sample = undefined;
     if (!show) void tick().then(() => nav.focus());
   }
-  function dismiss(event: KeyboardEvent) {
-    if (
-      event.key !== panelActions.dismiss ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      account?.open ||
-      quit?.open
-    )
+  function keydown(event: KeyboardEvent) {
+    alt.keydown(event);
+    if (account?.open || quit?.open) return;
+    if (resolveKey(event, isEditing(event.target), menu ? 'menu' : 'panel') !== 'panel.dismiss')
       return;
+    if (!downloads && !selected) return;
+    event.preventDefault();
     if (downloads) showQueue(false);
     else choose();
+  }
+
+  async function keyup(event: KeyboardEvent) {
+    if (
+      alt.keyup(event, isEditing(event.target), downloads || account?.open || quit?.open) !==
+      'menu.toggle'
+    )
+      return;
+    event.preventDefault();
+    if (menu) {
+      menu = false;
+      previousFocus?.focus();
+    } else {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      menu = true;
+      await tick();
+      menuDownloads?.focus();
+    }
   }
   async function stop() {
     quitting = true;
@@ -174,7 +195,26 @@
   });
 </script>
 
-<svelte:window onkeydown={dismiss} />
+<svelte:window
+  onkeydown={keydown}
+  onkeyup={keyup}
+  onblur={() => alt.cancel()}
+  onpointerdown={() => alt.cancel()}
+/>
+{#if menu && !downloads}
+  <nav aria-label={text.commands}>
+    <button
+      bind:this={menuDownloads}
+      disabled={!api}
+      onclick={() => {
+        menu = false;
+        showQueue(true);
+      }}
+    >
+      {dl.downloads}
+    </button>
+  </nav>
+{/if}
 <main class="search" class:covered={downloads} inert={downloads}>
   <aside>
     <h1>
@@ -245,7 +285,7 @@
           · {text.skipped(view.skipped)}{/if}
       </div>
       {#if cacheWarning}<div>{text.cache}</div>{/if}
-      <div><kbd>{fullscreen.defaultBinding}</kbd> {text.fullscreen}</div>
+      <div><kbd>{bindingLabel(fullscreen)}</kbd> {actionLabel(fullscreen)}</div>
     </footer>
   </aside>
   <div class="workspace" bind:clientWidth={space}>
@@ -350,6 +390,24 @@
 </dialog>
 
 <style>
+  nav {
+    position: fixed;
+    top: 0;
+    inset-inline: 0;
+    z-index: 4;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: var(--space-1);
+  }
+  nav button {
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: var(--space-1) var(--space-3);
+  }
+
   .covered {
     visibility: hidden;
   }

@@ -1,14 +1,14 @@
 <script lang="ts">
   import Shell from './app/Shell.svelte';
   import { handleKey } from './actions/keyboard';
-  import type { ActionId } from './actions/registry';
+  import { fullscreen, type ActionId } from './actions/registry';
   import { toggleFullscreen } from './bridge/window';
   import { errors } from './text/errors';
 
   let error = $state('');
   let switching = false;
 
-  const handlers: Record<ActionId, () => Promise<void>> = {
+  const handlers = {
     'window.toggleFullscreen': async () => {
       if (switching) return;
       switching = true;
@@ -24,9 +24,14 @@
   };
 
   function dispatch(id: ActionId) {
-    void handlers[id]();
+    if (id === fullscreen.id) void handlers[id]();
   }
 </script>
 
-<svelte:window onkeydown={(event) => handleKey(event, dispatch)} />
+<svelte:window
+  onkeydown={(event) => handleKey(event, dispatch)}
+  onauxclick={(event) => {
+    if (event.button === 1) event.preventDefault();
+  }}
+/>
 <Shell {error} />

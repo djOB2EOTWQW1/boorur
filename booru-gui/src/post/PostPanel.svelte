@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Client } from '../bridge/client';
   import type { SearchPost, Job } from '../bridge/types';
-  import { panelActions } from '../actions/registry';
+  import { resolveKey } from '../actions/keyboard';
+  import { resolvePointer } from '../actions/pointer';
   import { labels } from '../text/downloads';
   import { labels as ratings } from '../text/search';
   import { panelWidth } from './resize';
@@ -39,9 +40,13 @@
       preferred = panelWidth(start - e.clientX, space);
   }
   function adjust(e: KeyboardEvent) {
-    if (e.key === panelActions.wider || e.key === panelActions.narrower) {
+    const action = resolveKey(e, false, 'divider');
+    if (action === 'panel.reset') {
       e.preventDefault();
-      preferred = panelWidth(width + (e.key === panelActions.wider ? 24 : -24), space);
+      preferred = 380;
+    } else if (action === 'panel.widen' || action === 'panel.narrow') {
+      e.preventDefault();
+      preferred = panelWidth(width + (action === 'panel.widen' ? 24 : -24), space);
     }
   }
 </script>
@@ -55,7 +60,7 @@
     onpointermove={move}
     onkeydown={adjust}
     onclick={(e) => {
-      if (e.detail !== 1) preferred = 380;
+      if (resolvePointer(e, 'divider') === 'panel.reset') preferred = 380;
     }}
   ></button>
   <header>
