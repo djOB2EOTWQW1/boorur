@@ -127,3 +127,13 @@ it('groups shared transport errors and preserves independent card failures', () 
   expect(issues.network).toBe(true);
   expect([...issues.messages.keys()]).toEqual(['2']);
 });
+it('preserves the reveal token on continuation and pauses when all posts are hidden', async () => {
+  const x = setup();
+  x.api.search.mockResolvedValueOnce({ ...page(''), hidden: 3, token: 'a', shown: false });
+  await x.feed.start([]);
+  expect(x.state).toMatchObject({ token: 'a', phase: 'paused', shown: false });
+  x.feed.restore(page('1').posts, true, 3, true, 'b');
+  x.api.loadMore.mockRejectedValueOnce(new Error());
+  await x.feed.resume();
+  expect(x.state).toMatchObject({ token: 'b', shown: true, hidden: 3 });
+});

@@ -138,6 +138,7 @@ impl Provider for GalleryProvider {
         let n = page.number.get();
         let pages = match tag {
             "" => 200,
+            "overlap" => 2,
             "sky" | "skyline" | "blue_sky" | "clouds" | "retry" | "gap" => 3,
             _ => 0,
         };
@@ -171,7 +172,12 @@ impl Provider for GalleryProvider {
         if tag == "gap" && n == 2 {
             return Ok(result);
         }
-        for i in 1..=50 {
+        let limit = match (tag, n) {
+            ("overlap", 1) => 43,
+            ("overlap", _) => 1,
+            _ => 50,
+        };
+        for i in 1..=limit {
             let number = u64::from(n - 1) * 49 + i;
             let rating = allowed[number as usize % allowed.len()];
             let id = PostId {
@@ -181,16 +187,26 @@ impl Provider for GalleryProvider {
             result.posts.push(
                 Post::new(
                     id,
-                    [
-                        "sky",
-                        "clouds",
-                        "landscape",
-                        "sunset",
-                        "mountains",
-                        "outdoors",
-                    ]
+                    if tag == "overlap" {
+                        match number {
+                            1 => vec!["cat", "white"],
+                            2 => vec!["cat"],
+                            3 => vec!["white"],
+                            _ => vec!["sky"],
+                        }
+                    } else {
+                        vec![
+                            "sky",
+                            "clouds",
+                            "landscape",
+                            "sunset",
+                            "mountains",
+                            "outdoors",
+                        ]
+                    }
+                    .into_iter()
                     .map(|s| Tag::new(s).unwrap())
-                    .into(),
+                    .collect(),
                     rating,
                     (number % 41 != 0).then(|| format!("fixture://gallery/{number}")),
                     (number % 10 != 6).then(|| format!("fixture://file/{number}")),

@@ -31,6 +31,7 @@
     focus,
     hiddenSelection,
     choose,
+    why,
     paused,
     initialPosition,
     preferred,
@@ -43,6 +44,7 @@
     empty: string;
     focus?: string;
     hiddenSelection: boolean;
+    why: (e: MouseEvent, key: string) => void;
     choose: (index: number) => void;
     paused: boolean;
     initialPosition?: { anchor: string | null; offset: number };
@@ -261,7 +263,10 @@
           class="tile"
           aria-label={text.post(post.post.number, post.rating)}
           aria-pressed={post.selection === focus}
-          oncontextmenu={(e) => e.preventDefault()}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            if (post.returned) why(e, post.selection);
+          }}
           onclick={(event) => {
             const action = resolvePointer(event, 'feed');
             if (action === 'feed.view')

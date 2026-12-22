@@ -1408,3 +1408,39 @@ fn text_exchange_roundtrips_and_rejects_bad_input() {
     assert!(read_rules(&path).is_err());
     assert!(write_rules(dir.path(), text).is_err());
 }
+
+#[tokio::test]
+async fn overlap_fixture_counts_and_two_tabs() {
+    let c = Client::new();
+    let context = c.open().await;
+    let search = |context: Value| json!({"op":"search","tags":["overlap"],"page":1,"size":50,"context":context,"revision":1});
+    let first = c.call(search(context)).await.unwrap();
+    assert_eq!(first["posts"].as_array().unwrap().len(), 43);
+    let owner = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let cmd=serde_json::from_value(json!({"op":"edit_rules","revision":"0","edit":{"kind":"text","scope":"","text":"cat\nwhite","apply":true}})).unwrap();
+    let doc = serde_json::to_value(c.bridge.aux("settings", &owner, cmd).unwrap()).unwrap();
+    assert_eq!(doc["matched"], 3);
+    assert_eq!(doc["rows"][0]["count"], 2);
+    assert_eq!(doc["rows"][1]["count"], 2);
+    let first = c.call(json!({"op":"resume"})).await.unwrap();
+    assert_eq!(first["posts"].as_array().unwrap().len(), 40);
+    c.call(json!({"op":"reveal","shown":true,"token":first["token"]}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"new_tab","private":false}))
+        .await
+        .unwrap();
+    let second = c.call(search(c.open().await)).await.unwrap();
+    assert_eq!(second["posts"].as_array().unwrap().len(), 40);
+    let restored = c
+        .call(json!({"op":"activate","tab":first["tab"]}))
+        .await
+        .unwrap();
+    assert_eq!(restored["posts"].as_array().unwrap().len(), 43);
+    assert_eq!(restored["shown"], true);
+}

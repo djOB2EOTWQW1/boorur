@@ -4,6 +4,42 @@
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
   import { actionLabel, settings } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
+  import Blacklist from '../menu/Blacklist.svelte';
+  let blacklist: Blacklist;
+  let filtering = $state(false);
+  let filterSerial = 0;
+  async function toggleRules() {
+    const { token, shown } = view;
+    if (!token) return;
+    try {
+      await gallery?.remember();
+      await api.reveal(token, !shown);
+    } catch (e) {
+      settingsIssue = describe(e);
+    }
+  }
+  async function refreshRules() {
+    const ticket = ++filterSerial;
+    const tab = currentTab;
+    blacklist?.close();
+    selected = undefined;
+    sample = undefined;
+    hiddenSelection = false;
+    filtering = true;
+    try {
+      const result = await api.filtered();
+      if (ticket !== filterSerial || result.tab !== tab || tab !== currentTab || disposed) return;
+      hiddenSelection = result.hidden_selection;
+      selected = result.posts.find((p) => p.post.number === result.selected);
+      position = { anchor: result.anchor, offset: result.offset };
+      messages = new Map();
+      feed?.restore(result.posts, !!result.after, result.hidden, result.shown, result.token);
+    } catch (e) {
+      if (ticket === filterSerial && !disposed) settingsIssue = describe(e);
+    } finally {
+      if (ticket === filterSerial) filtering = false;
+    }
+  }
   import Commands from '../menu/Commands.svelte';
   import { toggleFullscreen } from '../bridge/window';
   import { t } from '../text/catalog';
@@ -216,7 +252,7 @@
     sample = undefined;
     error = '';
     requestedFeed = hasSearch = result.opened;
-    feed?.restore(result.posts, !!result.after, result.hidden);
+    feed?.restore(result.posts, !!result.after, result.hidden, result.shown, result.token);
     if (item.pending) search(tags);
   }
   async function initialize() {
@@ -348,6 +384,8 @@
   const choices = $derived(available(site));
 
   function runSearch(query: string[], recordHistory = false) {
+    filterSerial++;
+    filtering = false;
     position = undefined;
     hasSearch = true;
     requestedFeed = true;
@@ -434,6 +472,10 @@
     site = start.site;
     const unlisten = listen((event) => {
       if (disposed) return;
+      if (event.kind === 'filtered') {
+        void refreshRules();
+        return;
+      }
       if (event.kind === 'save_failed') {
         settingsIssue = t('saveFailed');
         quitting = false;
@@ -447,6 +489,8 @@
       } else if (event.kind === 'account_saved') {
         if (site === 'gelbooru') void configure(site, requestedFeed);
       } else if (event.kind === 'reset') {
+        filterSerial++;
+        filtering = false;
         if (event.ratings !== undefined) policy = event.ratings;
         choose();
         feed?.reset();
@@ -541,19 +585,13 @@
         <span>{sites[site]}</span>
       </div>
       {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
-      <span class="hidden-count" title={t('hidden')}>
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          aria-hidden="true"
-        >
-          <path d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6" />
-        </svg>{view.hidden ?? 0}
-      </span>
+      <Blacklist
+        bind:this={blacklist}
+        {api}
+        {view}
+        toggle={toggleRules}
+        report={(message) => (settingsIssue = message)}
+      />
       {#key currentTab}<TagField
           {locked}
           choices={api.searchChoices}
@@ -595,10 +633,11 @@
             {credentialsRequired ? settingsText.accountRequired : text.retry}
           </button>
         </div>
-      {:else if hasSearch && feed}
+      {:else if hasSearch && feed && !filtering}
         {#key view.generation}
           <Gallery
             bind:this={gallery}
+            why={(e, key) => blacklist.context(e, key)}
             initialPosition={position}
             {preferred}
             bind:display
@@ -666,12 +705,6 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr);
-  }
-  .hidden-count {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    color: var(--muted);
   }
   .toolbar {
     display: grid;

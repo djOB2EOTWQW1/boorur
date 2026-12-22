@@ -7,6 +7,8 @@ export type Snapshot = {
   posts: SearchPost[];
   skipped: number;
   hidden?: number;
+  token?: string;
+  shown?: boolean;
   error?: unknown;
   failureTime?: number;
 };
@@ -28,12 +30,14 @@ export class Feed {
     this.render(view);
   }
 
-  restore(posts: SearchPost[], more: boolean, hidden = 0) {
+  restore(posts: SearchPost[], more: boolean, hidden = 0, shown = false, token?: string) {
     this.first = false;
     this.recordHistory = false;
     this.show({
       ...initial,
       hidden,
+      shown,
+      token,
       posts,
       generation: this.view.generation + 1,
       phase: more ? 'paused' : 'end',
@@ -60,8 +64,8 @@ export class Feed {
   }
 
   private async fetchPage() {
-    const { generation, posts, skipped, hidden } = this.view;
-    this.show({ generation, posts, skipped, hidden, phase: 'loading' });
+    const { generation, posts, skipped, hidden, token, shown } = this.view;
+    this.show({ generation, posts, skipped, hidden, token, shown, phase: 'loading' });
     try {
       const recordHistory = this.recordHistory;
       this.recordHistory = false;
@@ -75,6 +79,8 @@ export class Feed {
       this.show({
         generation,
         hidden: result.hidden,
+        shown: result.shown,
+        token: result.token,
         posts: posts.concat(result.posts),
         skipped: skipped + result.skipped.length,
         phase: !result.has_next ? 'end' : result.posts.length ? 'ready' : 'paused',
@@ -86,6 +92,8 @@ export class Feed {
           posts,
           skipped,
           hidden,
+          token,
+          shown,
           phase: 'failed',
           failureTime: Date.now(),
           error,
