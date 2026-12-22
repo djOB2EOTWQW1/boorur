@@ -238,6 +238,43 @@ async fn bridge_call(
             Command::SaveGelbooru { user_id, api_key } => {
                 return state.save_gelbooru(&client, user_id, api_key).await;
             }
+            Command::ImportRules | Command::ExportRules { .. } => {
+                let export = matches!(command, Command::ExportRules { .. });
+                state.with_settings(&client, |_| Ok(()))?;
+                let (send, recv) = tokio::sync::oneshot::channel();
+                let file = window
+                    .dialog()
+                    .file()
+                    .set_parent(&window)
+                    .add_filter("Text", &["txt"]);
+                let done = move |path| {
+                    let _ = send.send(path);
+                };
+                if export {
+                    file.set_file_name("blacklist.txt").save_file(done)
+                } else {
+                    file.pick_file(done)
+                }
+                let Some(path) = recv.await.map_err(|_| Error::Unavailable)? else {
+                    return Ok(Reply::Imported { text: None });
+                };
+                let path = path.into_path().map_err(|_| Error::InvalidArguments)?;
+                let app = window.app_handle().clone();
+                return tokio::task::spawn_blocking(move || {
+                    let bridge = app.state::<Bridge>();
+                    if let Command::ExportRules { scope, revision } = command {
+                        let text =
+                            bridge.with_settings(&client, |s| s.export_text(&scope, &revision))?;
+                        write_rules(&path, &text)?;
+                        Ok(Reply::Done)
+                    } else {
+                        let text = read_rules(&path)?;
+                        bridge.with_settings(&client, |_| Ok(Reply::Imported { text: Some(text) }))
+                    }
+                })
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            }
             Command::PickPreferenceFolder => {
                 state.with_settings(&client, |_| Ok(()))?;
                 let choice = pick_folder(&window).await?;
@@ -258,7 +295,10 @@ async fn bridge_call(
     }
     let scope = format!("{client}:{context}");
     match command {
-        Command::OpenSettings => {
+        Command::OpenSettings | Command::LocateRule { .. } => {
+            if let Command::LocateRule { selection, id } = command {
+                state.with_client(&scope, |s| s.locate(&selection, id))?;
+            }
             state.with_client(&scope, |_| Ok(()))?;
             let app = window.app_handle().clone();
             let (done, ready) = tokio::sync::oneshot::channel();
@@ -367,4 +407,32 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
                 .response(ctx.webview_label(), &request)
         })
         .invoke_handler(tauri::generate_handler![bridge_connect, bridge_call])
+}
+
+fn read_rules(path: &std::path::Path) -> Result<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| Error::Unavailable)?;
+    let mut text = String::new();
+    file.take(8 * 1024 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| Error::InvalidArguments)?;
+    if text.len() > 8 * 1024 * 1024 {
+        return Err(Error::InvalidArguments);
+    }
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
+}
+fn write_rules(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+    {
+        return Err(Error::InvalidArguments);
+    }
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or(Error::InvalidArguments)?)
+        .map_err(|_| Error::Unavailable)?;
+    file.write_all(text.as_bytes())
+        .map_err(|_| Error::Unavailable)?;
+    file.persist(path).map_err(|_| Error::Unavailable)?;
+    Ok(())
 }

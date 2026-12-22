@@ -31,6 +31,9 @@ pub(in crate::bridge) struct Preferences {
     theme: Theme,
     interface_scale: InterfaceScale,
     color_transitions: bool,
+    reset_search: bool,
+    reset_site: bool,
+    reset_restart: bool,
     history: HistoryPolicy,
     history_unavailable: bool,
     welcome_completed: bool,
@@ -57,6 +60,11 @@ pub(in crate::bridge) enum PreferenceEdit {
     },
     InterfaceScale {
         scale: InterfaceScale,
+    },
+    Resets {
+        search: bool,
+        site: bool,
+        restart: bool,
     },
     ColorTransitions {
         enabled: bool,
@@ -147,6 +155,9 @@ impl Session {
             theme: p.theme,
             interface_scale: p.interface_scale,
             color_transitions: p.color_transitions,
+            reset_search: p.reset_search,
+            reset_site: p.reset_site,
+            reset_restart: p.reset_restart,
             history: p.history,
             history_unavailable: self.history.blocked,
             welcome_completed: p.welcome_completed,
@@ -288,6 +299,15 @@ impl Session {
             }
             PreferenceEdit::Theme { theme } => next.theme = theme,
             PreferenceEdit::InterfaceScale { scale } => next.interface_scale = scale,
+            PreferenceEdit::Resets {
+                search,
+                site,
+                restart,
+            } => {
+                next.reset_search = search;
+                next.reset_site = site;
+                next.reset_restart = restart;
+            }
             PreferenceEdit::ColorTransitions { enabled } => next.color_transitions = enabled,
             PreferenceEdit::History {
                 policy,

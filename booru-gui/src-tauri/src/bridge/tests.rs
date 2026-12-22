@@ -354,7 +354,7 @@ async fn continuation_preserves_the_visible_page_and_expires_on_replacement() {
     let last = c.call(more(1, 2)).await.unwrap();
     assert_eq!(
         last,
-        json!({"hidden":0,"posts":[],"skipped":[],"has_next":false})
+        json!({"token":first["token"],"shown":false,"hidden":0,"posts":[],"skipped":[],"has_next":false})
     );
     assert_eq!(c.status(&uri), 200);
     assert_eq!(c.ready(sel, 2).await, uri);
@@ -1346,4 +1346,65 @@ async fn favorites_require_current_tag_and_search_choices_respect_context() {
         .unwrap();
     assert!(c.call(req).await.is_err());
     assert!(c.call(save(tag)).await.is_err());
+}
+
+#[tokio::test]
+async fn rule_edits_revoke_and_explain_only_current_selections() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let uri = c.ready(&page["posts"][0]["selection"], 1).await;
+    let owner = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let edit = |text: &str| -> Result<Value> {
+        let cmd=serde_json::from_value(json!({"op":"edit_rules","revision":"0","edit":{"kind":"text","scope":"","text":text,"apply":true}})).unwrap();
+        Ok(serde_json::to_value(c.bridge.aux("settings", &owner, cmd)?).unwrap())
+    };
+    assert_eq!(edit("sky\n(").unwrap()["line"], 2);
+    assert_eq!(c.status(&uri), 200);
+    let saved = edit("sky\nsk*").unwrap();
+    assert_eq!(saved["rows"][0]["count"], 2);
+    assert!(edit("").is_err());
+    assert_eq!(c.status(&uri), 404);
+    assert!(c.call(json!({"op":"rules"})).await.is_err());
+    let hidden = c.call(json!({"op":"resume"})).await.unwrap();
+    assert_eq!(hidden["hidden"], 2);
+    c.call(json!({"op":"reveal","token":hidden["token"],"shown":true}))
+        .await
+        .unwrap();
+    let shown = c.call(json!({"op":"resume"})).await.unwrap();
+    let key = &shown["posts"][0]["selection"];
+    let why = json!({"op":"why","selection":key});
+    assert_eq!(
+        c.call(why.clone()).await.unwrap()["reasons"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    c.call(json!({"op":"reveal","token":shown["token"],"shown":false}))
+        .await
+        .unwrap();
+    assert!(c.call(why).await.is_err());
+    assert!(
+        c.call(json!({"op":"reveal","token":hidden["token"],"shown":true}))
+            .await
+            .is_err()
+    );
+}
+
+#[test]
+fn text_exchange_roundtrips_and_rejects_bad_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rules.txt");
+    let text = "# пример\nsk*\n";
+    write_rules(&path, text).unwrap();
+    assert_eq!(read_rules(&path).unwrap(), text);
+    std::fs::write(&path, [0xff]).unwrap();
+    assert!(read_rules(&path).is_err());
+    assert!(write_rules(dir.path(), text).is_err());
 }

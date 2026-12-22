@@ -10,6 +10,28 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Rules,
+    RuleTarget,
+    EditRules {
+        revision: String,
+        edit: super::session::rules::Edit,
+    },
+    ImportRules,
+    ExportRules {
+        scope: String,
+        revision: String,
+    },
+    Reveal {
+        token: String,
+        shown: bool,
+    },
+    Why {
+        selection: String,
+    },
+    LocateRule {
+        selection: String,
+        id: String,
+    },
     Preferences,
     EditPreferences {
         revision: String,
@@ -148,6 +170,24 @@ pub struct Entry {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Rules(Box<super::session::rules::Document>),
+    Target {
+        id: Option<String>,
+    },
+    Syntax {
+        line: usize,
+        column: usize,
+        reason: &'static str,
+    },
+    Checked {
+        checked: bool,
+    },
+    Reasons {
+        reasons: Vec<super::session::rules::Row>,
+    },
+    Imported {
+        text: Option<String>,
+    },
     Entries {
         entries: Vec<Entry>,
     },
@@ -179,6 +219,8 @@ pub enum Reply {
         display: DisplayOptions,
         hidden_selection: bool,
         hidden: usize,
+        shown: bool,
+        token: String,
         entries: Vec<Entry>,
         anchor: Option<String>,
         offset: i64,
@@ -204,6 +246,8 @@ pub enum Reply {
     },
     Page {
         hidden: usize,
+        shown: bool,
+        token: String,
         posts: Vec<Post>,
         skipped: Vec<Skipped>,
         has_next: bool,
@@ -233,6 +277,11 @@ pub struct FolderChoice {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    Filtered {
+        context: String,
+    },
+    RuleCounts,
+    LocateRule,
     SaveFailed,
     Preferences {
         preferences: Preferences,
@@ -417,6 +466,7 @@ impl From<&PostId> for Id {
 #[derive(Debug, Serialize)]
 pub struct Post {
     pub selection: String,
+    pub returned: bool,
     post: Id,
     tags: Vec<TagInfo>,
     media: Media,
@@ -429,6 +479,7 @@ impl Post {
         let p = selected.post();
         Self {
             selection,
+            returned: false,
             post: (&p.id).into(),
             tags: p
                 .tags

@@ -1,5 +1,7 @@
 #[path = "preferences.rs"]
 pub(super) mod preferences;
+#[path = "rules.rs"]
+pub(super) mod rules;
 #[path = "tabs.rs"]
 mod tabs;
 
@@ -105,6 +107,9 @@ fn subscribe<T: Send + Sync + Clone + 'static>(
 
 #[derive(Default)]
 struct Tab {
+    filter: u64,
+    refresh_pending: bool,
+    carry: Option<bool>,
     auto: bool,
     site: Option<booru_core::SiteId>,
     id: Option<SessionId>,
@@ -150,6 +155,8 @@ pub struct Session {
     preference_folder_serial: u64,
     temporary_folder: Option<PathBuf>,
     rules: RuleStore,
+    rule_revision: u64,
+    locate_rule: Option<String>,
     account: u64,
     facade: AppFacade,
     pub(super) provider: fn(&str) -> Result<Arc<dyn Provider>>,
@@ -201,6 +208,8 @@ impl Session {
             preference_folders: Default::default(),
             preference_folder_serial: 0,
             temporary_folder: None,
+            rule_revision: 0,
+            locate_rule: None,
             rules: RuleStore::open(paths).map_err(|_| Error::Unavailable)?,
             facade,
             provider,
@@ -286,6 +295,11 @@ impl Session {
                     post: (&post.post().id).into(),
                 })
             }
+            ("settings", Command::Rules) => self.document(),
+            ("settings", Command::RuleTarget) => Ok(Reply::Target {
+                id: self.locate_rule.take(),
+            }),
+            ("settings", Command::EditRules { revision, edit }) => self.edit_rules(&revision, edit),
             ("settings", Command::Preferences) => self.preferences_reply(),
             ("settings", Command::EditPreferences { revision, edit }) => {
                 self.preference_edit(client, false, &revision, edit)
@@ -530,17 +544,15 @@ impl Session {
         }
     }
     fn collect_posts(&mut self) -> Vec<dto::Post> {
+        let token = self.token();
         let mut posts = Vec::new();
         if let Some(site) = self.tab.id.and_then(|id| self.facade.session(id)) {
             for post in site.feed().visible() {
                 if self.tab.seen.insert(post.post().id.clone()) {
-                    let key = format!(
-                        "{}-{}-{}",
-                        self.tab.context,
-                        self.tab.feed_revision,
-                        self.tab.seen.len()
-                    );
-                    posts.push(dto::Post::new(key.clone(), &post));
+                    let key = format!("{token}-{}", self.tab.seen.len());
+                    let mut item = dto::Post::new(key.clone(), &post);
+                    item.returned = site.feed().reasons(&post).is_some();
+                    posts.push(item);
                     self.tab.selected.insert(key, post);
                 }
             }
@@ -566,6 +578,8 @@ impl Session {
         Reply::Resumed {
             display: (&view).into(),
             hidden_selection,
+            token: self.token(),
+            shown: self.site().is_ok_and(|s| s.feed().temporary()),
             hidden: self.site().map_or(0, |s| s.feed().matched_count()),
             entries: self.entries(),
             anchor: view.anchor.map(|p| p.number.to_string()),
@@ -610,7 +624,14 @@ impl Session {
         self.tab.next = None;
         self.tab.feed_revision = revision;
         self.activate(page.size)?;
-        self.site()?.start_search(tags, true);
+        let reset = self.preferences.snapshot().preferences.reset_search;
+        let carry = self.tab.carry.take();
+        self.site()?.start_search(tags, reset);
+        if let Some(shown) = carry {
+            self.site()?.reveal_filtered(shown);
+        }
+        self.tab.refresh_pending = false;
+        self.windows.send_settings(Event::RuleCounts);
         self.request(revision)
     }
 
@@ -657,7 +678,13 @@ impl Session {
             _ => Error::Stale,
         })?;
         self.tab.next = page.has_next.then_some(revision);
+        self.windows.send_settings(Event::RuleCounts);
+        if std::mem::take(&mut self.tab.refresh_pending) {
+            self.filtered_event();
+        }
         Ok(Reply::Page {
+            token: self.token(),
+            shown: self.site().is_ok_and(|s| s.feed().temporary()),
             hidden: self.site()?.feed().matched_count(),
             posts: self.collect_posts(),
             skipped: page.skipped.into_iter().map(Into::into).collect(),
@@ -868,11 +895,24 @@ impl Session {
     pub fn account_generation(&self) -> u64 {
         self.account
     }
+    fn site_carry(&mut self, site: &booru_core::SiteId) -> Option<bool> {
+        if self.tab.site.as_ref() == Some(site)
+            || self.preferences.snapshot().preferences.reset_site
+        {
+            return None;
+        }
+        self.site().ok().map(|s| s.feed().temporary())
+    }
     pub(super) fn open(&mut self, provider: Arc<dyn Provider>, generation: u64) -> Result<Reply> {
         if provider.site_id().as_str() == "gelbooru" && self.account != generation {
             return Err(Error::Stale);
         }
+        let carry = self
+            .tab
+            .carry
+            .or_else(|| self.site_carry(provider.site_id()));
         self.reset();
+        self.tab.carry = carry;
         let site = provider.site_id();
         self.tab.defaults = self.preferences.snapshot().uses_default_ratings(site);
         self.tab.ratings = self
@@ -888,6 +928,16 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
+            Command::Reveal { token, shown } => self.reveal(&token, shown),
+            Command::Why { selection } => Ok(Reply::Reasons {
+                reasons: self.reasons(&selection)?,
+            }),
+            Command::Rules
+            | Command::RuleTarget
+            | Command::EditRules { .. }
+            | Command::ImportRules
+            | Command::ExportRules { .. }
+            | Command::LocateRule { .. } => Err(Error::AccessDenied),
             Command::Preferences => self.preferences_reply(),
             Command::EditPreferences { revision, edit } => {
                 self.preference_edit(&self.client.to_string(), true, &revision, edit)
@@ -912,7 +962,9 @@ impl Session {
             Command::ChooseSite { site } => {
                 let site = preferences::site_id(&site)?;
                 if self.tab.site.as_ref() != Some(&site) {
+                    let carry = self.site_carry(&site);
                     self.reset();
+                    self.tab.carry = carry;
                     self.tab.site = Some(site);
                     self.broadcast_preferences();
                 }

@@ -209,6 +209,8 @@ impl Session {
             self.tab.id
         };
         self.snapshots
+            .keep_reveal(!self.preferences.snapshot().preferences.reset_restart);
+        self.snapshots
             .save_active(
                 &self.facade,
                 &ids,
@@ -228,6 +230,7 @@ impl Session {
         self.layout.initialized = true;
         self.tab.site = Some(prefs.preferences.default_site.clone());
         if prefs.preferences.startup == Startup::RestoreSession {
+            self.snapshots.keep_reveal(!prefs.preferences.reset_restart);
             let (ids, current) = self
                 .snapshots
                 .restore_active(&mut self.facade, Startup::RestoreSession, |s| {
