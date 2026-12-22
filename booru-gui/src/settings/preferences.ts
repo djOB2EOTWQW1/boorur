@@ -1,3 +1,4 @@
+import { t } from '../text/catalog';
 import type { HistoryPolicy, Preferences } from '../bridge/types';
 import {
   historyNames,
@@ -55,6 +56,16 @@ const searchLabels: Record<Section, readonly string[]> = {
     text.ratings,
     ...Object.values(ratings),
     text.inherits,
+  ],
+  blacklist: [
+    t('ruleSearch'),
+    t('ruleGlobal'),
+    t('ruleImport'),
+    t('ruleExport'),
+    t('ruleReset'),
+    t('ruleNew'),
+    t('ruleSite'),
+    t('ruleRestart'),
   ],
   privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
 };

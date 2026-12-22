@@ -1,4 +1,20 @@
 <script lang="ts">
+  import Editor from '../blacklist/Editor.svelte';
+  import { t } from '../text/catalog';
+  let counts = $state(0);
+  let target = $state.raw<{ id: string | null }>();
+  async function locate() {
+    try {
+      const item = await api?.ruleTarget();
+      if (item?.id) {
+        query = '';
+        chooseSection('blacklist');
+        target = item;
+      }
+    } catch (e) {
+      error = describe(e);
+    }
+  }
   import { onMount } from 'svelte';
   import { BridgeFailure, connectSettings } from '../bridge/client';
   import type {
@@ -68,6 +84,8 @@
     try {
       if (!api) {
         const client = await connectSettings((event) => {
+          if (!disposed && event.kind === 'locate_rule') void locate();
+          if (!disposed && event.kind === 'rule_counts') counts++;
           if (!disposed && event.kind === 'preferences') accept(event.preferences);
           if (!disposed && event.kind === 'disconnected') {
             api = undefined;
@@ -84,6 +102,7 @@
       const snapshot = await api.preferences();
       if (!preferences) site = snapshot.active_site ?? snapshot.default_site;
       accept(snapshot);
+      await locate();
     } catch (reason) {
       error = describe(reason);
     }
@@ -234,6 +253,9 @@
                     height="13"
                     rx="2"
                   /><path d="M8 21h8m-4-4v4M3 9h18" />
+                {:else if item === 'blacklist'}<path
+                    d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6"
+                  />
                 {:else if item === 'sites'}<circle cx="12" cy="12" r="9" /><path
                     d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"
                   />
@@ -399,7 +421,27 @@
                 {text.reset}
               </button>
             </div>
+          {:else if shown === 'blacklist'}
+            <div class="row">
+              <label>
+                {t('ruleEditing')}
+                <select bind:value={site}>
+                  {#each Object.entries(sites) as [id, name]}<option value={id}>
+                      {name}
+                    </option>{/each}
+                </select>
+              </label>
+            </div>
           {:else if shown === 'sites'}
+            <button
+              onclick={() => {
+                query = '';
+                target = { id: null };
+                chooseSection('blacklist');
+              }}
+            >
+              {t('ruleLocal', { site: sites[site] })}
+            </button>
             <div class="row">
               <span>{text.defaultSite}</span><span>{sites[preferences.default_site]}</span>
             </div>
@@ -501,6 +543,19 @@
           {/if}
         </fieldset>
       {:else}<p>{text.noMatches}</p>{/if}
+      {#if api}
+        <div hidden={shown !== 'blacklist'}>
+          <Editor
+            {api}
+            {preferences}
+            {edit}
+            bind:site
+            {target}
+            {counts}
+            active={shown === 'blacklist'}
+          />
+        </div>
+      {/if}
     </main>
   </div>
 {:else}
