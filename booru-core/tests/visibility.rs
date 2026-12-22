@@ -57,11 +57,17 @@ fn intersections_dedupe_and_reveal_in_source_order() {
     );
     assert_eq!(ids(&feed), [1, 5]);
     assert!(feed.resolve(&retained).is_some());
+    feed.append(PostPage {
+        posts: (6..=43).map(|n| p(n, &[])).collect(),
+        ..Default::default()
+    });
+    assert_eq!(feed.total_count(), 43);
+    assert_eq!(feed.visible().count(), 40);
     assert_eq!(feed.matched_count(), 3);
     assert_eq!(feed.rule_count(RuleId(1)), 2);
     assert_eq!(feed.rule_count(RuleId(2)), 2);
     feed.reveal(true);
-    assert_eq!(ids(&feed), [1, 2, 3, 4, 5]);
+    assert_eq!(ids(&feed), (1..=43).collect::<Vec<_>>());
     let choice = feed.visible().nth(2).unwrap();
     assert_eq!(
         feed.reasons(&choice),

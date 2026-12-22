@@ -148,6 +148,9 @@ impl Feed {
         let entry = self.entry(&self.resolve(selection)?.id)?;
         (!entry.matches.is_empty()).then_some(&entry.matches)
     }
+    pub fn total_count(&self) -> usize {
+        self.entries.len()
+    }
     pub fn matched_count(&self) -> usize {
         self.matched
     }
