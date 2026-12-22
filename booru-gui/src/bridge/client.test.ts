@@ -270,3 +270,19 @@ it('rejects outgoing tab input while a new context is being activated', async ()
   expect(results.map((x) => x.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
   expect(calls).toEqual(['activate']);
 });
+
+it('drops old media before refreshing the active filter only', async () => {
+  const receive = vi.fn();
+  const api = await connect(receive);
+  const el = image();
+  api.bindPreview(el, 'a');
+  await api.visible(['a']);
+  emit({ kind: 'thumbnails', context: '0', revision: 1, cards: [card] });
+  expect(el.getAttribute('src')).toBeTruthy();
+  emit({ kind: 'filtered', context: '9' });
+  expect(el.getAttribute('src')).toBeTruthy();
+  emit({ kind: 'filtered', context: '0' });
+  expect(el.getAttribute('src')).toBeNull();
+  emit({ kind: 'thumbnails', context: '0', revision: 1, cards: [card] });
+  expect(el.getAttribute('src')).toBeNull();
+});

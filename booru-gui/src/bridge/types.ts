@@ -48,6 +48,7 @@ export type DisplayOptions = {
   info_collapsed: boolean;
 };
 export type SearchPost = {
+  returned?: boolean;
   selection: string;
   post: PostId;
   rating: Rating;
@@ -63,6 +64,8 @@ export type SearchPost = {
   has_original: boolean;
 };
 export type Page = {
+  token?: string;
+  shown?: boolean;
   hidden?: number;
   posts: SearchPost[];
   skipped: { number: string | null; reason: 'unknown_rating'; rating_code: string }[];
@@ -110,6 +113,9 @@ export type SitePolicy = {
 };
 export type Preferences = {
   revision: string;
+  reset_site?: boolean;
+  reset_restart?: boolean;
+  reset_search?: boolean;
   language: 'en';
   default_site: Site;
   startup: Startup;
@@ -127,6 +133,7 @@ export type Preferences = {
 };
 export type FolderChoice = { token: string; path: string };
 export type PreferenceEdit =
+  | { kind: 'resets'; site: boolean; restart: boolean; search: boolean }
   | { kind: 'default_site'; site: Site }
   | { kind: 'unload'; minutes: number | null; mib: number | null }
   | { kind: 'startup'; mode: Startup }
@@ -149,12 +156,16 @@ export type PreferenceEdit =
     };
 type PreferencesEvent = { kind: 'preferences'; preferences: Preferences };
 export type WindowEvent =
-  { kind: 'disconnected' } | { kind: 'revoked'; grant: string } | PreferencesEvent;
+  | { kind: 'rule_counts' | 'locate_rule' }
+  | { kind: 'disconnected' }
+  | { kind: 'revoked'; grant: string }
+  | PreferencesEvent;
 export type WireUpdate =
   | Update
   | { kind: 'invalidated'; context: string; ratings: Ratings; refresh?: boolean }
   | { kind: 'disconnected' };
 export type Update =
+  | { kind: 'filtered'; context: string }
   | PreferencesEvent
   | { kind: 'switch_site'; site: Site }
   | { kind: 'account_saved' }
@@ -177,6 +188,8 @@ export type Entry = {
 };
 export type Resumed = Context & {
   display: DisplayOptions;
+  token: string;
+  shown: boolean;
   hidden_selection: boolean;
   hidden: number;
   entries: Entry[];
@@ -192,7 +205,43 @@ export type Resumed = Context & {
   after: number | null;
   revision: number;
 };
+export type Scope = Site | '';
+export type RuleRow = {
+  id: string;
+  scope: Scope;
+  text: string;
+  line: number;
+  enabled: boolean;
+  duplicate: boolean;
+  except: Site[];
+  count: number | null;
+};
+export type Rules = {
+  revision: string;
+  texts: Record<Scope, string>;
+  globals: Record<Site, boolean>;
+  rows: RuleRow[];
+  site: Site | null;
+  total: number | null;
+  matched: number;
+};
+export type RuleEdit =
+  | { kind: 'text'; scope: Scope; text: string; apply: boolean }
+  | { kind: 'enabled'; id: string; enabled: boolean }
+  | { kind: 'except'; site: Site; id: string; excluded: boolean }
+  | { kind: 'globals'; site: Site; enabled: boolean };
 type Operations = {
+  rules: [{}, Rules];
+  rule_target: [{}, { id: string | null }];
+  edit_rules: [
+    { revision: string; edit: RuleEdit },
+    Rules | { line: number; column: number; reason: string } | { checked: true },
+  ];
+  import_rules: [{}, { text: string | null }];
+  export_rules: [{ scope: Scope; revision: string }, null | { text: null }];
+  why: [{ selection: string }, { reasons: RuleRow[] }];
+  locate_rule: [{ selection: string; id: string }, null];
+  reveal: [{ token: string; shown: boolean }, null];
   preferences: [{}, { preferences: Preferences }];
   edit_preferences: [{ revision: string; edit: PreferenceEdit }, { preferences: Preferences }];
   pick_preference_folder: [{}, { choice: FolderChoice | null }];

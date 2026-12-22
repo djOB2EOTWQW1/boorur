@@ -3,6 +3,8 @@ import { bridgeErrors } from '../text/bridge';
 import { PreviewBindings } from './previews';
 import type {
   BridgeError,
+  RuleEdit,
+  Scope,
   Command,
   Context,
   DisplayOptions,
@@ -61,6 +63,14 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     if (event.kind === 'disconnected') {
       closed = true;
       clear();
+      return;
+    }
+    if (event.kind === 'filtered') {
+      if (context !== event.context) return;
+      ++viewport;
+      focused = undefined;
+      previews.update([]);
+      onUpdate(event);
       return;
     }
     if (event.kind === 'invalidated') {
@@ -167,6 +177,18 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   }
 
   return {
+    filtered: () =>
+      order(async () => {
+        const version = searches;
+        const result = await send({ op: 'resume' });
+        if (result.context !== context || version !== searches || switching) throw stale();
+        continuation = result.after ?? 0;
+        return result;
+      }),
+    reveal: (token: string, shown: boolean) => order(() => send({ op: 'reveal', token, shown })),
+    why: (selection: string) => order(() => send({ op: 'why', selection })),
+    locateRule: (selection: string, id: string) =>
+      order(() => send({ op: 'locate_rule', selection, id })),
     startupTabs: () => restore({ op: 'startup_tabs' }),
     duplicateTab: (tab: string) => restore({ op: 'duplicate_tab', tab }),
     reopenTab: () => restore({ op: 'reopen_tab' }),
@@ -313,6 +335,11 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
   });
   function call<
     K extends
+      | 'rules'
+      | 'rule_target'
+      | 'edit_rules'
+      | 'import_rules'
+      | 'export_rules'
       | 'view'
       | 'policy'
       | 'change_policy'
@@ -348,6 +375,11 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
 export async function connectSettings(onEvent: (event: WindowEvent) => void) {
   const { call, disconnect } = await auxiliary(onEvent);
   return {
+    rules: () => call({ op: 'rules' }),
+    ruleTarget: () => call({ op: 'rule_target' }),
+    editRules: (revision: string, edit: RuleEdit) => call({ op: 'edit_rules', revision, edit }),
+    importRules: () => call({ op: 'import_rules' }),
+    exportRules: (scope: Scope, revision: string) => call({ op: 'export_rules', scope, revision }),
     preferences: async () => (await call({ op: 'preferences' })).preferences,
     editPreferences: async (revision: string, edit: PreferenceEdit) =>
       (await call({ op: 'edit_preferences', revision, edit })).preferences,
