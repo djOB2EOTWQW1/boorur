@@ -71,6 +71,9 @@ impl AppFacade {
     /// Only ordinary anonymous results can cross a process boundary. AccountScope
     /// numbers have no meaning in a new process. Authenticated tabs retain the query.
     pub fn startup_tab(&self, id: SessionId) -> Option<OrdinaryTab> {
+        self.startup_snapshot(id, false)
+    }
+    pub fn startup_snapshot(&self, id: SessionId, keep: bool) -> Option<OrdinaryTab> {
         let t = self.tabs.get(&id)?;
         if t.privacy == Privacy::Private {
             return None;
@@ -84,7 +87,7 @@ impl AppFacade {
                 .and_then(|s| s.data.read())
         };
         if let Some(f) = &mut feed {
-            f.temporary = false;
+            f.temporary &= keep && t.suspended.as_ref().is_none_or(|s| s.keep_reveal);
         }
         Some(OrdinaryTab {
             draft: self.session_draft(id)?,
@@ -94,12 +97,15 @@ impl AppFacade {
 
     /// Only for validated local startup data. Activate with current rules and account.
     pub fn restore_tab(&mut self, tab: OrdinaryTab) -> SessionId {
+        self.restore_snapshot(tab, false)
+    }
+    pub fn restore_snapshot(&mut self, tab: OrdinaryTab, keep_reveal: bool) -> SessionId {
         let id = self.create_session(tab.draft.site, tab.draft.query);
         if let Some(feed) = tab.feed {
             let tab = self.tabs.get_mut(&id).unwrap();
             tab.background_since = Some(tokio::time::Instant::now());
             tab.suspended = Some(Suspended {
-                keep_reveal: false,
+                keep_reveal,
                 pending_eviction: true,
                 account: AccountScope::Anonymous,
                 data: Arc::new(feed),

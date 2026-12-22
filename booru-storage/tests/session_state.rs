@@ -698,3 +698,23 @@ async fn active_index_skips_private_and_closed_budget_drops_large_feed() {
     let back = a.reopen_closed().unwrap();
     assert_eq!(a.tab_phase(back), Some(TabPhase::Draft));
 }
+
+#[tokio::test]
+async fn restart_reveal_requires_opt_in_at_both_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let mut a = app(&paths, &Media::new());
+    let (id, _) = loaded(&mut a, false).await;
+    for (save, read) in [(true, true), (false, true), (true, false)] {
+        let mut state = SessionState::new(&paths);
+        state.keep_reveal(save);
+        state.save(&a, &[id], RestoreSession).unwrap();
+        state.keep_reveal(read);
+        let ids = state
+            .restore(&mut a, RestoreSession, |_| Some(RatingSelection::Default))
+            .unwrap();
+        assert_eq!(activate(&mut a, ids[0]).feed().temporary(), save && read);
+    }
+    let p: booru_storage::GuiPreferences = serde_json::from_str("{}").unwrap();
+    assert!(p.reset_search && p.reset_site && p.reset_restart);
+}

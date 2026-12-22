@@ -196,12 +196,15 @@ impl SavedFeed for TempFeed {
             .decode(&self.site)
     }
 }
-pub struct SessionState(AppPaths);
+pub struct SessionState(AppPaths, bool);
 impl SessionState {
     pub fn new(paths: &AppPaths) -> Self {
-        Self(paths.clone())
+        Self(paths.clone(), false)
     }
 
+    pub fn keep_reveal(&mut self, keep: bool) {
+        self.1 = keep;
+    }
     pub fn unload(&self, app: &mut AppFacade, id: SessionId) -> io::Result<bool> {
         let Some(draft) = app.session_draft(id) else {
             return Ok(false);
@@ -236,7 +239,7 @@ impl SessionState {
         let mut tabs = Vec::new();
         if mode == Startup::RestoreSession {
             for &id in order {
-                let Some(t) = app.startup_tab(id) else {
+                let Some(t) = app.startup_snapshot(id, self.1) else {
                     continue;
                 };
                 if Some(id) == current {
@@ -323,19 +326,22 @@ impl SessionState {
                     .filter(|_| d.ratings == ratings(&current))
                     .and_then(|v| serde_json::from_value::<Image>(v).ok()?.decode(&site))
                     .map(|mut f| {
-                        f.temporary = false;
+                        f.temporary &= self.1;
                         f
                     });
-                let id = app.restore_tab(OrdinaryTab {
-                    draft: SessionDraft {
-                        site,
-                        query: SearchQuery {
-                            tags,
-                            ratings: current,
+                let id = app.restore_snapshot(
+                    OrdinaryTab {
+                        draft: SessionDraft {
+                            site,
+                            query: SearchQuery {
+                                tags,
+                                ratings: current,
+                            },
                         },
+                        feed,
                     },
-                    feed,
-                });
+                    self.1,
+                );
                 if Some(i) == doc.active {
                     active = Some(id);
                 }
