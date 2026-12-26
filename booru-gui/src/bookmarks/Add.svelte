@@ -4,7 +4,7 @@
   import type { SearchPost, BookmarkDraft } from '../bridge/types';
   import { t } from '../text/catalog';
   import { describe } from '../text/search';
-  import { flatTree, initialFolders } from './library';
+  import { flatTree, initialFolders, changeFolder } from './library';
   let {
     api,
     post,
@@ -94,7 +94,13 @@
         <div class="choices">
           {#each flatTree(draft.folders, query) as f (f.id)}
             <label style:padding-left={Math.min(f.depth, 6) + 'rem'} title={f.path}>
-              <input type="checkbox" value={f.id} bind:group={selected} disabled={busy} />
+              <input
+                type="checkbox"
+                value={f.id}
+                checked={selected.includes(f.id)}
+                onchange={(e) => (selected = changeFolder(selected, f.id, e.currentTarget.checked))}
+                disabled={busy}
+              />
               <span>
                 {f.name}
                 {#if draft.members.includes(f.id)}<small>{t('bmExisting')}</small>{/if}

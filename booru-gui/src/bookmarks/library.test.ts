@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { initialFolders, flatTree } from './library';
+import { initialFolders, flatTree, changeFolder, windowRows, transfer } from './library';
 it('keeps existing links and deduplicates matching tag rules', () => {
   expect(initialFolders({ members: ['a', 'b'], suggested: ['b', 'c'] })).toEqual(['a', 'b', 'c']);
 });
@@ -13,7 +13,6 @@ it('search keeps parent paths and original sibling order', () => {
   expect(flatTree(items, 'c').map((f) => f.path)).toEqual(['a / c']);
   expect(flatTree(items, '').map((f) => f.id)).toEqual(['a', 'b', 'c']);
 });
-import { windowRows, transfer } from './library';
 it('reaches the last post and shares the bounded viewport with covers', () => {
   const end = windowRows(10003, 200000, 2400, 800);
   expect(end.end).toBe(10003);
@@ -29,4 +28,10 @@ it('adds from All and only removes a single membership from a folder', () => {
     from: 'b',
     to: null,
   });
+});
+it('changes just the visible checkbox while filtered folders stay selected', () => {
+  const selected = initialFolders({ members: ['a', 'b'], suggested: ['c'] });
+  const partial = changeFolder(selected, 'a', false);
+  expect(partial).toEqual(['b', 'c']);
+  expect(changeFolder(partial, 'a', true)).toEqual(['b', 'c', 'a']);
 });

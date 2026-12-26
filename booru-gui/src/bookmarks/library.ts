@@ -52,3 +52,8 @@ export function transfer(key: string, from: string, destination: string) {
     return;
   return { kind: 'move' as const, key, from, to: destination === 'unsorted' ? null : destination };
 }
+
+// A filtered-out checkbox is unmounted, but its membership is still part of Save.
+export function changeFolder(selected: string[], id: string, checked: boolean) {
+  return checked ? [...new Set([...selected, id])] : selected.filter((key) => key !== id);
+}
