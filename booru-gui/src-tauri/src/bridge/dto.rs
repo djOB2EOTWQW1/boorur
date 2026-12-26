@@ -137,15 +137,20 @@ pub enum Command {
         selections: Vec<String>,
         focus: Option<String>,
     },
-    Download {
+    DownloadPreview {
         selection: String,
     },
     Enqueue {
         selection: String,
     },
-    Folder,
-    SelectFolder {},
-    DefaultFolder,
+    SaveAs {
+        selection: String,
+        permanent: bool,
+    },
+    TemplatePreview {
+        folders: Vec<String>,
+        filename: String,
+    },
     CancelAndQuit,
     KeepRunning,
     Jobs,
@@ -236,9 +241,9 @@ pub enum Reply {
         after: Option<u32>,
         revision: u32,
     },
-    Folder {
-        path: Option<String>,
-        is_default: bool,
+    PreviewPath {
+        path: String,
+        quality: &'static str,
     },
     Context {
         context: String,
@@ -251,10 +256,6 @@ pub enum Reply {
         posts: Vec<Post>,
         skipped: Vec<Skipped>,
         has_next: bool,
-    },
-    Downloaded {
-        post: Id,
-        file: File,
     },
     Job {
         job_id: String,
@@ -346,6 +347,8 @@ pub enum Error {
     OriginalFailed,
     FileFailed,
     InvalidFolder,
+    DirectoryRequired,
+    InvalidTemplate,
     MetadataFailed { saved_file: File },
     Cancelled,
     DownloadFailed,
@@ -379,6 +382,7 @@ impl From<&DownloadError> for Error {
             DownloadError::Metadata { file, .. } => Self::MetadataFailed {
                 saved_file: file.into(),
             },
+            DownloadError::Plan(e) => (*e).into(),
             DownloadError::File(_) => Self::FileFailed,
             DownloadError::Original(_) => Self::OriginalFailed,
             DownloadError::Cancelled => Self::Cancelled,
@@ -473,6 +477,7 @@ pub struct Post {
     rating: &'static str,
     has_preview: bool,
     has_original: bool,
+    has_sample: bool,
 }
 impl Post {
     pub fn new(selection: String, selected: &VisiblePost) -> Self {
@@ -492,6 +497,7 @@ impl Post {
             media: (&p.media).into(),
             rating: name(p.rating),
             has_preview: p.preview_url().is_some(),
+            has_sample: p.sample_url().is_some(),
             has_original: p.download_url().is_ok(),
         }
     }
@@ -570,7 +576,6 @@ pub struct File {
 }
 impl From<&SavedFile> for File {
     fn from(f: &SavedFile) -> Self {
-        // The download directory is checked before submission. File names are ASCII.
         Self {
             path: f.path.to_string_lossy().into_owned(),
             bytes_written: f.bytes_written.to_string(),
@@ -582,6 +587,7 @@ pub struct Job {
     job_id: String,
     post: Id,
     state: State,
+    quality: &'static str,
     attempt: u8,
     bytes_written: String,
     total_bytes: Option<String>,
@@ -607,6 +613,7 @@ pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
         .map(|(index, j)| Job {
             job_id: (index + 1).to_string(),
             post: (&j.post).into(),
+            quality: quality(j.quality),
             attempt: j.attempt,
             bytes_written: j.bytes_written.to_string(),
             total_bytes: j.total_bytes.map(|n| n.to_string()),
@@ -713,6 +720,33 @@ impl From<&booru_core::MediaMetadata> for Media {
                 Animation => "animation",
                 Video => "video",
             }),
+        }
+    }
+}
+
+pub fn quality(value: booru_core::DownloadQuality) -> &'static str {
+    match value {
+        booru_core::DownloadQuality::Original => "original",
+        booru_core::DownloadQuality::Sample => "sample",
+    }
+}
+impl From<booru_core::DownloadPlanError> for Error {
+    fn from(e: booru_core::DownloadPlanError) -> Self {
+        use booru_core::DownloadPlanError::*;
+        match e {
+            DirectoryRequired => Self::DirectoryRequired,
+            InvalidTemplate => Self::InvalidTemplate,
+            MissingOriginal | MissingSampleAndOriginal => Self::MissingOriginalUrl,
+            _ => Self::DownloadFailed,
+        }
+    }
+}
+impl From<booru_core::SessionDownloadError> for Error {
+    fn from(e: booru_core::SessionDownloadError) -> Self {
+        match e {
+            booru_core::SessionDownloadError::Selection(_) => Self::UnknownSelection,
+            booru_core::SessionDownloadError::Plan(e) => e.into(),
+            _ => Self::DownloadFailed,
         }
     }
 }

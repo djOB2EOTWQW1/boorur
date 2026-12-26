@@ -76,6 +76,14 @@ pub struct DownloadRoot {
 }
 
 impl DownloadRoot {
+    pub fn directory(&self) -> PathBuf {
+        if self.pictures {
+            self.base.join("boorur")
+        } else {
+            self.base.clone()
+        }
+    }
+
     pub fn manual(base: PathBuf) -> Result<Self, DownloadPlanError> {
         if !base.is_absolute() || base.components().any(|c| c == Component::ParentDir) {
             return Err(DownloadPlanError::DirectoryRequired);

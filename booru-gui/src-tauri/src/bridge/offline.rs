@@ -346,6 +346,7 @@ pub fn start(previews: Previews) -> Result<Session> {
         .filter(|dir| dir.is_absolute() && dir.is_dir())
         .ok_or(Error::Unavailable)?;
     let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
+    std::fs::create_dir_all(paths.downloads_dir()).map_err(|_| Error::InvalidFolder)?;
     let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
     let media = Arc::new(Media::default());
     let store = Arc::new(DiskDownloadStore::from_paths(&paths));
@@ -353,13 +354,12 @@ pub fn start(previews: Previews) -> Result<Session> {
         media.clone(),
         Arc::new(DiskThumbnailCache::new(cache)),
         media,
-        store.clone(),
+        store,
     );
     let mut session = Session::new(
         facade,
         &paths,
-        store,
-        paths.downloads_dir(),
+        Some(paths.downloads_dir()),
         previews,
         provider,
     )?;

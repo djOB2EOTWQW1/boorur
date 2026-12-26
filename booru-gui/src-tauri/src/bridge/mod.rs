@@ -182,14 +182,6 @@ impl Bridge {
                 let result = request.await;
                 self.with_client(client, |s| s.finish(&context, revision, result))
             }
-            Command::Download { selection } => {
-                let request = self.with_client(client, |s| s.download(&selection))?;
-                let reply = request.await;
-                self.with_client(client, |s| {
-                    s.validate_download(&selection)?;
-                    reply
-                })
-            }
             other => self.with_client(client, |s| s.execute(other)),
         }
     }
@@ -327,13 +319,20 @@ async fn bridge_call(
             .await
             .map_err(|_| Error::Unavailable)?
         }
-        Command::SelectFolder {} => {
-            state.with_client(&scope, |_| Ok(()))?;
+        Command::SaveAs {
+            selection,
+            permanent,
+        } => {
+            let revision = state.with_client(&scope, |s| s.begin_choice(&selection))?;
             let choice = pick_folder(&window).await?;
-            state.with_client(&scope, |s| match choice {
-                Some(path) => s.set_folder(Some(path)),
-                None => Ok(s.folder()),
+            let app = window.app_handle().clone();
+            tokio::task::spawn_blocking(move || {
+                app.state::<Bridge>().with_client(&scope, |s| {
+                    s.finish_choice(&selection, &revision, choice, permanent)
+                })
             })
+            .await
+            .map_err(|_| Error::Unavailable)?
         }
         Command::CancelAndQuit => {
             let mut jobs = state.with_client(&scope, |s| Ok(s.cancel_all()))?;

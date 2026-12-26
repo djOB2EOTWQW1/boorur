@@ -26,9 +26,9 @@ use booru_core::{
     PageRequest, PostId, Provider, Rating, RatingSelection, SearchQuery, SessionId, TabSession,
     Tag, visibility::VisiblePost,
 };
-use booru_storage::{AppPaths, DiskDownloadStore, FileStore, PreferenceStore, RuleStore};
+use booru_storage::{AppPaths, PreferenceStore, RuleStore};
 #[cfg(not(feature = "bridge-offline"))]
-use booru_storage::{CachePolicy, CacheStore, DiskThumbnailCache, open_profile};
+use booru_storage::{CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache, open_profile};
 use tauri::ipc::Channel;
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -49,28 +49,21 @@ pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session
         Arc::new(HttpThumbnailSource::new().map_err(|_| Error::Unavailable)?),
         Arc::new(DiskThumbnailCache::new(cache)),
         Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
-        store.clone(),
-    );
-    Session::new(
-        facade,
-        paths,
         store,
-        paths.downloads_dir(),
-        previews,
-        |site| match site {
-            booru_api::gelbooru::SITE => {
-                let credentials =
-                    booru_storage::SiteCredentials::load(&booru_core::SiteId::new(site).unwrap())?;
-                Ok(Arc::new(booru_api::gelbooru::GelbooruProvider::new(
-                    &credentials.account,
-                    &credentials.api_key,
-                )?))
-            }
-            "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
-            "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
-            _ => Err(Error::UnknownSite),
-        },
-    )
+    );
+    Session::new(facade, paths, None, previews, |site| match site {
+        booru_api::gelbooru::SITE => {
+            let credentials =
+                booru_storage::SiteCredentials::load(&booru_core::SiteId::new(site).unwrap())?;
+            Ok(Arc::new(booru_api::gelbooru::GelbooruProvider::new(
+                &credentials.account,
+                &credentials.api_key,
+            )?))
+        }
+        "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
+        "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
+        _ => Err(Error::UnknownSite),
+    })
 }
 
 // Replacing a subscription closes its old channel producer, including on reload.
@@ -152,16 +145,13 @@ pub struct Session {
     history: preferences::HistoryState,
     preference_folders: HashMap<String, (String, PathBuf)>,
     preference_folder_serial: u64,
-    temporary_folder: Option<PathBuf>,
+    offline_folder: Option<PathBuf>,
     rules: RuleStore,
     rule_revision: u64,
     locate_rule: Option<String>,
     account: u64,
     facade: AppFacade,
     pub(super) provider: fn(&str) -> Result<Arc<dyn Provider>>,
-    default_store: Arc<DiskDownloadStore>,
-    default_folder: PathBuf,
-    folder: PathBuf,
     quitting: bool,
     confirming: bool,
     client: u64,
@@ -178,8 +168,7 @@ impl Session {
     pub fn new(
         facade: AppFacade,
         paths: &AppPaths,
-        default_store: Arc<DiskDownloadStore>,
-        default_folder: PathBuf,
+        offline_folder: Option<PathBuf>,
         previews: Previews,
         provider: fn(&str) -> Result<Arc<dyn Provider>>,
     ) -> Result<Self> {
@@ -206,15 +195,12 @@ impl Session {
             history: Default::default(),
             preference_folders: Default::default(),
             preference_folder_serial: 0,
-            temporary_folder: None,
+            offline_folder,
             rule_revision: 0,
             locate_rule: None,
             rules: RuleStore::open(paths).map_err(|_| Error::Unavailable)?,
             facade,
             provider,
-            default_store,
-            folder: default_folder.clone(),
-            default_folder,
             quitting: false,
             confirming: false,
             client: 0,
@@ -227,7 +213,6 @@ impl Session {
             offline_root: None,
         };
         session.layout.order.push("0".into());
-        session.set_folder(None)?;
         session.open_history_on_start(paths);
         Ok(session)
     }
@@ -299,6 +284,9 @@ impl Session {
                 id: self.locate_rule.take(),
             }),
             ("settings", Command::EditRules { revision, edit }) => self.edit_rules(&revision, edit),
+            ("settings", Command::TemplatePreview { folders, filename }) => {
+                self.template_preview(folders, filename)
+            }
             ("settings", Command::Preferences) => self.preferences_reply(),
             ("settings", Command::EditPreferences { revision, edit }) => {
                 self.preference_edit(client, false, &revision, edit)
@@ -788,26 +776,76 @@ impl Session {
         if self.quitting {
             return Err(Error::Stale);
         }
-        if self.folder.to_str().is_none() {
-            return Err(Error::FileFailed);
-        }
         Ok(post)
     }
 
-    pub fn download(
+    fn options(
         &self,
+        prefs: &booru_storage::DownloadPreferences,
+        choice: Option<PathBuf>,
+    ) -> Result<booru_core::DownloadOptions> {
+        let fallback = self
+            .offline_folder
+            .clone()
+            .filter(|_| prefs.directory().is_none());
+        Ok(prefs.options(choice.or(fallback))?)
+    }
+
+    pub fn begin_choice(&self, key: &str) -> Result<String> {
+        self.validate_download(key)?;
+        let post = self.downloadable(key)?.post();
+        if self
+            .jobs
+            .borrow()
+            .iter()
+            .any(|j| j.post == post.id && j.state.active())
+        {
+            return Err(Error::PostActive);
+        }
+        Ok(self.preferences.snapshot().revision.to_string())
+    }
+
+    pub fn finish_choice(
+        &mut self,
         key: &str,
-    ) -> Result<impl Future<Output = Result<Reply>> + Send + use<>> {
-        let request = self
-            .facade
-            .session_download(self.id()?, self.downloadable(key)?)
-            .map_err(|_| Error::UnknownSelection)?;
-        Ok(async move {
-            let saved = request.await.map_err(|e| Error::from(&e))?;
-            Ok(Reply::Downloaded {
-                post: (&saved.id).into(),
-                file: (&saved.file).into(),
-            })
+        revision: &str,
+        path: Option<PathBuf>,
+        permanent: bool,
+    ) -> Result<Reply> {
+        if self.begin_choice(key)? != revision {
+            return Err(Error::Stale);
+        }
+        let Some(path) = path else {
+            return Ok(Reply::Done);
+        };
+        if path.to_str().is_none() {
+            return Err(Error::InvalidFolder);
+        }
+        if permanent {
+            self.persist_directory(revision, path)?;
+            self.enqueue(key, None)
+        } else {
+            self.enqueue(key, Some(path))
+        }
+    }
+
+    pub fn enqueue(&self, key: &str, choice: Option<PathBuf>) -> Result<Reply> {
+        let post = self.downloadable(key)?;
+        let options = self.options(&self.preferences.snapshot().preferences.downloads, choice)?;
+        let id = self.facade.session_enqueue_planned(
+            self.id()?,
+            post,
+            options,
+            Arc::new(booru_storage::local_download_date),
+        )?;
+        let index = self
+            .jobs
+            .borrow()
+            .iter()
+            .position(|j| j.id == id)
+            .ok_or(Error::UnknownJob)?;
+        Ok(Reply::Job {
+            job_id: (index + 1).to_string(),
         })
     }
 
@@ -818,32 +856,6 @@ impl Session {
             .and_then(|n| n.checked_sub(1))
             .and_then(|i| self.jobs.borrow().get(i).map(|job| job.id))
             .ok_or(Error::UnknownJob)
-    }
-
-    pub fn folder(&self) -> Reply {
-        Reply::Folder {
-            path: self.folder.to_str().map(str::to_owned),
-            is_default: self.temporary_folder.is_none(),
-        }
-    }
-
-    pub fn set_folder(&mut self, chosen: Option<PathBuf>) -> Result<Reply> {
-        let snapshot = self.preferences.snapshot();
-        let fallback = snapshot.preferences.downloads.directory();
-        let (folder, store) = match chosen.as_deref().or(fallback) {
-            Some(path) => {
-                if !path.is_absolute() || path.to_str().is_none() {
-                    return Err(Error::InvalidFolder);
-                }
-                let store = self.default_store.with_files(FileStore::in_directory(path));
-                (path.to_path_buf(), Arc::new(store))
-            }
-            None => (self.default_folder.clone(), self.default_store.clone()),
-        };
-        self.temporary_folder = chosen;
-        self.folder = folder;
-        self.facade.set_download_store(store);
-        Ok(self.folder())
     }
 
     pub fn prevent_close(&mut self) -> bool {
@@ -1060,9 +1072,9 @@ impl Session {
                 self.confirming = false;
                 Ok(Reply::Done)
             }
-            Command::Folder => Ok(self.folder()),
-            Command::DefaultFolder => self.set_folder(None),
-            Command::SelectFolder {} | Command::CancelAndQuit => Err(Error::InvalidArguments),
+            Command::SaveAs { .. } | Command::TemplatePreview { .. } | Command::CancelAndQuit => {
+                Err(Error::InvalidArguments)
+            }
             Command::Visible {
                 revision,
                 selections,
@@ -1072,19 +1084,20 @@ impl Session {
                 self.visible(revision, selections, focus, retain_hidden)?;
                 Ok(Reply::Done)
             }
-            Command::Enqueue { selection } => {
-                let id = self
-                    .facade
-                    .session_enqueue(self.id()?, self.downloadable(&selection)?)
-                    .map_err(|_| Error::UnknownSelection)?;
-                let index = self
-                    .jobs
-                    .borrow()
-                    .iter()
-                    .position(|j| j.id == id)
-                    .ok_or(Error::UnknownJob)?;
-                Ok(Reply::Job {
-                    job_id: (index + 1).to_string(),
+            Command::Enqueue { selection } => self.enqueue(&selection, None),
+            Command::DownloadPreview { selection } => {
+                let post = self.downloadable(&selection)?;
+                let opts =
+                    self.options(&self.preferences.snapshot().preferences.downloads, None)?;
+                let preview = self.facade.session_download_preview(
+                    self.id()?,
+                    post,
+                    &opts,
+                    booru_storage::local_download_date().ok(),
+                )?;
+                Ok(Reply::PreviewPath {
+                    path: preview.path.to_string_lossy().into_owned(),
+                    quality: dto::quality(preview.quality),
                 })
             }
             Command::Jobs => Ok(Reply::Jobs {
@@ -1112,7 +1125,7 @@ impl Session {
                 self.queue = None;
                 Ok(Reply::Done)
             }
-            Command::Search { .. } | Command::LoadMore { .. } | Command::Download { .. } => {
+            Command::Search { .. } | Command::LoadMore { .. } => {
                 unreachable!("handled asynchronously")
             }
         }

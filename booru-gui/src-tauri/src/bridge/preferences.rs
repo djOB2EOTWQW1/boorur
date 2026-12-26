@@ -38,6 +38,10 @@ pub(in crate::bridge) struct Preferences {
     history_unavailable: bool,
     welcome_completed: bool,
     download_folder: Option<String>,
+    system_folder: bool,
+    download_quality: &'static str,
+    download_folders: Vec<String>,
+    download_filename: String,
     active_site: Option<String>,
     sites: BTreeMap<&'static str, SitePolicy>,
 }
@@ -79,6 +83,12 @@ pub(in crate::bridge) enum PreferenceEdit {
     },
     DownloadFolder {
         folder_token: String,
+    },
+    ResetFolder,
+    DownloadScheme {
+        quality: String,
+        folders: Vec<String>,
+        filename: String,
     },
     ResetAppearance,
     Welcome {
@@ -161,12 +171,14 @@ impl Session {
             history: p.history,
             history_unavailable: self.history.blocked,
             welcome_completed: p.welcome_completed,
-            download_folder: p
-                .downloads
-                .directory()
-                .unwrap_or(&self.default_folder)
-                .to_str()
-                .map(str::to_owned),
+            download_folder: self
+                .options(&p.downloads, None)
+                .ok()
+                .and_then(|o| o.root.directory().to_str().map(str::to_owned)),
+            system_folder: p.downloads.directory().is_none(),
+            download_quality: quality(p.downloads.quality()),
+            download_folders: p.downloads.folders().to_vec(),
+            download_filename: p.downloads.filename().into(),
             active_site: self.tab.site.as_ref().map(|s| s.as_str().into()),
             sites: SITES
                 .into_iter()
@@ -325,6 +337,32 @@ impl Session {
                 self.set_preference_folder(&mut next, owner, &folder_token)?;
                 used_folder = true;
             }
+            PreferenceEdit::ResetFolder => {
+                let d = &next.downloads;
+                next.downloads = DownloadPreferences::new(
+                    None,
+                    d.quality(),
+                    d.folders().to_vec(),
+                    d.filename().into(),
+                )?;
+            }
+            PreferenceEdit::DownloadScheme {
+                quality,
+                folders,
+                filename,
+            } => {
+                let q = match quality.as_str() {
+                    "original" => booru_core::DownloadQuality::Original,
+                    "sample" => booru_core::DownloadQuality::Sample,
+                    _ => return Err(Error::InvalidArguments),
+                };
+                next.downloads = DownloadPreferences::new(
+                    next.downloads.directory().map(PathBuf::from),
+                    q,
+                    folders,
+                    filename,
+                )?;
+            }
             PreferenceEdit::ResetAppearance => {
                 let defaults = GuiPreferences::default();
                 next.theme = defaults.theme;
@@ -415,11 +453,6 @@ impl Session {
             self.snapshots
                 .save(&self.facade, &[], after.preferences.startup)
                 .map_err(|_| Error::Unavailable)?;
-        }
-        if before.preferences.downloads != after.preferences.downloads
-            && self.temporary_folder.is_none()
-        {
-            self.set_folder(None)?;
         }
         if before.preferences.history != after.preferences.history || self.history.blocked {
             let _ = self.reset_history(after.preferences.history);
@@ -546,5 +579,69 @@ impl Session {
             .favorite(&site, &name, true)
             .map_err(|_| Error::Unavailable)?;
         Ok(Reply::Done)
+    }
+}
+
+impl Session {
+    pub(super) fn persist_directory(&mut self, revision: &str, path: PathBuf) -> Result<()> {
+        let before = self.preferences.snapshot();
+        if before.revision.to_string() != revision {
+            return Err(Error::Stale);
+        }
+        let d = &before.preferences.downloads;
+        let next = DownloadPreferences::new(
+            Some(path),
+            d.quality(),
+            d.folders().to_vec(),
+            d.filename().into(),
+        )?;
+        match self
+            .preferences
+            .apply(before.revision, |p| p.downloads = next)
+        {
+            Ok(_) => {
+                self.broadcast_preferences();
+                Ok(())
+            }
+            Err(PreferenceError::Conflict) => {
+                self.reload_preferences(&before)?;
+                Err(Error::Stale)
+            }
+            Err(_) => Err(Error::Unavailable),
+        }
+    }
+    pub(super) fn template_preview(&self, folders: Vec<String>, filename: String) -> Result<Reply> {
+        use booru_core::{DownloadQuality, Post, PostId, Rating, Tag};
+        let snapshot = self.preferences.snapshot();
+        let draft = DownloadPreferences::new(
+            snapshot
+                .preferences
+                .downloads
+                .directory()
+                .map(PathBuf::from),
+            DownloadQuality::Original,
+            folders,
+            filename,
+        )?;
+        let opts = self.options(&draft, None)?;
+        let post = Post::new(
+            PostId {
+                site: site_id("gelbooru")?,
+                number: 5510179,
+            },
+            vec![],
+            Rating::General,
+            None,
+            Some("https://example.invalid/example.png".into()),
+        );
+        let example = opts.preview(
+            &post,
+            Some(&[Tag::new("sky").unwrap()]),
+            booru_storage::local_download_date().ok(),
+        )?;
+        Ok(Reply::PreviewPath {
+            path: example.path.to_string_lossy().into_owned(),
+            quality: quality(example.quality),
+        })
     }
 }

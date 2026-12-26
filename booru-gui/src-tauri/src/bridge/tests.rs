@@ -130,7 +130,7 @@ async fn filtered_selections_revoke_on_exit_replacement_and_policy_change() {
         .unwrap();
     assert_eq!(c.status(&private), 404);
     assert_eq!(c.page(&empty["context"], 4).await["posts"], json!([]));
-    for op in ["download", "enqueue"] {
+    for op in ["download_preview", "enqueue"] {
         assert!(matches!(
             c.call(json!({"op":op,"selection":sel})).await,
             Err(Error::UnknownSelection)
@@ -249,21 +249,39 @@ async fn queue_survives_site_switch_and_retry_keeps_the_job_id() {
 }
 
 #[tokio::test]
-async fn single_download_reports_the_published_file_and_handles_missing_links() {
-    let c = Client::new();
+async fn preview_and_planned_download_use_current_preferences_only() {
+    let mut c = Client::new();
     let page = c.page(&c.open().await, 1).await;
     assert!(matches!(
-        c.call(json!({"op":"download","selection":page["posts"][1]["selection"]}))
+        c.call(json!({"op":"enqueue","selection":page["posts"][1]["selection"]}))
             .await,
         Err(Error::MissingOriginalUrl)
     ));
-    let reply = c
-        .call(json!({"op":"download","selection":page["posts"][0]["selection"]}))
+    let selection = &page["posts"][0]["selection"];
+    for op in ["download", "save_as", "enqueue", "open_saved", "open_post"] {
+        assert!(
+            c.call(json!({"op":op,"selection":selection,"path":"/tmp/evil"}))
+                .await
+                .is_err()
+        );
+    }
+    let preview = c
+        .call(json!({"op":"download_preview","selection":selection}))
         .await
         .unwrap();
-    let bytes = std::fs::read(reply["file"]["path"].as_str().unwrap()).unwrap();
+    assert_eq!(preview["quality"], "original");
+    c.call(json!({"op":"enqueue","selection":selection}))
+        .await
+        .unwrap();
+    let done = c
+        .event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    let job = &done["jobs"][0];
+    assert_eq!(job["quality"], "original");
+    let file = &job["saved_file"];
+    let bytes = std::fs::read(file["path"].as_str().unwrap()).unwrap();
     assert_eq!(bytes, include_bytes!("../../icons/icon.png"));
-    assert_eq!(reply["file"]["bytes_written"], bytes.len().to_string());
+    assert_eq!(file["bytes_written"], bytes.len().to_string());
 }
 
 #[tokio::test]
@@ -272,11 +290,13 @@ async fn closing_main_releases_the_offline_store_and_revokes_the_last_uri() {
     let page = c.page(&c.open().await, 1).await;
     let selection = &page["posts"][0]["selection"];
     let uri = c.ready(selection, 1).await;
-    let saved = c
-        .call(json!({"op":"download","selection":selection}))
+    c.call(json!({"op":"enqueue","selection":selection}))
         .await
         .unwrap();
-    let file = std::path::Path::new(saved["file"]["path"].as_str().unwrap());
+    let saved = c
+        .event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    let file = std::path::Path::new(saved["jobs"][0]["saved_file"]["path"].as_str().unwrap());
     assert!(file.is_file());
     c.bridge.shutdown();
     assert!(!file.exists());
@@ -448,23 +468,15 @@ async fn sample_is_scoped_to_the_focused_visible_selection() {
 #[tokio::test]
 async fn directory_and_quit_are_managed_by_rust() {
     let mut c = Client::new();
-    let default = c.call(json!({"op":"folder"})).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    assert!(
-        c.call(json!({"op":"select_folder","path":dir.path()}))
-            .await
-            .is_err()
-    );
-    c.bridge
-        .with_client(&c.scope(), |s| s.set_folder(Some(dir.path().into())))
-        .unwrap();
     let selection = c.page(&c.open().await, 1).await["posts"][0]["selection"].clone();
     let add = json!({"op":"enqueue","selection":selection});
-    c.call(add.clone()).await.unwrap();
-    assert_eq!(
-        c.call(json!({"op":"default_folder"})).await.unwrap(),
-        default
-    );
+    let key = selection.as_str().unwrap();
+    let prefs = c.call(json!({"op":"preferences"})).await.unwrap();
+    c.bridge
+        .with_client(&c.scope(), |s| s.enqueue(key, Some(dir.path().into())))
+        .unwrap();
+    assert_eq!(prefs, c.call(json!({"op":"preferences"})).await.unwrap());
     let done = c
         .event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
         .await;
@@ -536,7 +548,7 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
         let jobs = done["jobs"].as_array().unwrap();
         let job = jobs.iter().find(|j| j["post"]["site"] == site).unwrap();
         assert_eq!(job["post"]["number"], "55");
-        let file = paths.downloads_dir().join(format!("post-{site}-55.webp"));
+        let file = paths.downloads_dir().join(format!("{site}/55.webp"));
         assert_eq!(job["saved_file"]["path"], json!(file));
         assert_eq!(
             job["saved_file"]["bytes_written"],
@@ -931,32 +943,7 @@ async fn preference_folder_is_a_single_use_native_choice_and_survives_cancel() {
         .await
         .unwrap();
     assert_eq!(saved["preferences"]["download_folder"], json!(dir.path()));
-    assert_eq!(
-        c.call(json!({"op":"folder"})).await.unwrap()["path"],
-        json!(dir.path())
-    );
-
-    assert_eq!(
-        c.call(json!({"op":"folder"})).await.unwrap()["is_default"],
-        true
-    );
-    let built_in = c
-        .bridge
-        .with_client(&c.scope(), |s| {
-            let path = s
-                .offline_root
-                .as_ref()
-                .unwrap()
-                .path()
-                .join("data/downloads");
-            s.set_folder(Some(path))
-        })
-        .unwrap();
-    assert_eq!(serde_json::to_value(built_in).unwrap()["is_default"], false);
-    let reset = c.call(json!({"op":"default_folder"})).await.unwrap();
-    assert_eq!(reset["is_default"], true);
-    assert_eq!(reset["path"], json!(dir.path()));
-
+    assert_eq!(saved["preferences"]["system_folder"], false);
     let settings = c
         .bridge
         .with_client(&c.scope(), |s| {
@@ -1487,4 +1474,83 @@ async fn search_and_site_resets_are_independent() {
         let other = c.page(&opened["context"], 1).await;
         assert_eq!(other["shown"], !site);
     }
+}
+
+#[tokio::test]
+async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root() {
+    let c = Client::new();
+    c.call(
+        json!({"op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}}),
+    )
+    .await
+    .unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let aux = |v| {
+        c.bridge
+            .aux("settings", &settings, serde_json::from_value(v).unwrap())
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    let page = c.page(&c.open().await, 1).await;
+    let key = page["posts"][0]["selection"].as_str().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            assert_eq!(s.begin_choice(key)?, "1");
+            s.finish_choice(key, "1", None, true)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"],
+        json!([])
+    );
+    assert!(matches!(
+        aux(json!({"op":"template_preview","folders":[".."],"filename":"{id}"})),
+        Err(Error::InvalidTemplate)
+    ));
+    let example =
+        aux(json!({"op":"template_preview","folders":["{query}","{site}"],"filename":"{id}"}))
+            .unwrap();
+    assert!(
+        example["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("sky/gelbooru/5510179.png")
+    );
+    aux(json!({"op":"edit_preferences","revision":"1","edit":{"kind":"download_scheme","quality":"sample","folders":[],"filename":"{site}-{id}"}})).unwrap();
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            assert!(matches!(
+                s.finish_choice(key, "1", Some(dir.path().into()), true),
+                Err(Error::Stale)
+            ));
+            s.finish_choice(key, "2", Some(dir.path().into()), true)?;
+            Ok(())
+        })
+        .unwrap();
+    let prefs = c.call(json!({"op":"preferences"})).await.unwrap();
+    assert_eq!(prefs["preferences"]["download_folder"], json!(dir.path()));
+    assert_eq!(prefs["preferences"]["download_quality"], "sample");
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"][0]["quality"],
+        "original"
+    );
+    c.call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert!(
+        c.bridge
+            .with_client(&c.scope(), |s| s.finish_choice(
+                key,
+                "3",
+                Some(dir.path().into()),
+                true
+            ))
+            .is_err()
+    );
 }
