@@ -250,11 +250,8 @@ impl PendingFile {
                 base_path.with_file_name(format!("{stem} ({suffix}).{extension}"))
             };
             match temp.persist_noclobber(&path) {
-                Ok(_) => {
-                    return Ok(SavedFile {
-                        path,
-                        bytes_written,
-                    });
+                Ok(file) => {
+                    return Ok(SavedFile::published(path, bytes_written, &file));
                 }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
                     temp = e.file;

@@ -24,6 +24,7 @@ fn diagnostics_keep_only_machine_readable_causes() {
     }
     let err = DownloadError::Metadata {
         file: SavedFile {
+            identity: None,
             path: "/private/location".into(),
             bytes_written: 4,
         },

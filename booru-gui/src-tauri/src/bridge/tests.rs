@@ -291,6 +291,7 @@ async fn closing_main_releases_the_offline_store_and_revokes_the_last_uri() {
 fn metadata_failure_exposes_the_publication_without_internal_diagnostics() {
     let error = booru_core::DownloadError::Metadata {
         file: booru_core::SavedFile {
+            identity: None,
             path: "test.png".into(),
             bytes_written: u64::MAX,
         },

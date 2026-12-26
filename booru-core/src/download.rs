@@ -10,6 +10,49 @@ use crate::{DownloadDestination, DownloadPlanError, DownloadUnavailable, Post, P
 pub struct SavedFile {
     pub path: PathBuf,
     pub bytes_written: u64,
+    /// Process-local proof of publication, never included in the wire format.
+    pub identity: Option<FileIdentity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileIdentity {
+    device: u64,
+    inode: u64,
+    change: (i64, i64),
+}
+
+impl SavedFile {
+    pub fn published(path: PathBuf, bytes_written: u64, file: &std::fs::File) -> Self {
+        Self {
+            path,
+            bytes_written,
+            identity: file.metadata().ok().and_then(|m| Self::identity(&m)),
+        }
+    }
+
+    fn identity(metadata: &std::fs::Metadata) -> Option<FileIdentity> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(FileIdentity {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                change: (metadata.ctime(), metadata.ctime_nsec()),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+
+    pub fn matches(&self, metadata: &std::fs::Metadata) -> bool {
+        metadata.is_file()
+            && metadata.len() == self.bytes_written
+            && self.identity.is_some()
+            && self.identity == Self::identity(metadata)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

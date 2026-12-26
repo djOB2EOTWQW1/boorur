@@ -67,6 +67,7 @@ impl QueueDownloadStore for Store {
             published.send(done).unwrap();
             wait.await.unwrap();
             Ok(SavedFile {
+                identity: None,
                 bytes_written: 8,
                 path: "image".into(),
             })

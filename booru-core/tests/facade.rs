@@ -172,6 +172,7 @@ impl QueueDownloadStore for Memory {
         let bytes = control.read(original.body.next_chunk()).await?.unwrap();
         control.begin_publication()?;
         Ok(SavedFile {
+            identity: None,
             path: format!("{}-{}", id.site, id.number).into(),
             bytes_written: bytes.len() as u64,
         })
