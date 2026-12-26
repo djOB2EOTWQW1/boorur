@@ -588,3 +588,26 @@ fn viewer_preferences_are_optional_and_revisioned() {
         p.viewer
     );
 }
+#[test]
+fn playback_defaults_limits_and_roundtrip() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let p = store.snapshot().preferences.clone();
+    assert!(serde_json::to_value(&p).unwrap().get("playback").is_none());
+    assert!(p.playback.mute && p.playback.repeat && p.playback.video == [false, true, true]);
+    for (volume, cache) in [(101, 8), (100, 0), (0, 9)] {
+        let mut value = serde_json::to_value(p.playback).unwrap();
+        value["volume"] = volume.into();
+        value["cache"] = cache.into();
+        assert!(serde_json::from_value::<booru_storage::PlaybackPreferences>(value).is_err());
+    }
+    store.apply(0, |p| p.playback.animation[0] = true).unwrap();
+    assert!(
+        PreferenceStore::open(&paths)
+            .unwrap()
+            .snapshot()
+            .preferences
+            .playback
+            .animation[0]
+    );
+}

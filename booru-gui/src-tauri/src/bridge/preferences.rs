@@ -27,6 +27,7 @@ pub(in crate::bridge) struct Preferences {
     default_site: String,
     startup: Startup,
     viewer: booru_storage::ViewerPreferences,
+    playback: booru_storage::PlaybackPreferences,
     bookmark_original: bool,
     unload_minutes: Option<u32>,
     unload_mib: Option<u64>,
@@ -54,6 +55,9 @@ pub(in crate::bridge) enum PreferenceEdit {
     Unload {
         minutes: Option<std::num::NonZeroU32>,
         mib: Option<std::num::NonZeroU32>,
+    },
+    Playback {
+        playback: booru_storage::PlaybackPreferences,
     },
     Viewer {
         viewer: booru_storage::ViewerPreferences,
@@ -169,6 +173,7 @@ impl Session {
             default_site: p.default_site.as_str().into(),
             startup: p.startup,
             viewer: p.viewer,
+            playback: p.playback,
             bookmark_original: p.bookmark_original,
             unload_minutes: p.unload_minutes.map(|v| v.get()),
             unload_mib: p.unload_memory_bytes.map(|v| v.get() / 1048576),
@@ -311,6 +316,7 @@ impl Session {
             }
             PreferenceEdit::DefaultSite { site } => next.default_site = site_id(&site)?,
             PreferenceEdit::Viewer { viewer } => next.viewer = viewer,
+            PreferenceEdit::Playback { playback } => next.playback = playback,
             PreferenceEdit::BookmarkOriginal { enabled } => next.bookmark_original = enabled,
             PreferenceEdit::Startup { mode } => next.startup = mode,
             PreferenceEdit::Theme { theme } => next.theme = theme,

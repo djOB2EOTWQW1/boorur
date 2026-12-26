@@ -258,6 +258,11 @@ pub struct GuiPreferences {
     pub viewer: ViewerPreferences,
     #[serde(
         deserialize_with = "settings_object",
+        skip_serializing_if = "PlaybackPreferences::is_default"
+    )]
+    pub playback: PlaybackPreferences,
+    #[serde(
+        deserialize_with = "settings_object",
         skip_serializing_if = "DownloadPreferences::is_default"
     )]
     pub downloads: DownloadPreferences,
@@ -284,6 +289,7 @@ impl Default for GuiPreferences {
             welcome_completed: false,
             bookmark_original: false,
             viewer: Default::default(),
+            playback: Default::default(),
             downloads: DownloadPreferences::default(),
             ratings: BTreeMap::new(),
         }
@@ -579,6 +585,58 @@ pub struct ViewerPreferences {
     pub swap: bool,
 }
 impl ViewerPreferences {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlaybackPreferences {
+    /// Feed, panel, viewer.
+    pub video: [bool; 3],
+    pub animation: [bool; 3],
+    pub external: bool,
+    pub mute: bool,
+    pub repeat: bool,
+    pub remember: bool,
+    pub minimize: bool,
+    pub controls: bool,
+    #[serde(deserialize_with = "volume")]
+    pub volume: u8,
+    #[serde(deserialize_with = "cache")]
+    pub cache: u8,
+}
+fn volume<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = u8::deserialize(d)?;
+    if v > 100 {
+        return Err(serde::de::Error::custom("volume outside 0..100"));
+    }
+    Ok(v)
+}
+fn cache<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = u8::deserialize(d)?;
+    if !(1..=8).contains(&v) {
+        return Err(serde::de::Error::custom("cache outside 1..8"));
+    }
+    Ok(v)
+}
+impl Default for PlaybackPreferences {
+    fn default() -> Self {
+        Self {
+            video: [false, true, true],
+            animation: [false, true, true],
+            external: false,
+            mute: true,
+            repeat: true,
+            remember: true,
+            minimize: true,
+            controls: false,
+            volume: 50,
+            cache: 8,
+        }
+    }
+}
+impl PlaybackPreferences {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
