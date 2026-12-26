@@ -63,7 +63,9 @@ impl Registry {
             self.select(None);
         }
         self.entries.retain(|selection, _| {
-            selection == SAMPLE || self.visible.values().any(|(s, _)| s == selection)
+            selection.starts_with("book:")
+                || selection == SAMPLE
+                || self.visible.values().any(|(s, _)| s == selection)
         });
         self.generation
     }

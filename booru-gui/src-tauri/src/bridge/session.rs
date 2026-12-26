@@ -222,6 +222,7 @@ impl Session {
     }
 
     pub fn connect(&mut self, events: Channel<Event>) -> String {
+        self.invalidate_library();
         self.retire();
         if let Some(old) = self.events.take() {
             let _ = old.send(Event::Disconnected);
@@ -716,7 +717,9 @@ impl Session {
         let keep_hidden = retain_hidden
             && focus.is_none()
             && site.selected_post().is_some_and(|p| site.feed().hidden(p));
-        if !keep_hidden {
+        if retain_hidden && selections.is_empty() {
+            site.pause_focus();
+        } else if !keep_hidden {
             site.set_focus(
                 focus
                     .as_ref()
@@ -1134,6 +1137,7 @@ impl Session {
                 Ok(Reply::Job { job_id })
             }
             Command::Disconnect => {
+                self.invalidate_library();
                 self.reset();
 
                 self.events = None;

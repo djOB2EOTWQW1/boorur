@@ -256,6 +256,11 @@ impl TabSession {
 
     fn clear_selection(&mut self) {
         self.selected = None;
+        self.pause_focus();
+    }
+
+    /// Keep only the selected ID when an overlay takes over the viewport.
+    pub fn pause_focus(&mut self) {
         self.focus = None;
         self.focus_revocation.send_replace(());
     }

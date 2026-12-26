@@ -89,7 +89,9 @@ impl Bridge {
             let retired = session.lock().unwrap().take();
             drop(retired);
         }
-        self.previews.lock().unwrap().replace(std::iter::empty());
+        let mut registry = self.previews.lock().unwrap();
+        registry.clear_library();
+        registry.replace(std::iter::empty());
     }
 
     fn with_settings<T>(

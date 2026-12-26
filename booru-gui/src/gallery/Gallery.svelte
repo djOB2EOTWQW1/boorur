@@ -216,7 +216,7 @@
     if (key === last) return;
     last = key;
     visibilityError = '';
-    void api.visible(keys, selected, hiddenSelection).catch((error) => {
+    void api.visible(keys, selected, hiddenSelection || paused).catch((error) => {
       if (last === key) visibilityError = describe(error);
     });
   }

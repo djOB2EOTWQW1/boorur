@@ -1745,3 +1745,59 @@ async fn bookmark_exchange_does_not_repeat_automatic_original() {
         1
     );
 }
+
+#[tokio::test]
+async fn paused_feed_keeps_the_panel_and_rules_do_not_hide_bookmark_covers() {
+    let mut c = Client::new();
+    let ctx = c.open().await;
+    let page = c.page(&ctx, 1).await;
+    let sel = &page["posts"][0]["selection"];
+    c.ready(sel, 1).await;
+    let draft = c
+        .call(json!({"op":"bookmark_prepare","selection":sel}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"bookmark_save","selection":sel,"revision":draft["revision"],"folders":[],"drafts":["A"]})).await.unwrap();
+    let list = json!({"op":"bookmark_list","view":"all","query":"","recent":true,"offset":0});
+    let library = c.call(list.clone()).await.unwrap();
+    let folder = &library["folders"][0]["id"];
+    let post = &library["posts"][0]["key"];
+    c.call(json!({"op":"bookmark_edit","revision":library["revision"],"edit":{"kind":"cover","id":folder,"key":post}})).await.unwrap();
+    c.call(json!({"op":"visible","selections":[sel],"focus":sel,"revision":2}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"visible","selections":[],"retain_hidden":true,"revision":3}))
+        .await
+        .unwrap();
+    let before = c.call(list.clone()).await.unwrap();
+    let prev = c
+        .call(json!({"op":"bookmark_visible","revision":before["revision"],"keys":[post]}))
+        .await
+        .unwrap();
+    let local = prev["images"][0].as_str().unwrap();
+    let owner = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let edit=serde_json::from_value(json!({"op":"edit_rules","revision":"0","edit":{"kind":"text","scope":"","text":"sky","apply":true}})).unwrap();
+    c.bridge.aux("settings", &owner, edit).unwrap();
+    let resume = c.call(json!({"op":"resume"})).await.unwrap();
+    assert_eq!(c.status(local), 200);
+    assert_eq!(resume["hidden_selection"], true);
+    let library = c.call(list.clone()).await.unwrap();
+    assert_eq!(library["total"], 1);
+    let images=c.call(json!({"op":"bookmark_visible","revision":library["revision"],"keys":[post,format!("cover:{}",folder.as_str().unwrap())]})).await.unwrap();
+    let uri = images["images"][1].as_str().unwrap();
+    assert_eq!(c.status(uri), 200);
+    let policy = |v| {
+        c.bridge
+            .aux("settings", &owner, serde_json::from_value(v).unwrap())
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    let rev = policy(json!({"op":"policy","site":"danbooru"})).unwrap()["revision"].clone();
+    policy(json!({"op":"change_policy","site":"danbooru","revision":rev,"ratings":[]})).unwrap();
+    assert_eq!(c.status(uri), 404);
+    assert_eq!(c.call(list).await.unwrap()["folders"][0]["count"], 0);
+}
