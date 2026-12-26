@@ -283,10 +283,19 @@ pub(crate) struct Item {
     label: String,
     action: String,
     enabled: bool,
+    reason: Option<String>,
 }
 impl Item {
     pub fn valid(&self) -> bool {
-        self.group < 4 && self.parent.len() < 64 && self.label.len() < 128 && self.action.len() < 64
+        self.reason
+            .as_ref()
+            .is_none_or(|s| s.len() < 256 && !s.contains('\0'))
+            && !self.label.contains('\0')
+            && !self.parent.contains('\0')
+            && self.group < 4
+            && self.parent.len() < 64
+            && self.label.len() < 128
+            && self.action.len() < 64
     }
 }
 #[derive(serde::Deserialize)]
@@ -479,6 +488,7 @@ fn popup(items: Vec<Item>, tx: &Sender<String>) -> gtk::Menu {
             })
         };
         let item = gtk::MenuItem::with_label(&row.label);
+        item.set_tooltip_text(row.reason.as_deref());
         item.set_sensitive(row.enabled);
         let send = tx.clone();
         item.connect_activate(move |_| {

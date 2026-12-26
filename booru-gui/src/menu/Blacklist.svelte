@@ -61,12 +61,18 @@
   export async function open(key: string, detached = false, original = false) {
     const item = view.posts.find((p) => p.selection === key);
     if (!item) return;
+    const rows = items(item);
+    const reason = rows.find((i) => i.action === 'viewer')?.reason;
+    if (reason) {
+      report(reason);
+      return;
+    }
     if (!viewerKey) returned = document.activeElement as HTMLElement;
     viewerKey = key;
     const revision = revisions.open();
     separate = detached;
     try {
-      await api.viewer(key, detached, items(item), revision, original);
+      await api.viewer(key, detached, rows, revision, original);
     } catch (e) {
       if (revisions.isCurrent(revision)) {
         revisions.close();

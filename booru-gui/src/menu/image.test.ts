@@ -27,3 +27,12 @@ it('includes a glyph for each top level command and a retry hint in the viewer',
   }
   expect(viewerText.retry).toContain('Retry');
 });
+
+it('explains unavailable actions and waits for animation support', () => {
+  const rows = imageMenu(
+    { media: { kind: 'animation' }, tags: [], has_original: false } as unknown as SearchPost,
+    true,
+  );
+  expect(rows.find((i) => i.action === 'viewer')?.enabled).toBe(false);
+  for (const row of rows.filter((i) => !i.enabled)) expect(row.reason).toBeTruthy();
+});

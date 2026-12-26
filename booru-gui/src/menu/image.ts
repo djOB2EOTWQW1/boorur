@@ -8,6 +8,7 @@ export type MenuItem = {
   label: string;
   action: string;
   enabled: boolean;
+  reason?: string;
 };
 function hint(id: ActionId) {
   const action = actions.find((a) => a.id === id);
@@ -20,6 +21,17 @@ function hint(id: ActionId) {
 }
 export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
   const rows: MenuItem[] = [];
+  const still = !post.media?.kind || post.media.kind === 'image';
+  const viewable = still && !!(post.has_sample || post.has_preview || post.has_original);
+  const reasons: Record<string, string> = {
+    viewer: t(still ? 'viewerNoSource' : 'viewerStatic'),
+    window: t(still ? 'viewerNoSource' : 'viewerStatic'),
+    download: t('viewerDownload'),
+    save: t('viewerDownload'),
+    tags: t('viewerNoTags'),
+    why: t('viewerNoMatch'),
+    image: t('viewerNoLink'),
+  };
   function item(
     group: number,
     action: string,
@@ -28,11 +40,18 @@ export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
     enabled = true,
     id?: ActionId,
   ) {
-    rows.push({ group, action, label: label + (id ? '\t' + hint(id) : ''), parent, enabled });
+    rows.push({
+      reason: enabled ? undefined : (reasons[action] ?? t('viewerNoCategory')),
+      group,
+      action,
+      label: label + (id ? '\t' + hint(id) : ''),
+      parent,
+      enabled,
+    });
   }
   item(0, 'preview', t('openPreview'));
-  item(0, 'viewer', t('openViewer'), '', true, 'feed.view');
-  item(0, 'window', t('newViewer'));
+  item(0, 'viewer', t('openViewer'), '', viewable, 'feed.view');
+  item(0, 'window', t('newViewer'), '', viewable);
   item(1, 'download', t('downloads.download'), '', !unavailable, 'post.download');
   item(1, 'save', t('downloads.saveAs'), '', !unavailable);
   item(1, 'bookmark', t('bmChoose'), t('bmAdd'), true, 'post.bookmark');

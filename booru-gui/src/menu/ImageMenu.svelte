@@ -91,6 +91,8 @@
     {:else}
       <button
         role="menuitem"
+        title={row.reason}
+        aria-label={row.reason ? row.label.split('\t')[0] + ' · ' + row.reason : undefined}
         disabled={!row.enabled}
         onclick={() => run(row.action)}
         onpointerenter={() => (sub = '')}
@@ -109,7 +111,13 @@
       style:top={y + 'px'}
     >
       {#each items.filter((i) => i.parent === sub) as row}
-        <button role="menuitem" disabled={!row.enabled} onclick={() => run(row.action)}>
+        <button
+          role="menuitem"
+          title={row.reason}
+          aria-label={row.reason ? row.label.split('\t')[0] + ' · ' + row.reason : undefined}
+          disabled={!row.enabled}
+          onclick={() => run(row.action)}
+        >
           {@render caption(row)}
         </button>
       {/each}
