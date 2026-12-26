@@ -1648,3 +1648,50 @@ async fn failed_transfer_has_safe_diagnostic_and_explicit_retry() {
     c.event(|e| e["jobs"][0]["state"]["status"] == "failed")
         .await;
 }
+
+#[tokio::test]
+async fn bookmarks_require_confirmation_and_revoke_local_media() {
+    let channel = || Channel::new(|_| Ok(()));
+    let mut c = Client::new();
+    let ctx = c.open().await;
+    let page = c.page(&ctx, 1).await;
+    let sel = &page["posts"][0]["selection"];
+    c.ready(sel, 1).await;
+    let prepare = json!({"op":"bookmark_prepare","selection":sel});
+    let draft = c.call(prepare.clone()).await.unwrap();
+    let list = json!({"op":"bookmark_list","view":"all","query":"","recent":true,"offset":0});
+    assert_eq!(c.call(list.clone()).await.unwrap()["total"], 0);
+    let save = json!({"op":"bookmark_save","selection":sel,"revision":draft["revision"],"folders":[],"drafts":["A","B"]});
+    assert_eq!(c.call(save.clone()).await.unwrap()["added"], true);
+    assert!(matches!(c.call(save).await, Err(Error::Stale)));
+    assert_eq!(
+        c.call(prepare).await.unwrap()["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let library = c.call(list.clone()).await.unwrap();
+    assert_eq!(library["total"], 1);
+    assert!(!library.to_string().contains("fixture://"));
+    let post = &library["posts"][0]["key"];
+    let visible = json!({"op":"bookmark_visible","revision":library["revision"],"keys":[post]});
+    let images = c.call(visible.clone()).await.unwrap();
+    let uri = images["images"][0].as_str().unwrap();
+    assert_eq!(c.status(uri), 200);
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| s.attach("settings", channel()))
+        .unwrap();
+    let policy = |v| {
+        c.bridge
+            .aux("settings", &settings, serde_json::from_value(v).unwrap())
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    assert!(policy(list.clone()).is_err());
+    let rev = policy(json!({"op":"policy","site":"danbooru"})).unwrap()["revision"].clone();
+    policy(json!({"op":"change_policy","site":"danbooru","revision":rev,"ratings":[]})).unwrap();
+    assert_eq!(c.status(uri), 404);
+    assert!(c.call(visible).await.is_err());
+    assert_eq!(c.call(list).await.unwrap()["total"], 0);
+}

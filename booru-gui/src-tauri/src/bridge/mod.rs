@@ -22,6 +22,7 @@ use tokio::sync::OnceCell;
 
 #[derive(Default)]
 struct Bridge {
+    library: tokio::sync::Mutex<()>,
     session: OnceCell<Mutex<Option<Session>>>,
     previews: Previews,
     credentials: tokio::sync::Mutex<()>,
@@ -171,6 +172,12 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
+            cmd @ (Command::BookmarkPrepare { .. }
+            | Command::BookmarkSave { .. }
+            | Command::BookmarkList { .. }
+            | Command::BookmarkVisible { .. }
+            | Command::BookmarkEdit { .. }
+            | Command::BookmarkRelease) => self.bookmarks(client, cmd, None).await,
             Command::Sweep => {
                 let used = if self.with_client(client, |s| Ok(s.measure()))? {
                     tokio::task::spawn_blocking(crate::memory::pss)

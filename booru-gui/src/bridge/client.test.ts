@@ -286,3 +286,21 @@ it('drops old media before refreshing the active filter only', async () => {
   emit({ kind: 'thumbnails', context: '0', revision: 1, cards: [card] });
   expect(el.getAttribute('src')).toBeNull();
 });
+it('discards late library responses after a policy change', async () => {
+  const api = await connect(() => {});
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  handle = () => wait;
+  const result = api.bookmarks({
+    op: 'bookmark_list',
+    view: 'all',
+    offset: 0,
+    query: '',
+    recent: true,
+  });
+  emit({ kind: 'invalidated', context: '7', refresh: true, ratings: [] });
+  finish();
+  await expect(result).rejects.toMatchObject({ detail: { code: 'stale' } });
+});

@@ -1,4 +1,5 @@
 //! Application entry points for isolated site sessions and a shared download queue.
+type BookmarkPreview = Result<Option<Arc<[u8]>>, crate::ThumbnailCacheError>;
 use crate::{FeedImage, Privacy, TabPhase, tab_state::Suspended};
 
 use crate::{
@@ -685,16 +686,21 @@ impl AppFacade {
         Ok(crate::suggested_bookmark_folders(post.post(), &rules))
     }
 
+    pub fn session_bookmark_post(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+    ) -> Result<Post, HiddenSelection> {
+        Ok(self.tab_selection(id, selection)?.1.0)
+    }
+
     /// Read only the tab's own preview without borrowing the facade during IO.
     /// The caller must resolve the selection again before committing the write.
     pub fn session_bookmark_preview(
         &self,
         id: SessionId,
         selection: &VisiblePost,
-    ) -> Result<
-        impl Future<Output = Result<Option<Arc<[u8]>>, crate::ThumbnailCacheError>> + Send + use<>,
-        HiddenSelection,
-    > {
+    ) -> Result<impl Future<Output = BookmarkPreview> + Send + use<>, HiddenSelection> {
         let (session, selected) = self.tab_selection(id, selection)?;
         Ok(session.site.thumbnails.cached_preview(selected.post()))
     }

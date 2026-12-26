@@ -10,6 +10,36 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    BookmarkPrepare {
+        selection: String,
+    },
+    BookmarkSave {
+        selection: String,
+        revision: String,
+        folders: Vec<String>,
+        drafts: Vec<String>,
+    },
+    BookmarkList {
+        view: String,
+        query: String,
+        recent: bool,
+        offset: usize,
+    },
+    BookmarkVisible {
+        revision: String,
+        keys: Vec<String>,
+    },
+    BookmarkRelease,
+    BookmarkEdit {
+        revision: String,
+        edit: super::session::bookmarks::Edit,
+    },
+    BookmarkImport {
+        revision: String,
+    },
+    BookmarkExport {
+        revision: String,
+    },
     Rules,
     RuleTarget,
     EditRules {
@@ -181,6 +211,7 @@ pub struct Entry {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Library(serde_json::Value),
     Rules(Box<super::session::rules::Document>),
     Target {
         id: Option<String>,
@@ -428,7 +459,7 @@ const RATINGS: [(Rating, &str); 5] = [
     (Rating::Questionable, "questionable"),
     (Rating::Explicit, "explicit"),
 ];
-fn name(r: Rating) -> &'static str {
+pub(super) fn name(r: Rating) -> &'static str {
     RATINGS.iter().find(|(value, _)| *value == r).unwrap().1
 }
 impl From<&RatingSelection> for Ratings {

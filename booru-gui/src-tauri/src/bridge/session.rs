@@ -1,3 +1,5 @@
+#[path = "bookmarks.rs"]
+pub(super) mod bookmarks;
 #[path = "preferences.rs"]
 pub(super) mod preferences;
 #[path = "rules.rs"]
@@ -133,6 +135,7 @@ fn supported(site: &str) -> &'static [Rating] {
 }
 
 pub struct Session {
+    library_revision: u64,
     layout: tabs::Layout,
     tab: Tab,
     active: u64,
@@ -179,6 +182,7 @@ impl Session {
             .map_err(|_| Error::Unavailable)?
             .ratings;
         let mut session = Self {
+            library_revision: 0,
             active: 0,
             layout: Default::default(),
             parked: HashMap::new(),
@@ -350,6 +354,7 @@ impl Session {
         defaults: bool,
         notify: bool,
     ) {
+        self.invalidate_library();
         let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == site);
         let active = matches(&self.tab);
         if active {
@@ -386,6 +391,7 @@ impl Session {
         self.facade
             .invalidate_account(&site, AccountScope::Authenticated(self.account));
         self.account += 1;
+        self.invalidate_library();
         let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == &site);
         for tab in self.parked.values_mut().filter(|t| matches(t)) {
             // invalidate_account has already detached the provider and retained the query.
@@ -937,6 +943,14 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
+            Command::BookmarkPrepare { .. }
+            | Command::BookmarkSave { .. }
+            | Command::BookmarkList { .. }
+            | Command::BookmarkVisible { .. }
+            | Command::BookmarkEdit { .. }
+            | Command::BookmarkRelease
+            | Command::BookmarkImport { .. }
+            | Command::BookmarkExport { .. } => Err(Error::AccessDenied),
             Command::Reveal { token, shown } => self.reveal(&token, shown),
             Command::Why { selection } => Ok(Reply::Reasons {
                 reasons: self.reasons(&selection)?,

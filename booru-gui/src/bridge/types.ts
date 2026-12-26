@@ -250,7 +250,40 @@ export type RuleEdit =
   | { kind: 'enabled'; id: string; enabled: boolean }
   | { kind: 'except'; site: Site; id: string; excluded: boolean }
   | { kind: 'globals'; site: Site; enabled: boolean };
+export type Folder = { id: string; parent: string | null; name: string; count: number };
+export type FolderRule = { id: string; site: Site | null; tag: string };
+export type LibraryTree = {
+  revision: string;
+  all: number;
+  unsorted: number;
+  folders: Folder[];
+  rules: FolderRule[];
+};
+export type BookmarkDraft = LibraryTree & { members: string[]; suggested: string[] };
+export type LocalPost = { key: string; tags: string[]; rating: Rating };
+export type LibraryPage = LibraryTree & { posts: LocalPost[]; total: number };
+export type BookmarkEdit =
+  | { kind: 'create'; parent: string | null; name: string }
+  | { kind: 'rename'; id: string; name: string }
+  | { kind: 'move_folder'; id: string; parent: string | null; index: number }
+  | { kind: 'delete_folder'; id: string }
+  | ({ kind: 'rule'; enabled: boolean } & FolderRule)
+  | { kind: 'cover'; id: string; key: string | null }
+  | { kind: 'delete'; key: string }
+  | { kind: 'move'; key: string; from: string; to: string | null }
+  | { kind: 'order'; key: string; view: string; target: string };
 type Operations = {
+  bookmark_prepare: [{ selection: string }, BookmarkDraft];
+  bookmark_save: [
+    { selection: string; revision: string; folders: string[]; drafts: string[] },
+    { added: boolean; download_failed: boolean },
+  ];
+  bookmark_list: [{ view: string; query: string; recent: boolean; offset: number }, LibraryPage];
+  bookmark_visible: [{ revision: string; keys: string[] }, { images: (string | null)[] }];
+  bookmark_release: [{}, null];
+  bookmark_edit: [{ revision: string; edit: BookmarkEdit }, null];
+  bookmark_import: [{ revision: string }, null];
+  bookmark_export: [{ revision: string }, null];
   rules: [{}, Rules];
   rule_target: [{}, { id: string | null }];
   edit_rules: [

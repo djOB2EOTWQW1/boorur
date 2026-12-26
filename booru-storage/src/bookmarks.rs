@@ -47,6 +47,47 @@ pub enum BookmarkView {
 }
 
 impl MetadataStore {
+    pub fn add_bookmark_member(
+        &self,
+        id: &PostId,
+        folder: BookmarkFolderId,
+    ) -> Result<(), BookmarkError> {
+        insert_member(&self.connection, &folder.to_string(), id)
+    }
+    pub fn bookmark_counts(
+        &self,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+    ) -> Result<
+        (
+            usize,
+            usize,
+            std::collections::HashMap<BookmarkFolderId, usize>,
+        ),
+        BookmarkError,
+    > {
+        let mut q=self.connection.prepare("SELECT p.site,p.number,p.rating,m.folder FROM bookmark_posts p LEFT JOIN bookmark_members m USING(site,number) ORDER BY p.site,p.number")?;
+        let mut rows = q.query([])?;
+        let mut last = None;
+        let mut all = 0;
+        let mut unsorted = 0;
+        let mut counts = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let id = post_key(row.get(0)?, row.get(1)?)?;
+            if !ratings(&id.site).allows(parse_rating(&row.get::<_, String>(2)?)?) {
+                continue;
+            }
+            if last.as_ref() != Some(&id) {
+                all += 1;
+                last = Some(id);
+            }
+            if let Some(f) = row.get::<_, Option<String>>(3)? {
+                *counts.entry(parse_folder(&f)?).or_default() += 1;
+            } else {
+                unsorted += 1;
+            }
+        }
+        Ok((all, unsorted, counts))
+    }
     pub fn create_bookmark_folder(
         &mut self,
         parent: Option<BookmarkFolderId>,

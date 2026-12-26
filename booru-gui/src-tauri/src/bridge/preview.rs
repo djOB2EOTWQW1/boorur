@@ -27,6 +27,21 @@ pub struct Registry {
 }
 
 impl Registry {
+    pub fn clear_library(&mut self) {
+        self.entries.retain(|k, _| !k.starts_with("book:"));
+    }
+    pub fn library(&mut self, images: Vec<(String, Option<Vec<u8>>)>) -> Vec<Option<String>> {
+        self.clear_library();
+        images
+            .into_iter()
+            .map(|(key, data)| {
+                let bytes = data?;
+                self.register(&format!("book:{key}"), &bytes.into())
+                    .ok()
+                    .map(|k| format!("booru-preview://localhost/{k}"))
+            })
+            .collect()
+    }
     // Replace the authorization set synchronously, before acknowledging a viewport change.
     pub fn replace<'a>(
         &mut self,
