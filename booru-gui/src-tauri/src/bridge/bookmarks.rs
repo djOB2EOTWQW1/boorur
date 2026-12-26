@@ -364,13 +364,7 @@ impl Bridge {
                 let Some(file) = path else {
                     return Ok(Reply::Done);
                 };
-                self.with_client(client, |s| {
-                    check(s)?;
-                    if !export {
-                        s.invalidate_library();
-                    }
-                    Ok(())
-                })?;
+                self.with_client(client, |s| check(s))?;
                 worker(move || {
                     if export {
                         db.export_bookmarks(&file)?
@@ -380,6 +374,12 @@ impl Bridge {
                     Ok(())
                 })
                 .await?;
+                // Imports are additive. Existing thumbnails remain authorized
+                // until commit, and a rejected document leaves no state change.
+                if !export {
+                    let mut session = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+                    session.as_mut().ok_or(Error::Stale)?.invalidate_library();
+                }
                 return Ok(Reply::Done);
             }
             _ => return Err(Error::Stale),

@@ -1801,3 +1801,29 @@ async fn paused_feed_keeps_the_panel_and_rules_do_not_hide_bookmark_covers() {
     assert_eq!(c.status(uri), 404);
     assert_eq!(c.call(list).await.unwrap()["folders"][0]["count"], 0);
 }
+#[tokio::test]
+async fn failed_import_keeps_current_library_usable() {
+    let c = Client::new();
+    let list = json!({"op":"bookmark_list","view":"all","query":"","recent":false,"offset":0});
+    let page = c.call(list.clone()).await.unwrap();
+    let f = tempfile::NamedTempFile::new().unwrap();
+    let cmd = serde_json::from_value(json!({"op":"bookmark_import","revision":page["revision"]}))
+        .unwrap();
+    assert!(
+        c.bridge
+            .bookmarks(&c.scope(), cmd, Some(f.path().to_owned()))
+            .await
+            .is_err()
+    );
+    assert_eq!(c.call(list).await.unwrap(), page);
+}
+#[tokio::test]
+async fn account_rotation_does_not_invalidate_local_library() {
+    let c = Client::new();
+    let list = json!({"op":"bookmark_list","view":"all","query":"","recent":false,"offset":0});
+    let page = c.call(list.clone()).await.unwrap();
+    c.bridge
+        .with_client(&c.scope(), |s| Ok(s.account_changed()))
+        .unwrap();
+    assert_eq!(c.call(list).await.unwrap(), page);
+}

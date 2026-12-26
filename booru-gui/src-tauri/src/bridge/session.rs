@@ -392,7 +392,6 @@ impl Session {
         self.facade
             .invalidate_account(&site, AccountScope::Authenticated(self.account));
         self.account += 1;
-        self.invalidate_library();
         let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == &site);
         for tab in self.parked.values_mut().filter(|t| matches(t)) {
             // invalidate_account has already detached the provider and retained the query.
