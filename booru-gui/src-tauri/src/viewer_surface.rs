@@ -288,7 +288,45 @@ impl Item {
         self.group < 4 && self.parent.len() < 64 && self.label.len() < 128 && self.action.len() < 64
     }
 }
+#[derive(serde::Deserialize)]
+pub(crate) struct Menu {
+    items: Vec<Item>,
+    text: Labels,
+}
+#[derive(serde::Deserialize)]
+struct Labels {
+    loading: String,
+    failed: String,
+    retry: String,
+    details: String,
+    original: String,
+    decode: String,
+    limit: String,
+    missing: String,
+}
+impl Menu {
+    pub fn valid(&self) -> bool {
+        let t = &self.text;
+        self.items.len() <= 48
+            && self.items.iter().all(Item::valid)
+            && [
+                &t.loading,
+                &t.failed,
+                &t.retry,
+                &t.details,
+                &t.original,
+                &t.decode,
+                &t.limit,
+                &t.missing,
+            ]
+            .into_iter()
+            .all(|s| s.len() < 256 && !s.contains('\0'))
+    }
+}
 struct Canvas {
+    labels: Labels,
+    details: String,
+    expanded: bool,
     zoom: Zoom,
     frame: Option<Pixbuf>,
     drag: Option<Point>,
@@ -349,7 +387,7 @@ pub fn preferences(owner: &Lease, prefs: booru_storage::ViewerPreferences) {
         }
     });
 }
-pub fn update(owner: &Lease, result: Result<Frame, &'static str>) {
+pub fn update(owner: &Lease, result: Result<Frame, String>) {
     ACTIVE.with_borrow(|current| {
         let Some(s) = current
             .as_ref()
@@ -367,6 +405,8 @@ pub fn update(owner: &Lease, result: Result<Frame, &'static str>) {
                     }
                 }
                 c.status.clear();
+                c.details.clear();
+                c.expanded = false;
                 c.frame = Some(Pixbuf::from_mut_slice(
                     f.pixels,
                     Colorspace::Rgb,
@@ -377,7 +417,20 @@ pub fn update(owner: &Lease, result: Result<Frame, &'static str>) {
                     f.stride,
                 ));
             }
-            Err(reason) => c.status = format!("{reason}    R · Retry    O · Original"),
+            Err(reason) => {
+                let l = &c.labels;
+                let msg = match reason.as_str() {
+                    "too_large" => &l.limit,
+                    "decode" => &l.decode,
+                    "missing" => &l.missing,
+                    _ => &l.failed,
+                };
+                c.status = format!(
+                    "{msg}    R · {}    O · {}    D · {}",
+                    l.retry, l.original, l.details
+                );
+                c.details = reason;
+            }
         }
         s.area.queue_draw();
     });
@@ -420,7 +473,7 @@ pub fn show(
     key: String,
     detached: bool,
     prefs: booru_storage::ViewerPreferences,
-    items: Vec<Item>,
+    config: Menu,
     tx: Sender<String>,
 ) -> bool {
     let (Ok(panel), Ok(host)) = (main.default_vbox(), main.gtk_window()) else {
@@ -481,7 +534,10 @@ pub fn show(
         swap: prefs.swap,
         frame: None,
         drag: None,
-        status: "Loading…".into(),
+        status: config.text.loading.clone(),
+        labels: config.text,
+        details: String::new(),
+        expanded: false,
     }));
     let model = canvas.clone();
     let valid = owner.clone();
@@ -519,16 +575,25 @@ pub fn show(
         }
         if !c.status.is_empty() {
             cr.set_source_rgb(0.12, 0.12, 0.12);
-            cr.rectangle(0., 0., area.allocated_width() as f64, 36.);
+            cr.rectangle(
+                0.,
+                0.,
+                area.allocated_width() as f64,
+                if c.expanded { 62. } else { 36. },
+            );
             let _ = cr.fill();
             cr.set_source_rgb(0.98, 0.98, 0.98);
             cr.set_font_size(15.);
             cr.move_to(14., 23.);
             let _ = cr.show_text(&c.status);
+            if c.expanded {
+                cr.move_to(14., 48.);
+                let _ = cr.show_text(&c.details);
+            }
         }
         Propagation::Stop
     });
-    let menu = popup(items, &tx);
+    let menu = popup(config.items, &tx);
     let model = canvas.clone();
     let context = menu.clone();
     area.connect_button_press_event(move |area, e| {
@@ -588,6 +653,14 @@ pub fn show(
         use gdk::keys::constants as k;
         let mut c = model.borrow_mut();
         let action = match e.keyval() {
+            k::d | k::D if !c.details.is_empty() => {
+                c.expanded = !c.expanded;
+                ""
+            }
+            k::Escape if c.expanded => {
+                c.expanded = false;
+                ""
+            }
             k::Escape => "close",
             k::Left => "previous",
             k::Right => "next",

@@ -20,7 +20,7 @@ pub enum Command {
         #[serde(default)]
         original: bool,
         detached: bool,
-        menu: Vec<crate::viewer_surface::Item>,
+        menu: crate::viewer_surface::Menu,
     },
     #[cfg(target_os = "linux")]
     CloseViewer,

@@ -17,3 +17,13 @@ it('keeps the approved four groups and requires confirmed categories', () => {
   expect(items.find((i) => i.action === 'why')?.enabled).toBe(false);
   expect(items.find((i) => i.action === 'image')?.enabled).toBe(false);
 });
+
+it('includes a glyph for each top level command and a retry hint in the viewer', async () => {
+  const { viewerText, icons } = await import('./image');
+  const rows = imageMenu({ tags: [] } as unknown as SearchPost, false);
+  for (const [i, row] of rows.entries()) {
+    if (row.parent && rows.findIndex((r) => r.parent === row.parent) !== i) continue;
+    expect(icons[row.action]).toBeTruthy();
+  }
+  expect(viewerText.retry).toContain('Retry');
+});

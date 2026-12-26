@@ -1839,7 +1839,7 @@ async fn native_view_is_independent_of_focus_and_expires_on_reset() {
     c.call(json!({"op":"visible","selections":[first],"focus":first,"revision":1}))
         .await
         .unwrap();
-    let request = json!({"op":"viewer","selection":other,"detached":true,"menu":[]});
+    let request = json!({"op":"viewer","selection":other,"detached":true,"menu":{"items":[],"text":{"loading":"","retry":"","original":"","details":"","failed":"","decode":"","limit":"","missing":""}}});
     let cmd = || serde_json::from_value(request.clone()).unwrap();
     assert!(c.bridge.aux("viewer", "fake", cmd()).is_err());
     c.bridge

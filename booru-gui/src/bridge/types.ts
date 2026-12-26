@@ -328,7 +328,10 @@ type Operations = {
       selection: string;
       detached: boolean;
       original: boolean;
-      menu: import('../menu/image').MenuItem[];
+      menu: {
+        items: import('../menu/image').MenuItem[];
+        text: typeof import('../menu/image').viewerText;
+      };
     },
     null,
   ];

@@ -63,3 +63,27 @@ export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
   item(3, 'information', t('postInformation'));
   return rows;
 }
+
+export const viewerText = {
+  loading: t('search.loading'),
+  retry: t('search.retry'),
+  details: t('errorDetails'),
+  original: t('viewerOriginal'),
+  failed: t('bridge.original_failed'),
+  decode: t('bridge.unsupported_image'),
+  limit: t('viewerLimit'),
+  missing: t('viewerMissing'),
+};
+export const icons: Record<string, string> = {
+  preview: 'M3 4h18v16H3zM14 4v16',
+  viewer: 'M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6',
+  window: 'M3 5h18v14H3zM3 9h18',
+  download: 'M4 14v6h16v-6M12 3v13m-5-5 5 5 5-5',
+  save: 'M3 5h7l2 3h9v12H3zM3 11h18',
+  bookmark: 'M5 3h14v18l-7-5-7 5z',
+  page: 'M9 9h12v12H9zM6 15H3V3h12v3',
+  artist: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6',
+  why: 'M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6M10 10a3 3 0 0 0 4 4',
+  browser: 'M5 19 19 5M6 5h13v13',
+  information: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v6m0-10v1',
+};

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import type { MenuItem } from './image';
+  import { icons, type MenuItem } from './image';
   let { items, run }: { items: MenuItem[]; run: (action: string) => void } = $props();
   let root: HTMLDivElement;
   let sub = $state('');
@@ -57,6 +57,19 @@
   onMount(() => root.querySelector<HTMLButtonElement>('button:enabled')?.focus());
 </script>
 
+{#snippet icon(row: MenuItem)}
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d={icons[row.action]} />
+  </svg>
+{/snippet}
 {#snippet caption(row: MenuItem)}
   {@const parts = row.label.split('\t')}
   <span>{parts[0]}</span>{#if parts[1]}<kbd>{parts[1]}</kbd>{/if}
@@ -73,7 +86,7 @@
         onpointerenter={(e) => open(e.currentTarget, row.parent)}
         onclick={(e) => open(e.currentTarget, row.parent, true)}
       >
-        {row.parent}<span>›</span>
+        {@render icon(row)}<span>{row.parent}</span><span>›</span>
       </button>
     {:else}
       <button
@@ -82,7 +95,7 @@
         onclick={() => run(row.action)}
         onpointerenter={() => (sub = '')}
       >
-        {@render caption(row)}
+        {@render icon(row)}{@render caption(row)}
       </button>
     {/if}
   {/each}
@@ -105,9 +118,20 @@
 </div>
 
 <style>
+  svg {
+    width: var(--icon-size);
+    height: var(--icon-size);
+    color: var(--muted);
+  }
+  button[aria-expanded='true'] svg {
+    color: var(--accent);
+  }
+  button span:first-of-type {
+    margin-right: auto;
+  }
   .image-menu,
   .fly {
-    min-width: 14rem;
+    min-width: 14.5rem;
     display: grid;
   }
   .fly {
@@ -126,12 +150,12 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1.6rem;
+    gap: 0.55rem;
     font: inherit;
     border: 0;
     border-radius: var(--radius-sm);
-    padding: 0.32rem 0.6rem;
-    min-height: var(--control-height);
+    padding: 0.2rem 0.55rem;
+    min-height: 1.7rem;
     text-align: left;
   }
   button:hover,
@@ -143,6 +167,7 @@
     color: var(--muted);
   }
   kbd {
+    margin-left: 0.9rem;
     font: inherit;
     font-size: 0.9em;
   }

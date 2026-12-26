@@ -1,3 +1,4 @@
+import { viewerText } from '../menu/image';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { bridgeErrors } from '../text/bridge';
 import { PreviewBindings } from './previews';
@@ -221,7 +222,16 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       detached: boolean,
       menu: import('../menu/image').MenuItem[],
       original = false,
-    ) => order(() => send({ op: 'viewer', selection, detached, menu, original })),
+    ) =>
+      order(() =>
+        send({
+          op: 'viewer',
+          selection,
+          detached,
+          menu: { items: menu, text: viewerText },
+          original,
+        }),
+      ),
     closeViewer: () => order(() => send({ op: 'close_viewer' })),
     copyPost: (selection: string, field: 'id' | 'page' | 'image' | 'tags') =>
       send({ op: 'copy_post', selection, field }),

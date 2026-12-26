@@ -3,7 +3,7 @@ use super::{
     Session, Subscription,
     dto::{Error, Event, Reply, Result},
 };
-use crate::viewer_surface::{self as surface, Item};
+use crate::viewer_surface::{self as surface, Menu};
 use booru_core::{ViewerError, ViewerImage, ViewerRequest, ViewerStep};
 use std::sync::{
     Arc,
@@ -117,6 +117,24 @@ impl Session {
     }
 }
 
+fn failure(error: ViewerError) -> String {
+    match error {
+        ViewerError::TooLarge => "too_large".into(),
+        ViewerError::Invalid => "invalid_data".into(),
+        ViewerError::Source(e) => {
+            let d = e.diagnostic();
+            let mut text = format!("{} · {}", d.source(), d.code());
+            if let Some(status) = d.status {
+                text.push_str(&format!(" · HTTP {status}"));
+            }
+            if let Some(after) = d.retry_after {
+                text.push_str(&format!(" · {} s", after.as_secs()));
+            }
+            text
+        }
+    }
+}
+
 static DECODE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 pub(in crate::bridge) async fn open(
@@ -124,10 +142,10 @@ pub(in crate::bridge) async fn open(
     scope: String,
     key: String,
     detached: bool,
-    menu: Vec<Item>,
+    menu: Menu,
     original: bool,
 ) -> Result<Reply> {
-    if menu.len() > 48 || menu.iter().any(|i| !i.valid()) {
+    if !menu.valid() {
         return Err(Error::InvalidArguments);
     }
     let bridge = window.state::<Bridge>();
@@ -220,11 +238,9 @@ pub(in crate::bridge) async fn open(
                         .await
                         .ok()
                         .flatten()
-                        .ok_or("Unsupported or damaged image")
+                        .ok_or_else(|| "decode".to_owned())
                     }
-                    Err(ViewerError::TooLarge) => Err("Image exceeds the viewer limit"),
-                    Err(ViewerError::Source(_)) => Err("Image request failed"),
-                    Err(_) => Err("Incomplete image"),
+                    Err(e) => Err(failure(e)),
                 };
                 if result.is_ok() {
                     ready = true;
@@ -244,9 +260,7 @@ pub(in crate::bridge) async fn open(
             }
             if !ready && failed.is_none() {
                 let current = active.clone();
-                gtk::glib::idle_add_once(move || {
-                    surface::update(&current, Err("No preview available"))
-                });
+                gtk::glib::idle_add_once(move || surface::update(&current, Err("missing".into())));
             }
             let Some(action) = commands.recv().await else {
                 break;
@@ -270,4 +284,12 @@ pub(in crate::bridge) async fn open(
         owner.task = Some(task);
         Ok(Reply::Done)
     })
+}
+
+#[test]
+fn viewer_failure_keeps_safe_diagnostics() {
+    let error = failure(ViewerError::Source(booru_core::OriginalError::HttpStatus(
+        429,
+    )));
+    assert!(error.contains("rate_limited") && error.contains("429"));
 }

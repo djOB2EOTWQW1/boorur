@@ -21,6 +21,8 @@ export const english = {
   viewerWidth: 'Fit width',
   viewerActual: 'Actual size',
   viewerExit: 'Exit viewer',
+  viewerLimit: 'Image exceeds the viewer limit.',
+  viewerMissing: 'No preview available.',
   viewerTitle: 'Viewer',
   viewerQuality: 'Image quality',
   viewerOnDemand: 'On demand',
