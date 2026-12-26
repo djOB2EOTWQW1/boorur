@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../text/catalog';
   import { tick, untrack } from 'svelte';
   import { BridgeFailure } from '../bridge/client';
   import type { Appearance } from '../app/appearance';
@@ -208,7 +209,9 @@
           </fieldset>
           <div class="row">
             <span>
-              {text.folder}<small>{folder?.path ?? preferences.download_folder ?? ''}</small>
+              {text.folder}<small>
+                {folder?.path ?? preferences.download_folder ?? t('bridge.directory_required')}
+              </small>
             </span>
             <button type="button" onclick={browse}>{text.browse}</button>
           </div>

@@ -6,6 +6,7 @@ export const sectionText = {
   appearance: t('settings.section.appearance'),
   sites: t('settings.section.sites'),
   blacklist: t('blacklist'),
+  downloads: t('downloads.downloads'),
   privacy: t('settings.section.privacy'),
 } as const;
 

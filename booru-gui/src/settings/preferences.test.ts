@@ -27,3 +27,7 @@ it('identifies history changes that reduce retention', () => {
   expect(historyPrunes('session', 'never')).toBe(true);
   expect(historyPrunes('session', 'days_30')).toBe(false);
 });
+it('makes download quality and path components discoverable', () => {
+  expect(findSettings('Sample filename')).toEqual(['downloads']);
+  expect(findSettings('Download folder')).toEqual(['general', 'downloads']);
+});

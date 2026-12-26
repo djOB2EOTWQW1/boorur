@@ -67,6 +67,16 @@ const searchLabels: Record<Section, readonly string[]> = {
     t('ruleSite'),
     t('ruleRestart'),
   ],
+  downloads: [
+    text.folder,
+    text.browse,
+    t('downloads.filename'),
+    t('downloads.quality'),
+    t('downloads.sample'),
+    t('downloads.original'),
+    t('downloads.scheme'),
+    t('downloads.hint'),
+  ],
   privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
 };
 
