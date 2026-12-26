@@ -6,54 +6,21 @@ use tokio::sync::watch;
 
 use crate::{DownloadDestination, DownloadPlanError, DownloadUnavailable, Post, PostId};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SavedFile {
     pub path: PathBuf,
     pub bytes_written: u64,
-    /// Process-local proof of publication, never included in the wire format.
-    pub identity: Option<FileIdentity>,
+    /// Snapshot from the published handle, for platform-specific opener checks only.
+    pub published_metadata: Option<Arc<std::fs::Metadata>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileIdentity {
-    device: u64,
-    inode: u64,
-    change: (i64, i64),
-}
-
-impl SavedFile {
-    pub fn published(path: PathBuf, bytes_written: u64, file: &std::fs::File) -> Self {
-        Self {
-            path,
-            bytes_written,
-            identity: file.metadata().ok().and_then(|m| Self::identity(&m)),
-        }
-    }
-
-    fn identity(metadata: &std::fs::Metadata) -> Option<FileIdentity> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Some(FileIdentity {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-                change: (metadata.ctime(), metadata.ctime_nsec()),
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = metadata;
-            None
-        }
-    }
-
-    pub fn matches(&self, metadata: &std::fs::Metadata) -> bool {
-        metadata.is_file()
-            && metadata.len() == self.bytes_written
-            && self.identity.is_some()
-            && self.identity == Self::identity(metadata)
+// Preserve value equality for download results. Never use equality to authorize opening.
+impl PartialEq for SavedFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.bytes_written == other.bytes_written
     }
 }
+impl Eq for SavedFile {}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct DownloadedPost {

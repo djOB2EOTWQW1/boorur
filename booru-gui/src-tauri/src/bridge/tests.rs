@@ -311,7 +311,7 @@ async fn closing_main_releases_the_offline_store_and_revokes_the_last_uri() {
 fn metadata_failure_exposes_the_publication_without_internal_diagnostics() {
     let error = booru_core::DownloadError::Metadata {
         file: booru_core::SavedFile {
-            identity: None,
+            published_metadata: None,
             path: "test.png".into(),
             bytes_written: u64::MAX,
         },
@@ -1552,6 +1552,7 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
 }
 
 #[tokio::test]
+#[cfg(target_os = "linux")]
 async fn open_targets_are_resolved_by_rust_and_reject_replacement() {
     let mut c = Client::new();
     let page = c.page(&c.open().await, 1).await;
@@ -1576,6 +1577,9 @@ async fn open_targets_are_resolved_by_rust_and_reject_replacement() {
     let old = saved.path.with_extension("old");
     std::fs::rename(&saved.path, &old).unwrap();
     assert!(open::verified(&saved).is_err());
+    std::os::unix::fs::symlink(&old, &saved.path).unwrap();
+    assert!(open::verified(&saved).is_err());
+    std::fs::remove_file(&saved.path).unwrap();
     std::fs::copy(&old, &saved.path).unwrap();
     assert!(open::verified(&saved).is_err());
     c.call(json!({"op":"set_ratings","ratings":[]}))

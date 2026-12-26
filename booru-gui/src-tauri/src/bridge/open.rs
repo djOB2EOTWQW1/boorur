@@ -2,10 +2,26 @@ use super::dto::{Error, Reply, Result};
 use booru_core::SavedFile;
 use std::{ffi::OsStr, fs, io::Read, path::Path};
 
+#[cfg(target_os = "linux")]
+fn matches(saved: &SavedFile, metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
+    metadata.is_file()
+        && metadata.len() == saved.bytes_written
+        && saved
+            .published_metadata
+            .as_deref()
+            .is_some_and(|original| identity(original) == identity(metadata))
+}
+#[cfg(not(target_os = "linux"))]
+fn matches(_: &SavedFile, _: &fs::Metadata) -> bool {
+    false
+}
+
 pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
     let path = &saved.path;
     let metadata = fs::symlink_metadata(path).map_err(|_| Error::FileChanged)?;
-    if !path.is_absolute() || !saved.matches(&metadata) {
+    if !path.is_absolute() || !matches(saved, &metadata) {
         return Err(Error::FileChanged);
     }
     #[cfg(unix)]
@@ -16,7 +32,7 @@ pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
         }
     }
     let mut file = fs::File::open(path).map_err(|_| Error::FileChanged)?;
-    if !saved.matches(&file.metadata().map_err(|_| Error::FileChanged)?) {
+    if !matches(saved, &file.metadata().map_err(|_| Error::FileChanged)?) {
         return Err(Error::FileChanged);
     }
     let mut header = Vec::new();

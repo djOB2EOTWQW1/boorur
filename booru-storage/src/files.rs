@@ -251,7 +251,11 @@ impl PendingFile {
             };
             match temp.persist_noclobber(&path) {
                 Ok(file) => {
-                    return Ok(SavedFile::published(path, bytes_written, &file));
+                    return Ok(SavedFile {
+                        path,
+                        bytes_written,
+                        published_metadata: file.metadata().ok().map(std::sync::Arc::new),
+                    });
                 }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
                     temp = e.file;

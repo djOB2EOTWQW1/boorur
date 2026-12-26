@@ -319,20 +319,13 @@ mod unix {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn published_identity_rejects_replaced_file() {
+fn publication_captures_metadata_from_the_file_handle() {
     let dir = tempdir().unwrap();
     let saved = FileStore::in_directory(dir.path())
         .save(&post("danbooru"), Some("png"), b"abc".as_slice())
         .unwrap();
-    let metadata = || fs::symlink_metadata(&saved.path).unwrap();
-    assert!(saved.matches(&metadata()));
-    let old = dir.path().join("old");
-    fs::rename(&saved.path, &old).unwrap();
-    fs::write(&saved.path, b"abc").unwrap();
-    assert!(!saved.matches(&metadata()));
-    fs::remove_file(&saved.path).unwrap();
-    std::os::unix::fs::symlink(old, &saved.path).unwrap();
-    assert!(!saved.matches(&metadata()));
+    let metadata = saved.published_metadata.as_ref().unwrap();
+    assert!(metadata.is_file());
+    assert_eq!(metadata.len(), saved.bytes_written);
 }
