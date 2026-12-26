@@ -4,7 +4,7 @@
   import type { LibraryPage, BookmarkEdit, Site, LocalPost } from '../bridge/types';
   import { t } from '../text/catalog';
   import { describe, sites } from '../text/search';
-  import { flatTree, transfer, windowRows } from './library';
+  import { flatTree, transfer, windowRows, restorePages } from './library';
   let {
     api,
     query,
@@ -58,12 +58,20 @@
   const visible = $derived(items.slice(range.start, range.end));
   const active = $derived(page?.posts.find((p) => p.key === chosen));
   const position = $derived(page?.posts.findIndex((p) => p.key === chosen) ?? -1);
+  let restore:
+    { view: string; top: number; left: number; count: number; focus?: string } | undefined;
+  let sidebar = $state<HTMLElement>();
+  function rememberView(focus?: string) {
+    restore = { view, top, left: sidebar?.scrollTop ?? 0, count: page?.posts.length ?? 0, focus };
+  }
   let request = 0;
   $effect(() => {
     void revision;
     void refresh;
     const id = ++request;
-    const params = { view, query, recent, offset: 0 };
+    const params = { view, query, recent };
+    const previous = restore?.view === view ? restore : undefined;
+    restore = undefined;
     page = undefined;
     images = new Map();
     dialog.close();
@@ -71,10 +79,27 @@
     top = 0;
     const timer = setTimeout(
       () =>
-        void api.bookmarks({ op: 'bookmark_list', ...params }).then(
+        void restorePages(async (offset) => {
+          if (request !== id) throw new Error('stale');
+          return api.bookmarks({ op: 'bookmark_list', ...params, offset });
+        }, previous?.count ?? 0).then(
           async (result) => {
             if (request !== id) return;
             page = result;
+            if (previous) {
+              await tick();
+              if (id !== request || !scroll) return;
+              scroll.scrollTop = previous.top;
+              top = scroll.scrollTop;
+              if (sidebar) sidebar.scrollTop = previous.left;
+              await tick();
+              if (previous.focus && id === request) {
+                const item = Array.from(
+                  scroll?.querySelectorAll<HTMLButtonElement>('[data-bookmark]') ?? [],
+                ).find((node) => node.dataset.bookmark === previous.focus);
+                item?.focus({ preventScroll: true });
+              }
+            }
             if (showRules) {
               showRules = false;
               await tick();
@@ -100,6 +125,7 @@
         op: mode === 'import' ? 'bookmark_import' : 'bookmark_export',
         revision: page.revision,
       });
+      rememberView();
       dialog.close();
       refresh++;
     } catch (e) {
@@ -171,6 +197,7 @@
     error = '';
     try {
       await api.bookmarks({ op: 'bookmark_edit', revision: page.revision, edit: action });
+      rememberView(action.kind === 'order' ? action.key : active?.key);
       if (action.kind === 'delete_folder') view = current?.parent ?? 'all';
       dialog.close();
       refresh++;
@@ -222,7 +249,7 @@
 
 <div class="library">
   {#if page}
-    <aside>
+    <aside bind:this={sidebar}>
       {#each ['all', 'unsorted'] as key}
         <button
           class:active={view === key}
@@ -312,6 +339,7 @@
               <button
                 class:folder={!!item.folder}
                 class="bookmark"
+                data-bookmark={item.key}
                 style:height={range.size - 6 + 'px'}
                 title={item.label}
                 onclick={() => {

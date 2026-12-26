@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { initialFolders, flatTree, changeFolder, windowRows, transfer } from './library';
+import {
+  initialFolders,
+  flatTree,
+  changeFolder,
+  windowRows,
+  transfer,
+  restorePages,
+} from './library';
 it('keeps existing links and deduplicates matching tag rules', () => {
   expect(initialFolders({ members: ['a', 'b'], suggested: ['b', 'c'] })).toEqual(['a', 'b', 'c']);
 });
@@ -34,4 +41,18 @@ it('changes just the visible checkbox while filtered folders stay selected', () 
   const partial = changeFolder(selected, 'a', false);
   expect(partial).toEqual(['b', 'c']);
   expect(changeFolder(partial, 'a', true)).toEqual(['b', 'c', 'a']);
+});
+it('restores loaded pages after moving a post and refuses mixed revisions', async () => {
+  const load = (offset: number) =>
+    Promise.resolve({
+      revision: 'new',
+      total: 405,
+      posts: Array.from({ length: 200 }, (_, i) => offset + i),
+    });
+  const result = await restorePages(load, 400);
+  expect(result.posts).toHaveLength(400);
+  expect(result.posts[201]).toBe(201);
+  await expect(
+    restorePages(async (offset) => ({ ...(await load(offset)), revision: String(offset) }), 400),
+  ).rejects.toThrow();
 });

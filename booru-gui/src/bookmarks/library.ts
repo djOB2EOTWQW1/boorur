@@ -57,3 +57,19 @@ export function transfer(key: string, from: string, destination: string) {
 export function changeFolder(selected: string[], id: string, checked: boolean) {
   return checked ? [...new Set([...selected, id])] : selected.filter((key) => key !== id);
 }
+
+// An edit can move a post across a page boundary. Reload the previous extent
+// from one revision before making the list interactive again.
+export async function restorePages<T extends { revision: string; total: number; posts: unknown[] }>(
+  load: (offset: number) => Promise<T>,
+  count: number,
+): Promise<T> {
+  const first = await load(0);
+  const posts = [...first.posts];
+  while (posts.length < Math.min(first.total, count)) {
+    const next = await load(posts.length);
+    if (next.revision !== first.revision || !next.posts.length) throw new Error('stale');
+    posts.push(...next.posts);
+  }
+  return { ...first, posts };
+}
