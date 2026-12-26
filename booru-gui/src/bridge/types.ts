@@ -28,6 +28,10 @@ export type BridgeError =
         | 'missing_original_url'
         | 'original_failed'
         | 'invalid_folder'
+        | 'invalid_template'
+        | 'directory_required'
+        | 'open_failed'
+        | 'file_changed'
         | 'file_failed'
         | 'cancelled'
         | 'download_failed'
@@ -62,6 +66,7 @@ export type SearchPost = {
   };
   has_preview: boolean;
   has_original: boolean;
+  has_sample?: boolean;
 };
 export type Page = {
   token?: string;
@@ -88,7 +93,9 @@ export type Card = {
     | { status: 'ready'; uri: string };
   cache_errors: ('read' | 'write')[];
 };
+export type Quality = 'original' | 'sample';
 export type Job = {
+  quality: Quality;
   job_id: string;
   post: PostId;
   attempt: number;
@@ -101,7 +108,6 @@ export type Job = {
     | { status: 'waiting_retry'; retry_after_ms: number };
 };
 
-export type Folder = { path: string | null; is_default: boolean };
 export type Startup = 'fresh_feed' | 'empty' | 'restore_session' | 'bookmarks';
 export type Theme = 'A1' | 'B1';
 export type InterfaceScale = 75 | 100 | 125 | 150;
@@ -128,6 +134,10 @@ export type Preferences = {
   history_unavailable: boolean;
   welcome_completed: boolean;
   download_folder: string | null;
+  system_folder: boolean;
+  download_quality: Quality;
+  download_folders: string[];
+  download_filename: string;
   active_site: Site | null;
   sites: Record<Site, SitePolicy>;
 };
@@ -142,6 +152,8 @@ export type PreferenceEdit =
   | { kind: 'color_transitions'; enabled: boolean }
   | { kind: 'history'; policy: HistoryPolicy; confirm_prune: boolean }
   | { kind: 'ratings'; site: Site; ratings: Ratings }
+  | { kind: 'reset_folder' }
+  | { kind: 'download_scheme'; quality: Quality; folders: string[]; filename: string }
   | { kind: 'download_folder'; folder_token: string }
   | { kind: 'reset_appearance' }
   | {
@@ -292,12 +304,14 @@ type Operations = {
     { retain_hidden?: boolean; revision: number; selections: string[]; focus?: string },
     null,
   ];
-  folder: [{}, Folder];
-  select_folder: [{}, Folder];
-  default_folder: [{}, Folder];
+  template_preview: [{ folders: string[]; filename: string }, { path: string; quality: Quality }];
+  open_saved: [{ job_id: string }, null];
+  open_post: [{ selection: string }, null];
+  save_as: [{ selection: string; permanent: boolean }, { job_id: string } | null];
+  download_preview: [{ selection: string }, { path: string; quality: Quality }];
   cancel_and_quit: [{}, null];
   keep_running: [{}, null];
-  download: [{ selection: string }, { post: PostId; file: SavedFile }];
+
   enqueue: [{ selection: string }, { job_id: string }];
   jobs: [{}, { jobs: Job[] }];
   cancel: [{ job_id: string }, { status: 'requested' | 'too_late' }];

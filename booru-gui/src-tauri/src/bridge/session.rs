@@ -849,6 +849,25 @@ impl Session {
         })
     }
 
+    pub fn public_page(&self, key: &str) -> Result<String> {
+        let id = &self.downloadable(key)?.post().id;
+        let base = match id.site.as_str() {
+            "danbooru" => "https://danbooru.donmai.us/posts/",
+            "yande.re" => "https://yande.re/post/show/",
+            "gelbooru" => "https://gelbooru.com/index.php?page=post&s=view&id=",
+            _ => return Err(Error::UnknownSite),
+        };
+        Ok(format!("{base}{}", id.number))
+    }
+    pub fn saved(&self, key: &str) -> Result<booru_core::SavedFile> {
+        let id = self.job(key)?;
+        self.jobs
+            .borrow()
+            .iter()
+            .find(|job| job.id == id && matches!(job.state, booru_core::DownloadState::Succeeded))
+            .and_then(|job| job.saved_file.clone())
+            .ok_or(Error::InvalidJobState)
+    }
     fn job(&self, id: &str) -> Result<JobId> {
         id.parse::<usize>()
             .ok()
@@ -1072,9 +1091,11 @@ impl Session {
                 self.confirming = false;
                 Ok(Reply::Done)
             }
-            Command::SaveAs { .. } | Command::TemplatePreview { .. } | Command::CancelAndQuit => {
-                Err(Error::InvalidArguments)
-            }
+            Command::OpenSaved { .. }
+            | Command::OpenPost { .. }
+            | Command::SaveAs { .. }
+            | Command::TemplatePreview { .. }
+            | Command::CancelAndQuit => Err(Error::InvalidArguments),
             Command::Visible {
                 revision,
                 selections,

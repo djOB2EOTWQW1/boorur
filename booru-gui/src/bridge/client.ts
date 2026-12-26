@@ -293,15 +293,15 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
         }),
       );
     },
-    async download(selection: string) {
+    async saveAs(selection: string, permanent: boolean) {
       await pending;
       if (closed) throw stale();
-      return send({ op: 'download', selection });
+      return send({ op: 'save_as', selection, permanent });
     },
+    previewDownload: (selection: string) => send({ op: 'download_preview', selection }),
+    openSaved: (job_id: string) => send({ op: 'open_saved', job_id }),
+    openPost: (selection: string) => send({ op: 'open_post', selection }),
     enqueue: (selection: string) => order(() => send({ op: 'enqueue', selection })),
-    folder: () => order(() => send({ op: 'folder' })),
-    selectFolder: () => order(() => send({ op: 'select_folder' })),
-    defaultFolder: () => order(() => send({ op: 'default_folder' })),
     keepRunning: () => order(() => send({ op: 'keep_running' })),
     cancelAndQuit: () => order(() => send({ op: 'cancel_and_quit' })),
     jobs: () => order(async () => (await send({ op: 'jobs' })).jobs),
@@ -335,6 +335,7 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
   });
   function call<
     K extends
+      | 'template_preview'
       | 'rules'
       | 'rule_target'
       | 'edit_rules'
@@ -375,6 +376,8 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
 export async function connectSettings(onEvent: (event: WindowEvent) => void) {
   const { call, disconnect } = await auxiliary(onEvent);
   return {
+    templatePreview: (folders: string[], filename: string) =>
+      call({ op: 'template_preview', folders, filename }),
     rules: () => call({ op: 'rules' }),
     ruleTarget: () => call({ op: 'rule_target' }),
     editRules: (revision: string, edit: RuleEdit) => call({ op: 'edit_rules', revision, edit }),

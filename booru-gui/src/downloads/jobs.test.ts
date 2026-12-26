@@ -3,6 +3,7 @@ import type { Job } from '../bridge/types';
 import { active, action, forPost, percent, size } from './jobs';
 
 const running: Job = {
+  quality: 'original',
   job_id: '1',
   post: { site: 'yande.re', number: '9' },
   attempt: 1,

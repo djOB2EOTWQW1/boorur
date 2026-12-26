@@ -1,6 +1,7 @@
 mod dto;
 #[cfg(any(test, feature = "bridge-offline"))]
 mod offline;
+mod open;
 mod preview;
 mod session;
 #[cfg(test)]
@@ -318,6 +319,18 @@ async fn bridge_call(
             })
             .await
             .map_err(|_| Error::Unavailable)?
+        }
+        Command::OpenSaved { job_id } => {
+            let file = state.with_client(&scope, |s| s.saved(&job_id))?;
+            tokio::task::spawn_blocking(move || open::launch(open::verified(&file)?.as_os_str()))
+                .await
+                .map_err(|_| Error::OpenFailed)?
+        }
+        Command::OpenPost { selection } => {
+            let url = state.with_client(&scope, |s| s.public_page(&selection))?;
+            tokio::task::spawn_blocking(move || open::launch(url.as_ref()))
+                .await
+                .map_err(|_| Error::OpenFailed)?
         }
         Command::SaveAs {
             selection,

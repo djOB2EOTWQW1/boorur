@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Client } from '../bridge/client';
-  import type { Folder, Job } from '../bridge/types';
+  import type { Job } from '../bridge/types';
   import { labels } from '../text/downloads';
   import { bridgeErrors } from '../text/bridge';
-  import { describe } from '../text/search';
+
   import { active } from './jobs';
   import JobStatus from './JobStatus.svelte';
   let {
@@ -20,31 +20,9 @@
   } = $props();
   const key = (job: Job) => job.post.site + '/' + job.post.number;
   const pending = $derived(new Set(jobs.filter(active).map(key)));
-  let folder = $state<Folder>();
-  let busy = $state(false);
-  let error = $state('');
   let returnButton: HTMLButtonElement;
-  async function update(load: () => Promise<Folder>) {
-    busy = true;
-    error = '';
-    try {
-      folder = await load();
-    } catch (e) {
-      error = describe(e);
-    } finally {
-      busy = false;
-    }
-  }
   onMount(() => {
     returnButton.focus();
-  });
-  let loadedDefault: string | null | undefined;
-  $effect(() => {
-    if (downloadFolder !== loadedDefault || (!folder && !busy && !error)) {
-      if (busy) return;
-      loadedDefault = downloadFolder;
-      void update(api.folder);
-    }
   });
 </script>
 
@@ -57,14 +35,9 @@
     <div class="folder">
       <strong>{labels.folder}</strong>
       <div class="controls">
-        <div class="path">{folder ? (folder.path ?? bridgeErrors.invalid_folder) : '…'}</div>
-        <button disabled={busy} onclick={() => update(api.selectFolder)}>{labels.change}</button>
-        <button disabled={busy || folder?.is_default} onclick={() => update(api.defaultFolder)}>
-          {labels.reset}
-        </button>
+        <div class="path">{downloadFolder ?? bridgeErrors.directory_required}</div>
       </div>
       <small>{labels.folderHint}</small>
-      {#if error}<span role="alert">{error}</span>{/if}
     </div>
     <div class="summary">
       {labels.count(
@@ -148,8 +121,5 @@
     grid-template-columns: minmax(160px, 25%) 1fr;
     gap: 16px;
     overflow-wrap: anywhere;
-  }
-  [role='alert'] {
-    color: var(--error);
   }
 </style>

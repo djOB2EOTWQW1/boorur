@@ -107,14 +107,14 @@ it('orders context changes while letting new searches supersede slow ones', asyn
   await expect(first).rejects.toMatchObject({ detail: { code: 'stale' } });
 });
 
-it('keeps queue controls available during a single download and preserves partial success', async () => {
+it('keeps queue controls available during native folder selection and preserves partial success', async () => {
   const api = await connect(() => {});
   let fail!: (error: unknown) => void;
   const slow = new Promise((_, reject) => {
     fail = reject;
   });
-  handle = (cmd) => (cmd.op === 'download' ? slow : { status: 'requested' });
-  const single = api.download('selected');
+  handle = (cmd) => (cmd.op === 'save_as' ? slow : { status: 'requested' });
+  const single = api.saveAs('selected', false);
   expect(await api.cancel('2')).toEqual({ status: 'requested' });
   const detail = { code: 'metadata_failed', saved_file: { path: '/tmp/test', bytes_written: '9' } };
   fail(detail);

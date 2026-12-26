@@ -143,6 +143,12 @@ pub enum Command {
     Enqueue {
         selection: String,
     },
+    OpenSaved {
+        job_id: String,
+    },
+    OpenPost {
+        selection: String,
+    },
     SaveAs {
         selection: String,
         permanent: bool,
@@ -349,6 +355,8 @@ pub enum Error {
     InvalidFolder,
     DirectoryRequired,
     InvalidTemplate,
+    OpenFailed,
+    FileChanged,
     MetadataFailed { saved_file: File },
     Cancelled,
     DownloadFailed,

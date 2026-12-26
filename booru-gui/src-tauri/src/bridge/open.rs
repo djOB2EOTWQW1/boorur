@@ -1,0 +1,60 @@
+use super::dto::{Error, Reply, Result};
+use booru_core::SavedFile;
+use std::{ffi::OsStr, fs, io::Read, path::Path};
+
+pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
+    let path = &saved.path;
+    let metadata = fs::symlink_metadata(path).map_err(|_| Error::FileChanged)?;
+    if !path.is_absolute() || !saved.matches(&metadata) {
+        return Err(Error::FileChanged);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 != 0 {
+            return Err(Error::UnsupportedImage);
+        }
+    }
+    let mut file = fs::File::open(path).map_err(|_| Error::FileChanged)?;
+    if !saved.matches(&file.metadata().map_err(|_| Error::FileChanged)?) {
+        return Err(Error::FileChanged);
+    }
+    let mut header = Vec::new();
+    file.by_ref()
+        .take(8192)
+        .read_to_end(&mut header)
+        .map_err(|_| Error::FileChanged)?;
+    let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+    let kind = infer::get(&header).ok_or(Error::UnsupportedImage)?;
+    if !matches!(
+        (kind.mime_type(), ext),
+        ("image/jpeg", "jpg" | "jpeg")
+            | ("image/png", "png")
+            | ("image/webp", "webp")
+            | ("image/gif", "gif")
+            | ("image/avif", "avif")
+            | ("video/mp4", "mp4")
+            | ("video/webm", "webm")
+    ) {
+        return Err(Error::UnsupportedImage);
+    }
+    Ok(path)
+}
+
+pub(super) fn launch(target: &OsStr) -> Result<Reply> {
+    #[cfg(target_os = "linux")]
+    if std::process::Command::new("/usr/bin/gio")
+        .arg("open")
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return Ok(Reply::Done);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = target;
+    Err(Error::OpenFailed)
+}

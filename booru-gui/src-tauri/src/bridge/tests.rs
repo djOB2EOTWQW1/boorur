@@ -1554,3 +1554,40 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn open_targets_are_resolved_by_rust_and_reject_replacement() {
+    let mut c = Client::new();
+    let page = c.page(&c.open().await, 1).await;
+    let key = page["posts"][0]["selection"].as_str().unwrap();
+    let url = c
+        .bridge
+        .with_client(&c.scope(), |s| s.public_page(key))
+        .unwrap();
+    assert_eq!(
+        url,
+        format!("https://danbooru.donmai.us/posts/{}", u64::MAX)
+    );
+    let file = || c.bridge.with_client(&c.scope(), |s| s.saved("1"));
+    assert!(file().is_err());
+    c.call(json!({"op":"enqueue","selection":key}))
+        .await
+        .unwrap();
+    c.event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    let saved = c.bridge.with_client(&c.scope(), |s| s.saved("1")).unwrap();
+    assert_eq!(open::verified(&saved).unwrap(), saved.path);
+    let old = saved.path.with_extension("old");
+    std::fs::rename(&saved.path, &old).unwrap();
+    assert!(open::verified(&saved).is_err());
+    std::fs::copy(&old, &saved.path).unwrap();
+    assert!(open::verified(&saved).is_err());
+    c.call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert!(
+        c.bridge
+            .with_client(&c.scope(), |s| s.public_page(key))
+            .is_err()
+    );
+}
