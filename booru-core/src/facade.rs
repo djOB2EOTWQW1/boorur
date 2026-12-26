@@ -685,6 +685,20 @@ impl AppFacade {
         Ok(crate::suggested_bookmark_folders(post.post(), &rules))
     }
 
+    /// Read only the tab's own preview without borrowing the facade during IO.
+    /// The caller must resolve the selection again before committing the write.
+    pub fn session_bookmark_preview(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+    ) -> Result<
+        impl Future<Output = Result<Option<Arc<[u8]>>, crate::ThumbnailCacheError>> + Send + use<>,
+        HiddenSelection,
+    > {
+        let (session, selected) = self.tab_selection(id, selection)?;
+        Ok(session.site.thumbnails.cached_preview(selected.post()))
+    }
+
     /// Save a confirmed selection using a ready preview or the tab’s own cache.
     pub async fn session_save_bookmark<S: crate::BookmarkStore>(
         &self,
@@ -694,10 +708,9 @@ impl AppFacade {
         folders: &[crate::BookmarkFolderId],
         original: Option<crate::BookmarkOriginal>,
     ) -> Result<crate::BookmarkSaveOutcome, crate::SessionBookmarkError<S::Error>> {
-        let (session, selected) = self.tab_selection(id, selection)?;
+        let thumbnail = self.session_bookmark_preview(id, selection)?.await?;
+        let (_, selected) = self.tab_selection(id, selection)?;
         let post = selected.post();
-        let thumbnail = session.site.thumbnails.cached_preview(post).await?;
-        self.tab_selection(id, selection)?;
         let added = store
             .save(post, folders, thumbnail.as_deref())
             .map_err(crate::SessionBookmarkError::Store)?;

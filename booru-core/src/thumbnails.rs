@@ -180,37 +180,40 @@ impl ThumbnailSession {
         self.loader.queue.lock().unwrap().view.subscribe()
     }
 
-    pub(crate) async fn cached_preview(
+    pub(crate) fn cached_preview(
         &self,
         post: &Post,
-    ) -> Result<Option<Arc<[u8]>>, ThumbnailCacheError> {
-        let Some(url) = post.preview_url() else {
-            return Ok(None);
-        };
-        let ready = self.subscribe().borrow().iter().find_map(|card| {
-            if card.post == post.id
-                && card.preview_url.as_deref() == Some(url)
-                && let ThumbnailState::Ready(bytes) = &card.state
-            {
-                return Some(bytes.clone());
+    ) -> impl Future<Output = Result<Option<Arc<[u8]>>, ThumbnailCacheError>> + Send + use<> {
+        let post = post.clone();
+        let cache = self.loader.cache.clone();
+        let view = self.subscribe();
+        async move {
+            let Some(url) = post.preview_url() else {
+                return Ok(None);
+            };
+            let ready = view.borrow().iter().find_map(|card| {
+                if card.post == post.id
+                    && card.preview_url.as_deref() == Some(url)
+                    && let ThumbnailState::Ready(bytes) = &card.state
+                {
+                    return Some(bytes.clone());
+                }
+                None
+            });
+            if ready.is_some() {
+                return Ok(ready);
             }
-            None
-        });
-        if ready.is_some() {
-            return Ok(ready);
+            let request = ThumbnailRequest {
+                post: post.id.clone(),
+                preview_url: url.into(),
+                current: Arc::new(AtomicBool::new(true)),
+            };
+            Ok(cache
+                .get(&request)
+                .await?
+                .filter(|bytes| (1..=MAX_THUMBNAIL_BYTES).contains(&bytes.len()))
+                .map(Arc::from))
         }
-        let request = ThumbnailRequest {
-            post: post.id.clone(),
-            preview_url: url.into(),
-            current: Arc::new(AtomicBool::new(true)),
-        };
-        Ok(self
-            .loader
-            .cache
-            .get(&request)
-            .await?
-            .filter(|bytes| (1..=MAX_THUMBNAIL_BYTES).contains(&bytes.len()))
-            .map(Arc::from))
     }
 
     /// Replace the viewport in display order. The first occurrence of each post wins.

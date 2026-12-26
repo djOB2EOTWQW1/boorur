@@ -625,6 +625,8 @@ async fn confirmed_private_preview_survives_blacklist_and_cache_clear() {
         .bookmark_list(BookmarkView::All, |_| RatingSelection::Default)
         .unwrap();
     assert!(before.is_empty());
+    let detached = facade.session_bookmark_preview(tab, &selected).unwrap();
+    assert_eq!(detached.await.unwrap().as_deref(), Some(GIF));
     let saved = facade
         .session_save_bookmark(tab, &selected, &mut store, &[], None)
         .await
