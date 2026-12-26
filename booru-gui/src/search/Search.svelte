@@ -945,7 +945,7 @@
     color: var(--muted);
   }
   .search :global(input[type='text']),
-  .search :global(button),
+  .search :global(button:where(:not([role='menuitem']))),
   dialog button,
   :global(.downloads button) {
     color: var(--text);
@@ -966,7 +966,7 @@
   .search :global(input::placeholder) {
     color: var(--muted);
   }
-  .search :global(button),
+  .search :global(button:where(:not([role='menuitem']))),
   dialog button,
   :global(.downloads button) {
     cursor: pointer;
