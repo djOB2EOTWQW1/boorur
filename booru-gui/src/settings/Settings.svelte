@@ -394,6 +394,68 @@
                 />
               </label>
             {/each}
+            {#each ['video', 'animation'] as kind}
+              <h3>{t(kind === 'video' ? 'playbackVideo' : 'playbackAnimation')}</h3>
+              {#each ['playbackFeed', 'playbackPanel', 'playbackViewer'] as label, i}
+                {@const field = kind === 'video' ? 'video' : 'animation'}
+                <label class="row">
+                  <span>{t(label as 'playbackFeed' | 'playbackPanel' | 'playbackViewer')}</span>
+                  <input
+                    type="checkbox"
+                    checked={preferences.playback[field][i]}
+                    onchange={(e) => {
+                      const p = preferences!.playback;
+                      const next = [...p[field]];
+                      next[i] = e.currentTarget.checked;
+                      e.currentTarget.checked = !next[i];
+                      void edit({ kind: 'playback', playback: { ...p, [field]: next } });
+                    }}
+                  />
+                </label>
+              {/each}
+            {/each}
+            <small>{t('playbackHint')}</small>
+            {#each Object.entries( { external: 'playbackExternal', mute: 'playbackMute', remember: 'playbackRemember', repeat: 'playbackRepeat', minimize: 'playbackMinimize', controls: 'playbackControls' } as const ) as [key, label]}
+              <label class="row">
+                <span>
+                  {t(label)}{#if key === 'external'}<small>{t('playbackPrivacy')}</small>{/if}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={!!preferences.playback[key as keyof typeof preferences.playback]}
+                  onchange={(e) => {
+                    const next = e.currentTarget.checked;
+                    e.currentTarget.checked = !next;
+                    void edit({
+                      kind: 'playback',
+                      playback: { ...preferences!.playback, [key]: next },
+                    });
+                  }}
+                />
+              </label>
+            {/each}
+            {#each ['volume', 'cache'] as key}
+              {@const field = key === 'volume' ? 'volume' : 'cache'}
+              <label class="row">
+                <span>{t(field === 'volume' ? 'playbackVolume' : 'playbackCache')}</span>
+                <input
+                  type="number"
+                  min={field === 'volume' ? 0 : 1}
+                  max={field === 'volume' ? 100 : 8}
+                  value={preferences.playback[field]}
+                  onchange={(e) => {
+                    const v = e.currentTarget.valueAsNumber;
+                    const ok = e.currentTarget.validity.valid && Number.isInteger(v);
+                    e.currentTarget.value = String(preferences!.playback[field]);
+                    if (ok)
+                      void edit({
+                        kind: 'playback',
+                        playback: { ...preferences!.playback, [field]: v },
+                      });
+                  }}
+                />
+              </label>
+            {/each}
           {:else if shown === 'bookmarks'}<label class="row">
               <span>{t('bmAuto')}<small>{t('bmAutoHint')}</small></span><input
                 type="checkbox"

@@ -694,6 +694,8 @@
       {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
       <Blacklist
         bind:this={blacklist}
+        selected={selected?.selection}
+        blocked={library || downloads || !!adding || filtering || hiddenSelection}
         preview={choose}
         search={(name) => command('new', currentTab, [name])}
         {bookmark}
@@ -806,6 +808,7 @@
     </section>
     {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
+        play={(key) => blacklist.play(key)}
         openViewer={(key) => blacklist.open(key)}
         context={(e, key) => blacklist.context(e, key)}
         {preferences}

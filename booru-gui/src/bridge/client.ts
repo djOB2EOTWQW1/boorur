@@ -233,6 +233,29 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
           original,
         }),
       ),
+    playback: (
+      selection: string,
+      revision: number,
+      bounds: import('../video/state').Bounds,
+      items: import('../menu/image').MenuItem[],
+      original: boolean,
+    ) =>
+      order(() =>
+        send({
+          op: 'playback_open',
+          selection,
+          original,
+          bounds,
+          menu: { revision, items, text: viewerText },
+        }),
+      ),
+    playbackBounds: (
+      selection: string,
+      revision: number,
+      bounds: import('../video/state').Bounds,
+    ) => order(() => send({ op: 'playback_bounds', selection, revision, bounds })),
+    playbackClose: (selection: string, revision: number) =>
+      order(() => send({ op: 'playback_close', selection, revision })),
     closeViewer: () => order(() => send({ op: 'close_viewer' })),
     copyPost: (selection: string, field: 'id' | 'page' | 'image' | 'tags') =>
       send({ op: 'copy_post', selection, field }),

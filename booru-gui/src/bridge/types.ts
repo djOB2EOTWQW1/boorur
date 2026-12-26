@@ -144,6 +144,18 @@ export type Preferences = {
   download_folder: string | null;
   system_folder: boolean;
   download_quality: Quality;
+  playback: {
+    video: boolean[];
+    animation: boolean[];
+    mute: boolean;
+    volume: number;
+    repeat: boolean;
+    remember: boolean;
+    minimize: boolean;
+    controls: boolean;
+    cache: number;
+    external: boolean;
+  };
   viewer: { quality: 'on_demand' | 'sample_first' | 'original'; swap: boolean; pin: boolean };
   bookmark_original: boolean;
   download_folders: string[];
@@ -156,6 +168,7 @@ export type PreferenceEdit =
   | { kind: 'resets'; site: boolean; restart: boolean; search: boolean }
   | { kind: 'default_site'; site: Site }
   | { kind: 'unload'; minutes: number | null; mib: number | null }
+  | { kind: 'playback'; playback: Preferences['playback'] }
   | { kind: 'viewer'; viewer: Preferences['viewer'] }
   | { kind: 'bookmark_original'; enabled: boolean }
   | { kind: 'startup'; mode: Startup }
@@ -342,6 +355,20 @@ type Operations = {
     },
     null,
   ];
+  playback_open: [
+    {
+      selection: string;
+      original: boolean;
+      bounds: import('../video/state').Bounds;
+      menu: Operations['viewer'][0]['menu'];
+    },
+    null,
+  ];
+  playback_bounds: [
+    { selection: string; revision: number; bounds: import('../video/state').Bounds },
+    null,
+  ];
+  playback_close: [{ selection: string; revision: number }, null];
   close_viewer: [{}, null];
   copy_post: [{ selection: string; field: 'id' | 'page' | 'image' | 'tags' }, null];
   grant_view: [{ selection: string }, null];

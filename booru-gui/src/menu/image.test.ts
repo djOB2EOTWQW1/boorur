@@ -28,11 +28,17 @@ it('includes a glyph for each top level command and a retry hint in the viewer',
   expect(viewerText.retry).toContain('Retry');
 });
 
-it('explains unavailable actions and waits for animation support', () => {
+it('explains unavailable actions when moving media has no source', () => {
   const rows = imageMenu(
     { media: { kind: 'animation' }, tags: [], has_original: false } as unknown as SearchPost,
     true,
   );
   expect(rows.find((i) => i.action === 'viewer')?.enabled).toBe(false);
   for (const row of rows.filter((i) => !i.enabled)) expect(row.reason).toBeTruthy();
+});
+it('opens confirmed moving media', () => {
+  for (const kind of ['animation', 'video']) {
+    const post = { media: { kind }, has_original: true, tags: [] } as unknown as SearchPost;
+    expect(imageMenu(post, false).find((i) => i.action === 'viewer')?.enabled).toBe(true);
+  }
 });

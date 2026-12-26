@@ -12,6 +12,7 @@
   import PostTags from './PostTags.svelte';
   let {
     api,
+    play,
     post,
     display = $bindable(),
     hidden,
@@ -28,6 +29,7 @@
     bookmark,
   }: {
     api: Client;
+    play: (key: string) => void;
     post?: SearchPost;
     display: import('../bridge/types').DisplayOptions;
     hidden: boolean;
@@ -90,6 +92,9 @@
       {t('pin')}
     </button>
     {#if post}
+      {#if post.has_original && post.media?.kind !== 'image' && !display.image_collapsed}
+        <button onclick={() => play(post!.selection)}>{t('playMedia')}</button>
+      {/if}
       <button
         aria-pressed={!display.image_collapsed}
         onclick={() => {

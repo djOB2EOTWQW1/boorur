@@ -21,11 +21,10 @@ function hint(id: ActionId) {
 }
 export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
   const rows: MenuItem[] = [];
-  const still = !post.media?.kind || post.media.kind === 'image';
-  const viewable = still && !!(post.has_sample || post.has_preview || post.has_original);
+  const viewable = !!(post.has_sample || post.has_preview || post.has_original);
   const reasons: Record<string, string> = {
-    viewer: t(still ? 'viewerNoSource' : 'viewerStatic'),
-    window: t(still ? 'viewerNoSource' : 'viewerStatic'),
+    viewer: t('viewerNoSource'),
+    window: t('viewerNoSource'),
     download: t('viewerDownload'),
     save: t('viewerDownload'),
     tags: t('viewerNoTags'),

@@ -1,4 +1,9 @@
 <script lang="ts">
+  import Controls from '../video/Controls.svelte';
+  let controls: Controls;
+  export function play(key: string) {
+    controls.play(key);
+  }
   import ImageMenu from './ImageMenu.svelte';
   import { imageMenu } from './image';
   import { ViewerRevision, neighbor } from '../viewer/navigation';
@@ -12,6 +17,8 @@
   import type { Snapshot } from '../search/feed';
   let {
     api,
+    selected,
+    blocked,
     view,
     report,
     jobs,
@@ -25,6 +32,8 @@
     jobs: Job[];
     preferences: Preferences | undefined;
     api: Client;
+    selected?: string;
+    blocked: boolean;
     view: Snapshot;
     report: (message: string) => void;
     bookmark: (post: import('../bridge/types').SearchPost, create?: boolean) => void;
@@ -41,7 +50,7 @@
   let detail = $state.raw<SearchPost>();
   let terms = $state<string[]>([]);
   const revisions = new ViewerRevision();
-  let viewerKey = '';
+  let viewerKey = $state('');
   let returned: HTMLElement | null = null;
   let separate = false;
   export function stop() {
@@ -82,6 +91,7 @@
     }
   }
   export async function native(key: string, action: string, detached: boolean, revision: number) {
+    if (!viewerKey) return controls.native(key, action, revision);
     if (!revisions.isCurrent(revision)) return;
     if (key !== viewerKey || detached !== separate) return;
     const item = view.posts.find((p) => p.selection === key);
@@ -239,6 +249,19 @@
     close();
   });
 </script>
+
+<Controls
+  bind:this={controls}
+  {api}
+  posts={view.posts}
+  {preferences}
+  {selected}
+  blocked={blocked || !!viewerKey || !!popup}
+  {items}
+  {report}
+  {act}
+  {open}
+/>
 
 <svelte:window
   onpointerdown={(e) => {

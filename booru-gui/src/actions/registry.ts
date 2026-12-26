@@ -80,6 +80,15 @@ export const actions = [
   action('viewer.next', 'nextPost', 'viewer', ['ArrowRight', 'Ctrl+WheelDown'], { repeat: true }),
   action('viewer.zoomIn', 'zoomIn', 'viewer', ['WheelUp']),
   action('viewer.zoomOut', 'zoomOut', 'viewer', ['WheelDown']),
+  action('video.pause', 'videoPause', 'video', [' '], { repeat: false }),
+  action('video.back', 'videoBack', 'video', ['Shift+ArrowLeft'], { repeat: true }),
+  action('video.forward', 'videoForward', 'video', ['Shift+ArrowRight'], { repeat: true }),
+  action('video.louder', 'videoLouder', 'video', ['ArrowUp'], { repeat: true }),
+  action('video.quieter', 'videoQuieter', 'video', ['ArrowDown'], { repeat: true }),
+  action('video.mute', 'videoMute', 'video', ['m'], { repeat: false }),
+  action('video.slower', 'videoSlower', 'video', ['['], { repeat: true }),
+  action('video.faster', 'videoFaster', 'video', [']'], { repeat: true }),
+  action('video.reset', 'videoReset', 'video', ['Backspace'], { repeat: false }),
   action('video.toggleControls', 'toggleVideoControls', 'video', ['Tab']),
 ] as const;
 
