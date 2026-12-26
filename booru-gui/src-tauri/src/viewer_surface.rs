@@ -694,7 +694,7 @@ pub fn show(
         } else if e.button() == 1 {
             let mut c = model.borrow_mut();
             if let Some(t) = &mut c.player
-                && video::click(t, area, e.position())
+                && video::click(t, area, e.position(), &click)
             {
                 area.queue_draw()
             } else {

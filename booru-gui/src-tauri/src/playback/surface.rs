@@ -252,71 +252,248 @@ pub(super) fn key(
     }
     action(&mut t.controls, id, t.position, t.duration)
 }
-pub(super) fn draw(t: &Transport, area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
-    if !t.visible || t.external {
-        return;
+struct Strip {
+    x: f64,
+    y: f64,
+    w: f64,
+}
+#[derive(Debug, PartialEq)]
+enum Hit {
+    Seek(f64),
+    Volume(u8),
+    Previous,
+    Pause,
+    Next,
+    Mute,
+    Repeat,
+    Speed,
+    Fullscreen,
+    Surface,
+}
+impl Strip {
+    fn fit(width: f64, height: f64) -> Self {
+        let w = (width * 0.88).min(820.);
+        Self {
+            x: (width - w) * 0.5,
+            w,
+            y: (height - 72. - (height * 0.04).clamp(14., 56.)).max(0.),
+        }
     }
-    let w = area.allocated_width() as f64;
-    let y = area.allocated_height() as f64 - 62.;
-    let c = t.controls;
-    cr.set_source_rgb(0.114, 0.125, 0.141);
-    cr.rectangle(0., y, w, 62.);
-    let _ = cr.fill();
-    cr.set_source_rgb(0.28, 0.30, 0.34);
-    cr.rectangle(12., y + 10., w - 24., 4.);
-    let _ = cr.fill();
-    cr.set_source_rgb(0.52, 0.77, 0.97);
-    if t.duration > 0. {
-        cr.rectangle(
-            12.,
-            y + 10.,
-            (w - 24.) * (t.position / t.duration).clamp(0., 1.),
-            4.,
-        );
-        let _ = cr.fill();
+    fn new(area: &gtk::DrawingArea) -> Self {
+        Self::fit(
+            area.allocated_width() as f64,
+            area.allocated_height() as f64,
+        )
     }
-    cr.set_font_size((w / 32.).clamp(9., 15.));
-    let clock = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
-    for (i, label) in [
-        if c.paused { "▶" } else { "Ⅱ" }.to_owned(),
-        if c.repeat { "↻ ✓" } else { "↻" }.into(),
-        format!("{} / {}", clock(t.position), clock(t.duration)),
-        if c.mute {
-            "M".into()
+    fn hit(&self, x: f64, y: f64) -> Option<Hit> {
+        let x = x - self.x;
+        let y = y - self.y;
+        let w = self.w;
+        if !(0. ..=w).contains(&x) || !(0. ..=72.).contains(&y) || w < 150. {
+            return None;
+        }
+        if y < 30. {
+            return Some(Hit::Seek(((x - 17.) / (w - 34.)).clamp(0., 1.)));
+        }
+        let right = w - x;
+        Some(if w >= 510. {
+            if x < 45. {
+                Hit::Previous
+            } else if x < 85. {
+                Hit::Pause
+            } else if x < 125. {
+                Hit::Next
+            } else if right < 44. {
+                Hit::Fullscreen
+            } else if right < 84. {
+                Hit::Repeat
+            } else if right < 144. {
+                Hit::Speed
+            } else if right < 240. {
+                Hit::Volume((((230. - right) / 80.).clamp(0., 1.) * 100.).round() as u8)
+            } else if right < 276. {
+                Hit::Mute
+            } else {
+                Hit::Surface
+            }
         } else {
-            format!("{}%", c.volume)
-        },
-        format!("{:.1}×", c.speed),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let x = [0.06, 0.2, 0.44, 0.72, 0.9][i] * w;
-        let width = cr
-            .text_extents(label)
-            .map(|t| t.width())
-            .unwrap_or_default();
-        cr.move_to(x - width / 2., y + 44.);
-        let _ = cr.show_text(label);
+            match (x / w * 5.) as usize {
+                0 => Hit::Pause,
+                1 => Hit::Mute,
+                2 => Hit::Speed,
+                3 => Hit::Repeat,
+                _ => Hit::Fullscreen,
+            }
+        })
     }
 }
-pub(super) fn click(t: &mut Transport, area: &gtk::DrawingArea, (x, y): Point) -> bool {
-    let w = area.allocated_width() as f64;
-    let y = y - area.allocated_height() as f64 + 62.;
-    if !t.visible || t.external || y < 0. {
+pub(super) fn draw(t: &Transport, area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
+    let strip = Strip::new(area);
+    let w = strip.w;
+    if !t.visible || t.external || w < 150. {
+        return;
+    }
+    let _ = cr.save();
+    cr.translate(strip.x, strip.y);
+    let c = t.controls;
+    let accent = || cr.set_source_rgb(0.52, 0.77, 0.97);
+    let text = || cr.set_source_rgb(0.88, 0.9, 0.93);
+    let line = |x, y, x2, y2| {
+        cr.move_to(x, y);
+        cr.line_to(x2, y2);
+        let _ = cr.stroke();
+    };
+    let bar = |x, y, width, ratio: f64| {
+        let end = x + width * ratio.clamp(0., 1.);
+        cr.set_source_rgb(0.29, 0.3, 0.34);
+        cr.set_line_width(4.);
+        line(x, y, x + width, y);
+        accent();
+        line(x, y, end, y);
+        cr.arc(end, y, 6., 0., std::f64::consts::TAU);
+        let _ = cr.fill();
+    };
+    cr.set_source_rgb(0.114, 0.125, 0.141);
+    cr.rectangle(0., 0., w, 72.);
+    let _ = cr.fill_preserve();
+    cr.set_line_width(1.);
+    cr.set_source_rgb(0.24, 0.26, 0.28);
+    let _ = cr.stroke();
+    bar(
+        17.,
+        17.,
+        w - 34.,
+        if t.duration > 0. {
+            t.position / t.duration
+        } else {
+            0.
+        },
+    );
+    text();
+    cr.set_line_width(2.);
+    cr.set_font_size(14.);
+    let tri = |x: f64, sign: f64| {
+        cr.move_to(x - 5. * sign, 40.);
+        cr.line_to(x + 7. * sign, 48.);
+        cr.line_to(x - 5. * sign, 56.);
+        cr.close_path();
+        let _ = cr.fill();
+    };
+    let (pause, mute, speed, repeat, full) = if w >= 510. {
+        tri(29., -1.);
+        line(20., 40., 20., 56.);
+        tri(103., 1.);
+        line(112., 40., 112., 56.);
+        let clock = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
+        cr.move_to(135., 53.);
+        let _ = cr.show_text(&format!("{} / {}", clock(t.position), clock(t.duration)));
+        bar(
+            w - 230.,
+            48.,
+            80.,
+            if c.mute {
+                0.
+            } else {
+                f64::from(c.volume) / 100.
+            },
+        );
+        text();
+        cr.set_line_width(2.);
+        (66., w - 257., w - 115., w - 64., w - 24.)
+    } else {
+        (w * 0.1, w * 0.3, w * 0.5, w * 0.7, w * 0.9)
+    };
+    if c.paused {
+        tri(pause, 1.)
+    } else {
+        for dx in [-5., 1.] {
+            cr.rectangle(pause + dx, 40., 4., 16.);
+            let _ = cr.fill();
+        }
+    }
+    cr.move_to(mute - 10., 45.);
+    for (dx, dy) in [(-6., -3.), (0., -8.), (0., 8.), (-6., 3.), (-10., 3.)] {
+        cr.line_to(mute + dx, 48. + dy);
+    }
+    cr.close_path();
+    let _ = cr.fill();
+    if c.mute {
+        line(mute + 4., 45., mute + 10., 51.);
+        line(mute + 10., 45., mute + 4., 51.);
+    } else {
+        cr.arc(mute, 48., 8., -0.8, 0.8);
+        let _ = cr.stroke();
+    }
+    cr.move_to(speed - 15., 53.);
+    let _ = cr.show_text(&format!("{:.1}×", c.speed));
+    if c.repeat {
+        accent()
+    }
+    for sign in [-1., 1.] {
+        let y = 48. + sign * 6.;
+        let x = repeat - sign * 8.;
+        line(x, y, repeat + sign * 8., y);
+        line(repeat + sign * 8., y, repeat + sign * 8., 48. - sign * 2.);
+        line(x, y, x + sign * 4., y - sign * 4.);
+    }
+    text();
+    for dx in [-1., 1.] {
+        for dy in [-1., 1.] {
+            line(full + 8. * dx, 48. + 8. * dy, full + 2. * dx, 48. + 8. * dy);
+            line(full + 8. * dx, 48. + 8. * dy, full + 8. * dx, 48. + 2. * dy);
+        }
+    }
+    let _ = cr.restore();
+}
+pub(super) fn click(
+    t: &mut Transport,
+    area: &gtk::DrawingArea,
+    (x, y): Point,
+    tx: &Sender<String>,
+) -> bool {
+    if !t.visible || t.external {
         return false;
     }
+    let Some(hit) = Strip::new(area).hit(x, y) else {
+        return false;
+    };
     let c = &mut t.controls;
-    if y < 24. && w > 24. && t.duration > 0. {
-        c.seek = Some(((x - 12.) / (w - 24.)).clamp(0., 1.) * t.duration);
-    } else if x < w * 0.13 {
-        c.paused = !c.paused
-    } else if x < w * 0.28 {
-        c.repeat = !c.repeat
-    } else if x > w * 0.82 {
-        c.speed = if c.speed >= 2. { 0.5 } else { c.speed + 0.25 }
-    } else if x > w * 0.6 {
-        c.mute = !c.mute
+    match hit {
+        Hit::Seek(f) if t.duration > 0. => c.seek = Some(f * t.duration),
+        Hit::Volume(v) => {
+            c.volume = v;
+            c.mute = false
+        }
+        Hit::Pause => c.paused = !c.paused,
+        Hit::Repeat => c.repeat = !c.repeat,
+        Hit::Mute => c.mute = !c.mute,
+        Hit::Speed => c.speed = if c.speed >= 2. { 0.5 } else { c.speed + 0.1 },
+        Hit::Previous | Hit::Next => {
+            let _ = tx.try_send(
+                if hit == Hit::Previous {
+                    "previous"
+                } else {
+                    "next"
+                }
+                .into(),
+            );
+        }
+        Hit::Fullscreen => {
+            if let Some(top) = area
+                .toplevel()
+                .and_then(|w| w.downcast::<gtk::Window>().ok())
+            {
+                if top
+                    .window()
+                    .is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN))
+                {
+                    top.unfullscreen()
+                } else {
+                    top.fullscreen()
+                }
+            }
+        }
+        _ => {}
     }
     true
 }
@@ -353,4 +530,13 @@ fn playback_uses_only_registered_binding_and_finite_seek() {
     assert!(action(&mut c, "video.forward", 8., 10.));
     assert_eq!(c.seek, Some(10.));
     assert!(!action(&mut c, "loadfile", 0., 0.));
+}
+#[test]
+fn playback_strip_follows_viewer_size() {
+    let strip = Strip::fit(1200., 800.);
+    assert_eq!((strip.x, strip.w, strip.y), (190., 820., 696.));
+    assert_eq!(strip.hit(190. + 17., 712.), Some(Hit::Seek(0.)));
+    assert_eq!(strip.hit(190. + 803., 712.), Some(Hit::Seek(1.)));
+    assert_eq!(strip.hit(0., 0.), None);
+    assert!(Strip::fit(300., 200.).w <= 300.);
 }
