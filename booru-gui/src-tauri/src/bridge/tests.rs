@@ -1942,3 +1942,30 @@ async fn viewer_reloads_only_for_changed_quality() {
     assert_eq!(event["action"], "reload");
     assert_eq!(event["selection"], key);
 }
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn playback_commands_require_current_owner_and_closed_payload() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let key = &page["posts"][0]["selection"];
+    for op in ["playback_close", "playback_bounds"] {
+        let mut value = json!({"op":op,"selection":key,"revision":3});
+        if op == "playback_bounds" {
+            value["bounds"] =
+                json!({"x":0,"y":0,"width":200,"height":120,"feed":false,"viewport":800});
+        }
+        assert!(c.call(value.clone()).await.is_err());
+        assert!(
+            c.bridge
+                .aux(
+                    "settings",
+                    "fake",
+                    serde_json::from_value(value.clone()).unwrap()
+                )
+                .is_err()
+        );
+        value["url"] = json!("file:///invalid");
+        assert!(serde_json::from_value::<super::dto::Command>(value).is_err());
+    }
+}

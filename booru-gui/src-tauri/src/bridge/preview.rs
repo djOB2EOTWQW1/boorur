@@ -27,6 +27,11 @@ pub struct Registry {
 }
 
 impl Registry {
+    #[cfg(target_os = "linux")]
+    pub fn contains(&self, key: &str) -> bool {
+        self.visible.values().any(|(s, _)| s == key)
+    }
+
     pub fn clear_library(&mut self) {
         self.entries.retain(|k, _| !k.starts_with("book:"));
     }

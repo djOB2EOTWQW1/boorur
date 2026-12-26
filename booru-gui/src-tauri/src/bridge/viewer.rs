@@ -1,4 +1,8 @@
 use super::super::Bridge;
+use crate::playback::{self, Input};
+use crate::viewer_surface::Bounds;
+use booru_api::playback::Media;
+type Source = Media<std::fs::File>;
 use super::{
     Session, Subscription,
     dto::{Error, Event, Reply, Result},
@@ -31,6 +35,7 @@ pub(super) struct Owner {
     task: Option<Subscription>,
     revision: u32,
     replacing: bool,
+    inline: Option<bool>,
     selection: String,
     detached: bool,
 }
@@ -63,6 +68,7 @@ impl Session {
         self.native = Some(Owner {
             revision: 0,
             replacing: false,
+            inline: None,
             selection: key.to_owned(),
             detached: false,
             lease: lease.clone(),
@@ -96,17 +102,57 @@ impl Session {
         }
     }
 
+    pub(super) fn check_inline(&mut self, visible: &[String], focus: Option<&str>) {
+        if let Some(o) = &self.native
+            && let Some(feed) = o.inline
+            && (!visible.contains(&o.selection)
+                || if feed {
+                    focus.is_some()
+                } else {
+                    focus != Some(o.selection.as_str())
+                })
+        {
+            self.end_view();
+        }
+    }
+    pub(super) fn inline_action(
+        &mut self,
+        key: String,
+        revision: u32,
+        bounds: Option<Bounds>,
+    ) -> Result<Reply> {
+        let o = self
+            .native
+            .as_ref()
+            .filter(|o| o.selection == key && o.revision == revision && o.inline.is_some())
+            .ok_or(Error::Stale)?;
+        if let Some(b) = bounds {
+            if !b.valid() || o.inline != Some(b.feed) {
+                return Err(Error::InvalidArguments);
+            }
+            let lease = o.lease.clone();
+            gtk::glib::idle_add_once(move || surface::resize(&lease, b));
+        } else {
+            self.end_view();
+        }
+        Ok(Reply::Done)
+    }
     fn image(
         &self,
         key: &str,
         step: ViewerStep,
-    ) -> Result<
-        impl Future<Output = Option<std::result::Result<ViewerImage, ViewerError>>> + Send + use<>,
-    > {
+    ) -> Result<impl Future<Output = Option<std::result::Result<Source, ViewerError>>> + Send + use<>>
+    {
         let selected = self.downloadable(key)?;
         let request = self
             .facade
-            .session_viewer_image(self.id()?, selected, step)
+            .session_media(self.id()?, selected, step, move |body| async move {
+                if step != ViewerStep::Original {
+                    return step.read(body).await.map(Media::Image);
+                }
+                let file = playback::memory().map_err(|_| ViewerError::Invalid)?;
+                booru_api::playback::read(body, file).await
+            })
             .map_err(|_| Error::Stale)?;
         let cached = if step == ViewerStep::Original {
             None
@@ -118,10 +164,10 @@ impl Session {
         };
         Ok(async move {
             if let Some(data) = cached {
-                return Some(Ok(ViewerImage {
+                return Some(Ok(Media::Image(ViewerImage {
                     bytes: data.to_vec(),
                     mime: None,
-                }));
+                })));
             }
             request.await
         })
@@ -155,32 +201,65 @@ pub(in crate::bridge) async fn open(
     detached: bool,
     menu: Menu,
     original: bool,
+    bounds: Option<Bounds>,
 ) -> Result<Reply> {
     if !menu.valid() {
         return Err(Error::InvalidArguments);
     }
     let revision = menu.revision;
     let bridge = window.state::<Bridge>();
-    let (lease, prefs, events, mut plan, preview) = bridge.with_client(&scope, |s| {
-        let prefs = s.preferences.snapshot().preferences.viewer;
-        let post = s.downloadable(&key)?.post();
-        let plan = ViewerRequest::new(
-            post,
-            if original {
-                booru_core::ViewerQuality::Original
-            } else {
-                prefs.quality.into()
-            },
-        );
-        let preview = ViewerStep::Preview.url(post).is_some();
-        let events = s.events.clone().ok_or(Error::Stale)?;
-        let owner = s.start_view(&key)?;
-        if let Some(view) = &mut s.native {
-            view.revision = revision;
-            view.detached = detached
-        }
-        Ok((owner, prefs, events, plan, preview))
-    })?;
+    let (lease, prefs, events, mut plan, preview, playback, private, index, auto) = bridge
+        .with_client(&scope, |s| {
+            let settings = s.preferences.snapshot();
+            let prefs = settings.preferences.viewer;
+            let playback = settings.preferences.playback;
+            let index = bounds.map_or(2, |b| if b.feed { 0 } else { 1 });
+            if let Some(b) = bounds
+                && (!b.valid()
+                    || detached
+                    || s.native.as_ref().is_some_and(|o| o.inline.is_none())
+                    || !s.previews.lock().unwrap().contains(&key)
+                    || if b.feed {
+                        s.tab.focus.is_some() || original
+                    } else {
+                        s.tab.focus.as_ref() != Some(&key)
+                    })
+            {
+                return Err(Error::AccessDenied);
+            }
+            let post = s.downloadable(&key)?.post();
+            let auto = automatic(post.media.kind, playback, index);
+            if bounds.is_some() && !auto && !original {
+                return Err(Error::AccessDenied);
+            }
+            let plan = ViewerRequest::new(
+                post,
+                if original || auto {
+                    booru_core::ViewerQuality::Original
+                } else {
+                    prefs.quality.into()
+                },
+            );
+            let preview = ViewerStep::Preview.url(post).is_some();
+            let events = s.events.clone().ok_or(Error::Stale)?;
+            let owner = s.start_view(&key)?;
+            if let Some(view) = &mut s.native {
+                view.inline = bounds.map(|b| b.feed);
+                view.revision = revision;
+                view.detached = detached
+            }
+            Ok((
+                owner,
+                prefs,
+                events,
+                plan,
+                preview,
+                playback,
+                s.tab.private,
+                index,
+                auto,
+            ))
+        })?;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
     let (send, recv) = tokio::sync::oneshot::channel();
     let main = window.clone();
@@ -189,7 +268,7 @@ pub(in crate::bridge) async fn open(
     window
         .run_on_main_thread(move || {
             let ok = if owner.valid() {
-                surface::show(&main, owner, target, detached, prefs, menu, tx)
+                surface::show(&main, owner, target, detached, prefs, menu, tx, bounds)
             } else {
                 None
             };
@@ -225,6 +304,7 @@ pub(in crate::bridge) async fn open(
             }
         }));
         let mut ready = reused.is_some();
+        let mut explicit = original;
         let mut failed = None;
         let mut fallback = preview;
         let mut pending = None;
@@ -242,7 +322,43 @@ pub(in crate::bridge) async fn open(
                 let Ok(request) = request else { break };
                 let Some(image) = request.await else { break };
                 let result = match image {
-                    Ok(image) => {
+                    Ok(Media::Video(file)) if !playback.external || explicit => {
+                        let current = active.clone();
+                        gtk::glib::idle_add_once(move || {
+                            surface::play(
+                                &current,
+                                step,
+                                Input::Movie(file),
+                                playback,
+                                private,
+                                !explicit && !auto && !playback.video[index],
+                            )
+                        });
+                        ready = true;
+                        failed = None;
+                        continue;
+                    }
+                    Ok(Media::Video(_)) => Err("external_explicit_only".into()),
+                    Ok(Media::Image(image))
+                        if playback::animation::candidate(&image.bytes)
+                            && surface::animated(&image.bytes) =>
+                    {
+                        let current = active.clone();
+                        gtk::glib::idle_add_once(move || {
+                            surface::play(
+                                &current,
+                                step,
+                                Input::Animation(image.bytes),
+                                playback,
+                                private,
+                                !explicit && !playback.animation[index],
+                            )
+                        });
+                        ready = true;
+                        failed = None;
+                        continue;
+                    }
+                    Ok(Media::Image(image)) => {
                         let Ok(permit) = DECODE.acquire().await else {
                             break;
                         };
@@ -289,8 +405,14 @@ pub(in crate::bridge) async fn open(
                 break;
             }
             match action.as_str() {
-                "original" => plan.request_original(),
-                "retry" => pending = failed.take(),
+                "original" => {
+                    explicit = true;
+                    plan.request_original();
+                    if ready {
+                        pending = Some(ViewerStep::Original)
+                    }
+                }
+                "retry" => pending = failed.take().or(Some(ViewerStep::Original)),
                 _ => {}
             }
         }
@@ -312,4 +434,26 @@ fn viewer_failure_keeps_safe_diagnostics() {
         429,
     )));
     assert!(error.contains("rate_limited") && error.contains("429"));
+}
+#[test]
+fn playback_automatic_sources() {
+    use booru_core::MediaKind::*;
+    let mut prefs = booru_storage::PlaybackPreferences::default();
+    assert!(!automatic(None, prefs, 1));
+    assert!(automatic(Some(Video), prefs, 1));
+    assert!(!automatic(Some(Video), prefs, 0));
+    prefs.external = true;
+    assert!(!automatic(Some(Video), prefs, 2));
+    assert!(automatic(Some(Animation), prefs, 2));
+}
+fn automatic(
+    kind: Option<booru_core::MediaKind>,
+    p: booru_storage::PlaybackPreferences,
+    i: usize,
+) -> bool {
+    match kind {
+        Some(booru_core::MediaKind::Video) => p.video[i] && !p.external,
+        Some(booru_core::MediaKind::Animation) => p.animation[i],
+        _ => false,
+    }
 }

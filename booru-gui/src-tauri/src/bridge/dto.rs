@@ -24,6 +24,24 @@ pub enum Command {
     },
     #[cfg(target_os = "linux")]
     CloseViewer,
+    #[cfg(target_os = "linux")]
+    PlaybackOpen {
+        selection: String,
+        original: bool,
+        bounds: crate::viewer_surface::Bounds,
+        menu: crate::viewer_surface::Menu,
+    },
+    #[cfg(target_os = "linux")]
+    PlaybackBounds {
+        selection: String,
+        revision: u32,
+        bounds: crate::viewer_surface::Bounds,
+    },
+    #[cfg(target_os = "linux")]
+    PlaybackClose {
+        selection: String,
+        revision: u32,
+    },
     BookmarkPrepare {
         selection: String,
     },

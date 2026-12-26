@@ -742,6 +742,8 @@ impl Session {
             )
             .map_err(|_| Error::UnknownSelection)?;
         }
+        #[cfg(target_os = "linux")]
+        self.check_inline(&selections, focus.as_deref());
         // Change focus before replacing visibility. Otherwise eviction can clear
         // the old key before we notice that its in-flight request needs aborting.
         let (generation, change) = {
@@ -986,7 +988,18 @@ impl Session {
         match command {
             Command::CopyPost { .. } => Err(Error::AccessDenied),
             #[cfg(target_os = "linux")]
-            Command::Viewer { .. } => Err(Error::AccessDenied),
+            Command::Viewer { .. } | Command::PlaybackOpen { .. } => Err(Error::AccessDenied),
+            #[cfg(target_os = "linux")]
+            Command::PlaybackBounds {
+                selection,
+                revision,
+                bounds,
+            } => self.inline_action(selection, revision, Some(bounds)),
+            #[cfg(target_os = "linux")]
+            Command::PlaybackClose {
+                selection,
+                revision,
+            } => self.inline_action(selection, revision, None),
             #[cfg(target_os = "linux")]
             Command::CloseViewer => {
                 self.end_view();

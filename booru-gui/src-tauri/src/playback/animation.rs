@@ -40,3 +40,16 @@ pub fn poster(bytes: &[u8]) -> Option<Vec<u8>> {
         .ok()?;
     Some(out.into_inner())
 }
+#[test]
+fn animation_formats() {
+    for bytes in [
+        include_bytes!("../bridge/samples/playback.gif").as_slice(),
+        include_bytes!("../bridge/samples/playback.webp"),
+        include_bytes!("../bridge/samples/playback.apng"),
+    ] {
+        assert!(candidate(bytes));
+        assert!(crate::viewer_surface::animated(bytes));
+        assert!(frames(bytes).unwrap().filter_map(Result::ok).count() > 1);
+        assert!(!candidate(&poster(bytes).unwrap()));
+    }
+}

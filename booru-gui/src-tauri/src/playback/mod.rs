@@ -82,3 +82,5 @@ fn animation_limits_and_poster() {
     assert!(animation::frames(&data).is_none());
 }
 pub mod animation;
+mod worker;
+pub use worker::{Input, Transport, Update};

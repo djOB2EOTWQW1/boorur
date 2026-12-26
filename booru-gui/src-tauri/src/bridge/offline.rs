@@ -139,6 +139,7 @@ impl Provider for GalleryProvider {
         let pages = match tag {
             "" => 200,
             "overlap" => 2,
+            "playback" => 1,
             "sky" | "skyline" | "blue_sky" | "clouds" | "retry" | "gap" => 3,
             _ => 0,
         };
@@ -173,12 +174,32 @@ impl Provider for GalleryProvider {
             return Ok(result);
         }
         let limit = match (tag, n) {
+            ("playback", _) => 7,
             ("overlap", 1) => 43,
             ("overlap", _) => 1,
             _ => 50,
         };
         for i in 1..=limit {
             let number = u64::from(n - 1) * 49 + i;
+            if tag == "playback" {
+                let mut post = Post::new(
+                    PostId {
+                        site: self.site_id().clone(),
+                        number: 1000 + number,
+                    },
+                    vec![],
+                    base,
+                    Some(format!("fixture://gallery/{number}")),
+                    Some(format!("fixture://playback/{number}")),
+                );
+                post.media.kind = match number {
+                    1 | 2 | 7 => Some(booru_core::MediaKind::Video),
+                    3..=5 => Some(booru_core::MediaKind::Animation),
+                    _ => None,
+                };
+                result.posts.push(post);
+                continue;
+            }
             let rating = allowed[number as usize % allowed.len()];
             let id = PostId {
                 site: self.site_id().clone(),
@@ -293,6 +314,25 @@ impl OriginalBody for Body {
 #[async_trait]
 impl OriginalSource for Media {
     async fn open(&self, url: &str) -> std::result::Result<Original, OriginalError> {
+        if let Some(index) = url.strip_prefix("fixture://playback/") {
+            let (bytes, ext): (&'static [u8], &str) = match index {
+                "1" | "6" => (include_bytes!("samples/playback.webm"), "webm"),
+                "2" => (include_bytes!("samples/playback.mp4"), "mp4"),
+                "3" => (include_bytes!("samples/playback.gif"), "gif"),
+                "4" => (include_bytes!("samples/playback.webp"), "webp"),
+                "5" => (include_bytes!("samples/playback.apng"), "png"),
+                _ => (b"truncated", "webm"),
+            };
+            return Ok(Original {
+                extension: Some(ext.into()),
+                body: Box::new(Body {
+                    bytes,
+                    offset: 0,
+                    chunk: bytes.len(),
+                    known: true,
+                }),
+            });
+        }
         if let Some(number) = url
             .strip_prefix("fixture://large/")
             .and_then(|v| v.parse::<usize>().ok())

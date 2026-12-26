@@ -335,7 +335,12 @@ impl Menu {
             .all(|s| s.len() < 256 && !s.contains('\0'))
     }
 }
+#[path = "playback/surface.rs"]
+mod video;
+pub(crate) use video::{Bounds, animated, play, resize};
 struct Canvas {
+    player: Option<crate::playback::Transport>,
+    resume: Option<(f64, bool)>,
     labels: Labels,
     details: String,
     expanded: bool,
@@ -348,6 +353,7 @@ struct Canvas {
     status: String,
 }
 struct Surface {
+    bounds: Option<Rc<std::cell::Cell<Bounds>>>,
     owner: Lease,
     key: String,
     area: gtk::DrawingArea,
@@ -360,6 +366,7 @@ struct Surface {
 thread_local! {static ACTIVE:RefCell<Option<Surface>>=const{RefCell::new(None)};}
 impl Drop for Surface {
     fn drop(&mut self) {
+        self.canvas.borrow_mut().player = None;
         self.canvas.borrow_mut().frame = None;
         self.menu.popdown();
         self.area.hide();
@@ -500,6 +507,7 @@ fn popup(items: Vec<Item>, tx: &Sender<String>) -> gtk::Menu {
     root
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     main: &tauri::WebviewWindow,
     owner: Lease,
@@ -508,6 +516,7 @@ pub fn show(
     prefs: booru_storage::ViewerPreferences,
     config: Menu,
     tx: Sender<String>,
+    bounds: Option<Bounds>,
 ) -> Option<Option<ViewerStep>> {
     let (Ok(panel), Ok(host)) = (main.default_vbox(), main.gtk_window()) else {
         return None;
@@ -515,6 +524,7 @@ pub fn show(
     let mut previous_window = None;
     let mut frame = None;
     let mut reused = None;
+    let mut resume = None;
     let mut zoom = Zoom::default();
     let mut pin = prefs.pin;
     ACTIVE.with_borrow_mut(|current| {
@@ -530,7 +540,11 @@ pub fn show(
             let mut c = old.canvas.borrow_mut();
             if old.key == key && c.details.is_empty() {
                 frame = c.frame.take();
-                reused = c.step;
+                if let Some(t) = &c.player {
+                    resume = Some((t.position, t.controls.paused));
+                } else {
+                    reused = c.step;
+                }
             }
             pin = c.pin;
             if pin || old.key == key {
@@ -550,7 +564,11 @@ pub fn show(
     let mut window = None;
     let mut delete = None;
     let mut hidden = vec![];
-    let top: gtk::Window = if detached {
+    let mut rect = None;
+    let top: gtk::Window = if let Some(b) = bounds {
+        rect = Some(video::attach(&panel, &area, b)?);
+        host.upcast()
+    } else if detached {
         let win = previous_window.unwrap_or_else(|| {
             let win = gtk::Window::new(gtk::WindowType::Toplevel);
             win.set_title("boorur");
@@ -581,6 +599,8 @@ pub fn show(
         host.upcast()
     };
     let canvas = Rc::new(RefCell::new(Canvas {
+        player: None,
+        resume,
         zoom,
         pin,
         swap: prefs.swap,
@@ -630,6 +650,9 @@ pub fn show(
             let _ = cr.paint();
             let _ = cr.restore();
         }
+        if let Some(t) = &c.player {
+            video::draw(t, area, cr);
+        }
         if !c.status.is_empty() {
             cr.set_source_rgb(0.12, 0.12, 0.12);
             cr.rectangle(
@@ -658,7 +681,14 @@ pub fn show(
         if e.button() == 3 {
             context.popup_at_pointer(Some(e))
         } else if e.button() == 1 {
-            model.borrow_mut().drag = Some(e.position())
+            let mut c = model.borrow_mut();
+            if let Some(t) = &mut c.player
+                && video::click(t, area, e.position())
+            {
+                area.queue_draw()
+            } else {
+                c.drag = Some(e.position())
+            }
         }
         Propagation::Stop
     });
@@ -706,9 +736,16 @@ pub fn show(
     let model = canvas.clone();
     let weak = top.downgrade();
     let context = menu.clone();
+    video::poll(&area, &canvas, owner.clone(), &top, tx.clone());
     area.connect_key_press_event(move |area, e| {
         use gdk::keys::constants as k;
         let mut c = model.borrow_mut();
+        if let Some(t) = &mut c.player
+            && video::key(t, e)
+        {
+            area.queue_draw();
+            return Propagation::Stop;
+        }
         let action = match e.keyval() {
             k::d | k::D if !c.details.is_empty() => {
                 c.expanded = !c.expanded;
@@ -776,9 +813,12 @@ pub fn show(
     });
     area.show();
     top.show();
-    area.grab_focus();
+    if bounds.is_none() {
+        area.grab_focus();
+    }
     ACTIVE.with_borrow_mut(|current| {
         *current = Some(Surface {
+            bounds: rect,
             owner,
             key,
             area,

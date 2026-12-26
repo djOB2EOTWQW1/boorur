@@ -352,7 +352,25 @@ async fn bridge_call(
             original,
             detached,
             menu,
-        } => session::viewer::open(window, scope, selection, detached, menu, original).await,
+        } => session::viewer::open(window, scope, selection, detached, menu, original, None).await,
+        #[cfg(target_os = "linux")]
+        Command::PlaybackOpen {
+            selection,
+            original,
+            bounds,
+            menu,
+        } => {
+            session::viewer::open(
+                window,
+                scope,
+                selection,
+                false,
+                menu,
+                original,
+                Some(bounds),
+            )
+            .await
+        }
         cmd @ (Command::BookmarkImport { .. } | Command::BookmarkExport { .. }) => {
             state.with_client(&scope, |_| Ok(()))?;
             let (send, recv) = tokio::sync::oneshot::channel();
