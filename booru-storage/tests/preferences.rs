@@ -554,3 +554,17 @@ fn refresh_loads_external_edits_without_overwriting_them_or_reusing_revisions() 
         Err(PreferenceError::Conflict)
     ));
 }
+#[test]
+fn automatic_bookmark_download_is_opt_in() {
+    let (_root, p) = sandbox();
+    let mut store = PreferenceStore::open(&p).unwrap();
+    assert!(!store.snapshot().preferences.bookmark_original);
+    store.apply(0, |p| p.bookmark_original = true).unwrap();
+    assert!(
+        PreferenceStore::open(&p)
+            .unwrap()
+            .snapshot()
+            .preferences
+            .bookmark_original
+    );
+}

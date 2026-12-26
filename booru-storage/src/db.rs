@@ -7,6 +7,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_initial.sql"),
     include_str!("../migrations/002_post_metadata.sql"),
     include_str!("../migrations/003_bookmarks.sql"),
+    include_str!("../migrations/004_bookmark_order.sql"),
 ];
 
 #[derive(Debug, Error)]
@@ -63,6 +64,9 @@ pub(crate) fn migrate(
 ) -> Result<(), StorageError> {
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 3 && migrations.len() >= 4 {
+        preserve_v3(&tx)?;
+    }
     let applied =
         usize::try_from(version).map_err(|_| StorageError::UnsupportedVersion(version))?;
     let pending = migrations
@@ -103,4 +107,36 @@ impl StorageError {
             _ => StoreIssue::Other,
         }
     }
+}
+
+// The immediate migration transaction excludes writers. Use a second, read-only
+// connection for the SQLite backup so WAL pages are included as well.
+fn preserve_v3(tx: &Connection) -> Result<(), StorageError> {
+    let path = PathBuf::from(tx.path().ok_or(StorageError::UnversionedSchema)?);
+    let dir = path.parent().ok_or(StorageError::UnversionedSchema)?;
+    let io = |source| StorageError::DataDirectory {
+        path: dir.into(),
+        source,
+    };
+    let tmp = tempfile::Builder::new()
+        .prefix("metadata-v3-")
+        .suffix(".sqlite3")
+        .tempfile_in(dir)
+        .map_err(io)?;
+    let src = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    src.backup("main", tmp.path(), Some(|_| {}))?;
+    let check = Connection::open(tmp.path())?;
+    if check.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))? != "ok"
+        || check.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? != 3
+    {
+        return Err(io(io::Error::other("invalid v3 snapshot")));
+    }
+    drop(check);
+    let dest = dir.join("metadata-v3.sqlite3");
+    if dest.exists() {
+        tmp.keep().map_err(|e| io(e.error))?;
+    } else {
+        tmp.persist_noclobber(dest).map_err(|e| io(e.error))?;
+    }
+    Ok(())
 }

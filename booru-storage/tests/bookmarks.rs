@@ -452,3 +452,29 @@ fn round_trip_library_larger_than_256_mib() {
         );
     }
 }
+#[test]
+fn draft_folders_are_atomic_and_added_order_is_stable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = MetadataStore::open(&paths(&root)).unwrap();
+    let a = post("a", Rating::Safe);
+    let b = post("b", Rating::Safe);
+    let c = post("c", Rating::Explicit);
+    assert!(
+        s.save_bookmark_draft(&a, &[], &["Test".into(), " ".into()], None)
+            .is_err()
+    );
+    assert!(s.bookmark_folders().unwrap().is_empty());
+    s.save_bookmark_draft(&a, &[], &["Test".into()], None)
+        .unwrap();
+    let folders = s.bookmark_memberships(&a.id).unwrap();
+    assert_eq!(folders.len(), 1);
+    s.save_bookmark(&c, &[], None).unwrap();
+    s.save_bookmark(&b, &[], None).unwrap();
+    s.place_relative(&b.id, BookmarkView::All, &a.id).unwrap();
+    s.save_bookmark(&a, &folders, None).unwrap();
+    assert_eq!(
+        s.bookmark_list(BookmarkView::All, defaults).unwrap()[0].id,
+        b.id
+    );
+    assert_eq!(s.bookmark_recent().unwrap(), [b.id, c.id, a.id]);
+}

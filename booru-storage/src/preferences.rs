@@ -249,6 +249,8 @@ pub struct GuiPreferences {
     pub unload_minutes: Option<std::num::NonZeroU32>,
     pub unload_memory_bytes: Option<std::num::NonZeroU64>,
     pub welcome_completed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bookmark_original: bool,
     #[serde(
         deserialize_with = "settings_object",
         skip_serializing_if = "DownloadPreferences::is_default"
@@ -275,6 +277,7 @@ impl Default for GuiPreferences {
             unload_minutes: std::num::NonZeroU32::new(15),
             unload_memory_bytes: None,
             welcome_completed: false,
+            bookmark_original: false,
             downloads: DownloadPreferences::default(),
             ratings: BTreeMap::new(),
         }

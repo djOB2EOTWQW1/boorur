@@ -28,7 +28,7 @@ fn first_open_creates_only_the_metadata_database() {
     assert!(!paths.config_dir().exists());
     assert!(!paths.cache_dir().exists());
     let conn = Connection::open(paths.metadata_file()).unwrap();
-    assert_eq!(version(&conn), 3);
+    assert_eq!(version(&conn), 4);
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
         .unwrap();
@@ -40,20 +40,22 @@ fn first_open_creates_only_the_metadata_database() {
     assert_eq!(
         tables,
         [
+            "bookmark_added",
             "bookmark_folders",
             "bookmark_media",
             "bookmark_members",
             "bookmark_posts",
             "bookmark_rules",
             "post_tags",
-            "posts"
+            "posts",
+            "sqlite_sequence"
         ]
     );
 }
 
 #[test]
 fn rejects_future_and_unversioned_databases_with_their_data_intact() {
-    for existing_version in [0, 4] {
+    for existing_version in [0, 5] {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(&root);
         fs::create_dir(paths.data_dir()).unwrap();
@@ -69,7 +71,7 @@ fn rejects_future_and_unversioned_databases_with_their_data_intact() {
         let error = MetadataStore::open(&paths).unwrap_err();
         match existing_version {
             0 => assert!(matches!(error, StorageError::UnversionedSchema)),
-            _ => assert!(matches!(error, StorageError::UnsupportedVersion(4))),
+            _ => assert!(matches!(error, StorageError::UnsupportedVersion(5))),
         }
         let conn = Connection::open(paths.metadata_file()).unwrap();
         assert_eq!(version(&conn), existing_version);
@@ -102,7 +104,7 @@ fn failed_migration_commit_rolls_back_schema_and_version_and_can_retry() {
         .unwrap();
     assert_eq!(count, 0);
     drop(MetadataStore::open(&paths).unwrap());
-    assert_eq!(version(&reader), 3);
+    assert_eq!(version(&reader), 4);
 }
 
 #[test]
@@ -120,7 +122,7 @@ fn existing_v1_posts_keep_site_number_order_and_unknown_fields() {
         INSERT INTO post_tags VALUES ('a',x'FFFFFFFFFFFFFFFF',2,'z'),('a',x'FFFFFFFFFFFFFFFF',1,'a'),('a',x'FFFFFFFFFFFFFFFF',0,'z');").unwrap();
     for _ in 0..2 {
         let mut store = MetadataStore::open(&paths).unwrap();
-        assert_eq!(version(&db), 3);
+        assert_eq!(version(&db), 4);
         let id = |site| PostId {
             site: SiteId::new(site).unwrap(),
             number: u64::MAX,
@@ -166,7 +168,7 @@ fn existing_v2_metadata_survives_bookmark_migration() {
         number: u64::MAX,
     };
     let post = store.get_post(&id).unwrap().unwrap();
-    assert_eq!(version(&db), 3);
+    assert_eq!(version(&db), 4);
     assert_eq!(post.download_url(), Ok("original"));
     assert_eq!(post.media.width, Some(42));
     assert_eq!(post.media.height, Some(17));
@@ -184,4 +186,23 @@ fn existing_v2_metadata_survives_bookmark_migration() {
             .unwrap()
             .is_empty()
     );
+}
+#[test]
+fn upgrade_preserves_a_private_v3_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(&root);
+    fs::create_dir_all(p.data_dir()).unwrap();
+    let db = Connection::open(p.metadata_file()).unwrap();
+    db.execute_batch(concat!(
+        include_str!("../migrations/001_initial.sql"),
+        include_str!("../migrations/002_post_metadata.sql"),
+        include_str!("../migrations/003_bookmarks.sql"),
+        "PRAGMA user_version=3;"
+    ))
+    .unwrap();
+    drop(db);
+    MetadataStore::open(&p).unwrap();
+    let old = Connection::open(p.data_dir().join("metadata-v3.sqlite3")).unwrap();
+    assert_eq!(version(&old), 3);
+    assert_eq!(version(&Connection::open(p.metadata_file()).unwrap()), 4);
 }

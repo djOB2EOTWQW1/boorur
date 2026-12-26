@@ -128,7 +128,7 @@ fn validate_profile(paths: &AppPaths) -> Result<(), MaintenanceError> {
     if let Some(db) = read_database(&path)? {
         validate_database(&db, &path)?;
         let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
-        if !(1..=3).contains(&version)
+        if !(1..=4).contains(&version)
             || db
                 .prepare(
                     "SELECT 1 FROM posts WHERE preview_url IS NOT NULL OR original_url IS NOT NULL",

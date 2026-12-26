@@ -52,21 +52,8 @@ impl MetadataStore {
         parent: Option<BookmarkFolderId>,
         name: &str,
     ) -> Result<BookmarkFolderId, BookmarkError> {
-        let name = folder_name(name)?;
         let tx = self.bookmark_write()?;
-        let parent = parent.map(|id| id.to_string());
-        if let Some(parent) = &parent {
-            require_folder(&tx, parent)?;
-        }
-        let id: String = tx.query_row(
-            "INSERT INTO bookmark_folders(id,parent,name,position)
-             VALUES(lower(hex(randomblob(16))),?1,?2,
-                (SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?1))
-             RETURNING id",
-            (parent, name),
-            |row| row.get(0),
-        )?;
-        let id = parse_folder(&id)?;
+        let id = create_folder(&tx, parent, name)?;
         tx.commit()?;
         Ok(id)
     }
@@ -146,7 +133,55 @@ impl MetadataStore {
         folders: &[BookmarkFolderId],
         thumbnail: Option<&[u8]>,
     ) -> Result<bool, BookmarkError> {
+        self.save_bookmark_draft(post, folders, &[], thumbnail)
+    }
+    pub fn bookmark_memberships(
+        &self,
+        id: &PostId,
+    ) -> Result<Vec<BookmarkFolderId>, BookmarkError> {
+        let mut q = self
+            .connection
+            .prepare("SELECT folder FROM bookmark_members WHERE site=?1 AND number=?2")?;
+        q.query_map((id.site.as_str(), id.number.to_be_bytes()), |r| {
+            r.get::<_, String>(0)
+        })?
+        .map(|s| parse_folder(&s?))
+        .collect()
+    }
+    pub fn bookmark_recent(&self) -> Result<Vec<PostId>, BookmarkError> {
+        let mut q = self
+            .connection
+            .prepare("SELECT site,number FROM bookmark_added ORDER BY serial DESC")?;
+        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .map(|row| {
+                let (s, n) = row?;
+                post_key(s, n)
+            })
+            .collect()
+    }
+    pub fn place_relative(
+        &mut self,
+        id: &PostId,
+        view: BookmarkView,
+        target: &PostId,
+    ) -> Result<(), BookmarkError> {
         let tx = self.bookmark_write()?;
+        place_at(&tx, id, view, 0, Some(target))?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn save_bookmark_draft(
+        &mut self,
+        post: &Post,
+        folders: &[BookmarkFolderId],
+        drafts: &[String],
+        thumbnail: Option<&[u8]>,
+    ) -> Result<bool, BookmarkError> {
+        let tx = self.bookmark_write()?;
+        let mut folders = folders.to_vec();
+        for name in drafts {
+            folders.push(create_folder(&tx, None, name)?);
+        }
         let inserted = insert_post(&tx, post)?;
         let key = (post.id.site.as_str(), post.id.number.to_be_bytes());
         if !inserted {
@@ -325,6 +360,15 @@ fn place_bookmark(
     view: BookmarkView,
     index: usize,
 ) -> Result<(), BookmarkError> {
+    place_at(conn, id, view, index, None)
+}
+fn place_at(
+    conn: &Connection,
+    id: &PostId,
+    view: BookmarkView,
+    index: usize,
+    target: Option<&PostId>,
+) -> Result<(), BookmarkError> {
     let (select, folder) = match view {
         BookmarkView::All => (
             "SELECT site,number,position FROM bookmark_posts ORDER BY position,site,number",
@@ -356,6 +400,13 @@ fn place_bookmark(
         .iter()
         .position(|key| key.0 == id.site.as_str() && key.1 == id.number.to_be_bytes())
         .ok_or(BookmarkError::Missing)?;
+    let index = if let Some(t) = target {
+        keys.iter()
+            .position(|k| k.0 == t.site.as_str() && k.1 == t.number.to_be_bytes())
+            .ok_or(BookmarkError::Missing)?
+    } else {
+        index
+    };
     let key = keys.remove(old);
     keys.insert(index.min(keys.len()), key);
     if let Some(folder) = folder {
@@ -540,4 +591,27 @@ impl booru_core::BookmarkStore for MetadataStore {
     ) -> Result<bool, Self::Error> {
         self.save_bookmark(post, folders, thumbnail)
     }
+}
+
+fn create_folder(
+    tx: &Connection,
+    parent: Option<BookmarkFolderId>,
+    name: &str,
+) -> Result<BookmarkFolderId, BookmarkError> {
+    let name = folder_name(name)?;
+
+    let parent = parent.map(|id| id.to_string());
+    if let Some(parent) = &parent {
+        require_folder(tx, parent)?;
+    }
+    let id: String = tx.query_row(
+        "INSERT INTO bookmark_folders(id,parent,name,position)
+             VALUES(lower(hex(randomblob(16))),?1,?2,
+                (SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?1))
+             RETURNING id",
+        (parent, name),
+        |row| row.get(0),
+    )?;
+    let id = parse_folder(&id)?;
+    Ok(id)
 }
