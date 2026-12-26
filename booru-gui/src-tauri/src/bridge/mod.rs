@@ -1,3 +1,4 @@
+mod clipboard;
 mod dto;
 #[cfg(any(test, feature = "bridge-offline"))]
 mod offline;
@@ -415,6 +416,20 @@ async fn bridge_call(
             tokio::task::spawn_blocking(move || open::launch(open::verified(&file)?.as_os_str()))
                 .await
                 .map_err(|_| Error::OpenFailed)?
+        }
+        Command::CopyPost { selection, field } => {
+            let app = window.app_handle().clone();
+            let (send, recv) = tokio::sync::oneshot::channel();
+            window
+                .run_on_main_thread(move || {
+                    let result = app.state::<Bridge>().with_client(&scope, |s| {
+                        clipboard::write(&s.copy_post(&selection, field)?)?;
+                        Ok(Reply::Done)
+                    });
+                    let _ = send.send(result);
+                })
+                .map_err(|_| Error::Unavailable)?;
+            recv.await.map_err(|_| Error::Unavailable)?
         }
         Command::OpenPost { selection } => {
             let url = state.with_client(&scope, |s| s.public_page(&selection))?;

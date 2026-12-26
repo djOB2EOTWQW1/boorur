@@ -852,6 +852,28 @@ impl Session {
         })
     }
 
+    pub fn copy_post(&self, key: &str, field: super::clipboard::Field) -> Result<String> {
+        use super::clipboard::{Field, image};
+        let selected = self.downloadable(key)?;
+        let post = self
+            .facade
+            .session_bookmark_post(self.id()?, selected)
+            .map_err(|_| Error::Stale)?;
+        match field {
+            Field::Page => self.public_page(key),
+            Field::Image => image(
+                post.id.site.as_str(),
+                post.download_url().map_err(|_| Error::Unavailable)?,
+            ),
+            Field::Tags => Ok(post
+                .tags
+                .iter()
+                .map(|t| t.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")),
+            Field::Id => Ok(post.id.number.to_string()),
+        }
+    }
     pub fn public_page(&self, key: &str) -> Result<String> {
         let id = &self.downloadable(key)?.post().id;
         let base = match id.site.as_str() {
@@ -962,6 +984,7 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
+            Command::CopyPost { .. } => Err(Error::AccessDenied),
             #[cfg(target_os = "linux")]
             Command::Viewer { .. } => Err(Error::AccessDenied),
             #[cfg(target_os = "linux")]

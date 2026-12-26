@@ -10,6 +10,10 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    CopyPost {
+        selection: String,
+        field: super::clipboard::Field,
+    },
     #[cfg(target_os = "linux")]
     Viewer {
         selection: String,

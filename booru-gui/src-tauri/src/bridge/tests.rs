@@ -1855,3 +1855,20 @@ async fn native_view_is_independent_of_focus_and_expires_on_reset() {
         })
         .unwrap();
 }
+
+#[test]
+fn copy_only_canonical_public_image_hosts() {
+    let ok = "https://cdn.donmai.us/original/a.png";
+    assert_eq!(clipboard::image("danbooru", ok).unwrap(), ok);
+    for url in [
+        "https://cdn.donmai.us.evil.invalid/a.png",
+        "https://user@cdn.donmai.us/a",
+        "http://cdn.donmai.us/a",
+        "https://cdn.donmai.us/a?token=x",
+        "https://cdn.donmai.us/a#id",
+        "https://cdn.donmai.us:123/a",
+    ] {
+        assert!(clipboard::image("danbooru", url).is_err());
+    }
+    assert!(clipboard::image("gelbooru", ok).is_err());
+}
