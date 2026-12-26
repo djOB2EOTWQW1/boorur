@@ -101,6 +101,22 @@ fn gif(b: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+fn png(b: &[u8]) -> Option<(u32, u32)> {
+    let size = (
+        u32::from_be_bytes(word(b, 16)?),
+        u32::from_be_bytes(word(b, 20)?),
+    );
+    let mut chunks = b.get(33..)?;
+    loop {
+        let n = u32::from_be_bytes(word(chunks, 0)?) as usize;
+        match chunks.get(4..8)? {
+            b"acTL" | b"fcTL" | b"fdAT" | b"IHDR" => return None,
+            b"IDAT" => return Some(size),
+            _ => chunks = chunks.get(n.checked_add(12)?..)?,
+        }
+    }
+}
+
 fn dimensions(b: &[u8], mime: Option<&str>) -> Option<(u32, u32)> {
     let kind = infer::get(b)?.mime_type();
     if mime.is_some_and(|s| {
@@ -110,10 +126,7 @@ fn dimensions(b: &[u8], mime: Option<&str>) -> Option<(u32, u32)> {
     }
     let (w, h) = match kind {
         "image/jpeg" => jpeg(b.strip_prefix(&[255, 216])?)?,
-        "image/png" if b.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") => (
-            u32::from_be_bytes(word(b, 16)?),
-            u32::from_be_bytes(word(b, 20)?),
-        ),
+        "image/png" if b.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") => png(b)?,
         "image/gif" => gif(b)?,
         "image/webp" if b.starts_with(b"RIFF") && b.get(8..12)? == b"WEBP" => webp(b)?,
         _ => return None,
@@ -156,6 +169,8 @@ mod tests {
     #[test]
     fn checks_canvas_and_mime_before_decoding() {
         let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x10\0\0\0\x10\0".to_vec();
+        png.extend([0; 9]);
+        png.extend(b"\0\0\0\x01IDAT");
         assert_eq!(dimensions(&png, Some("image/png")), Some((4096, 4096)));
         assert_eq!(dimensions(&png, Some("image/jpeg")), None);
         png[23] = 1;
@@ -313,7 +328,10 @@ impl Drop for Surface {
 }
 pub fn close(owner: &Lease) {
     ACTIVE.with_borrow_mut(|current| {
-        if current.as_ref().is_some_and(|s| s.owner.same(owner)) {
+        if current
+            .as_ref()
+            .is_some_and(|s| s.owner.same(owner) || !s.owner.valid())
+        {
             current.take();
         }
     });
@@ -627,4 +645,12 @@ pub fn show(
         })
     });
     true
+}
+
+#[test]
+fn animation_is_rejected_before_decoder() {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x10\0\0\0\x10\0".to_vec();
+    png.extend([0; 9]);
+    png.extend(b"\0\0\0\x08acTL");
+    assert_eq!(dimensions(&png, None), None);
 }

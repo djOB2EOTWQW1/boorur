@@ -293,6 +293,24 @@ impl OriginalBody for Body {
 #[async_trait]
 impl OriginalSource for Media {
     async fn open(&self, url: &str) -> std::result::Result<Original, OriginalError> {
+        if let Some(number) = url
+            .strip_prefix("fixture://large/")
+            .and_then(|v| v.parse::<usize>().ok())
+        {
+            if number % 10 == 7 {
+                return Err(OriginalError::Empty);
+            }
+            let bytes = large(number);
+            return Ok(Original {
+                extension: Some("webp".into()),
+                body: Box::new(Body {
+                    bytes,
+                    offset: 0,
+                    chunk: bytes.len(),
+                    known: true,
+                }),
+            });
+        }
         let n = url
             .strip_prefix("fixture://file/")
             .and_then(|s| s.parse::<usize>().ok());

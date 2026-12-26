@@ -199,7 +199,7 @@ pub(in crate::bridge) async fn open(
                     if step != ViewerStep::Preview {
                         failed = None;
                     }
-                } else if step != ViewerStep::Preview {
+                } else if step != ViewerStep::Preview || failed.is_none() {
                     failed = Some(step)
                 }
                 let current = active.clone();
@@ -224,7 +224,7 @@ pub(in crate::bridge) async fn open(
             }
             match action.as_str() {
                 "original" => plan.request_original(),
-                "retry" => pending = failed.take().or(Some(ViewerStep::Preview)),
+                "retry" => pending = failed.take(),
                 _ => {}
             }
         }

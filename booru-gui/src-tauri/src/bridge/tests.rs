@@ -1872,3 +1872,41 @@ fn copy_only_canonical_public_image_hosts() {
     }
     assert!(clipboard::image("gelbooru", ok).is_err());
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_view_loses_access_on_rating_change_and_never_queues() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let key = page["posts"][0]["selection"].as_str().unwrap();
+    let (lease, settings) = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            let lease = s.start_view(key)?;
+            let settings = s.attach("settings", Channel::new(|_| Ok(())))?;
+            assert_eq!(
+                s.copy_post(key, clipboard::Field::Id)?,
+                u64::MAX.to_string()
+            );
+            Ok((lease, settings))
+        })
+        .unwrap();
+    let aux = |v| {
+        c.bridge
+            .aux("settings", &settings, serde_json::from_value(v).unwrap())
+            .map(|r| serde_json::to_value(r).unwrap())
+    };
+    let rev = aux(json!({"op":"policy","site":"danbooru"})).unwrap()["revision"].clone();
+    aux(json!({"op":"change_policy","site":"danbooru","revision":rev,"ratings":[]})).unwrap();
+    assert!(!lease.valid());
+    assert!(
+        c.bridge
+            .with_client(&c.scope(), |s| s.start_view(key))
+            .is_err()
+    );
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"],
+        json!([])
+    );
+}
