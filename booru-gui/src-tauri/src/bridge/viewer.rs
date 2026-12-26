@@ -16,8 +16,18 @@ use std::sync::{
 use tauri::{Manager, WebviewWindow};
 
 #[derive(Clone)]
-pub(crate) struct Lease(Arc<AtomicBool>, Option<std::sync::Weak<AtomicBool>>);
+pub(crate) struct Lease(
+    Arc<AtomicBool>,
+    Option<std::sync::Weak<AtomicBool>>,
+    Arc<AtomicBool>,
+);
 impl Lease {
+    // Surface commands expire on every transition. Only an unchanged selection
+    // can transfer the decoder, without a second request or a fresh audio device.
+    pub(crate) fn media_valid(&self) -> bool {
+        self.2.load(Ordering::Acquire)
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
@@ -35,12 +45,16 @@ pub(super) struct Owner {
     task: Option<Subscription>,
     revision: u32,
     replacing: bool,
+    transfer: bool,
     inline: Option<bool>,
     selection: String,
     detached: bool,
 }
 impl Drop for Owner {
     fn drop(&mut self) {
+        if !self.transfer {
+            self.lease.2.store(false, Ordering::Release)
+        }
         self.lease.0.store(false, Ordering::Release);
         let lease = self.lease.clone();
         if !self.replacing {
@@ -61,13 +75,20 @@ impl Session {
         let lease = Lease(
             Arc::new(AtomicBool::new(true)),
             self.native.as_ref().map(|old| Arc::downgrade(&old.lease.0)),
+            self.native
+                .as_ref()
+                .filter(|o| o.selection == key)
+                .map(|o| o.lease.2.clone())
+                .unwrap_or_else(|| Arc::new(AtomicBool::new(true))),
         );
         if let Some(old) = self.native.as_mut() {
             old.replacing = true;
+            old.transfer = old.selection == key;
         }
         self.native = Some(Owner {
             revision: 0,
             replacing: false,
+            transfer: false,
             inline: None,
             selection: key.to_owned(),
             detached: false,
@@ -102,6 +123,19 @@ impl Session {
         }
     }
 
+    pub(super) fn update_playback(
+        &self,
+        before: booru_storage::PlaybackPreferences,
+        next: booru_storage::PlaybackPreferences,
+    ) {
+        if before == next {
+            return;
+        }
+        if let Some(o) = &self.native {
+            let lease = o.lease.clone();
+            gtk::glib::idle_add_once(move || surface::configure(&lease, next));
+        }
+    }
     pub(super) fn check_inline(&mut self, visible: &[String], focus: Option<&str>) {
         if let Some(o) = &self.native
             && let Some(feed) = o.inline
@@ -320,7 +354,10 @@ pub(in crate::bridge) async fn open(
                     });
                     continue;
                 }
-                if matches!(action.as_str(), "original" | "retry") {
+                if matches!(
+                    action.as_str(),
+                    "original" | "retry" | "retry_sample" | "retry_preview" | "retry_original"
+                ) {
                     let _ = control.try_send(action);
                     continue;
                 }
@@ -438,8 +475,7 @@ pub(in crate::bridge) async fn open(
                     explicit = true;
                     plan.request_original();
                 }
-                "retry" => pending = failed.take().or(Some(ViewerStep::Original)),
-                _ => {}
+                name => pending = retry_step(name, failed.take()),
             }
         }
     }));
@@ -481,5 +517,20 @@ fn automatic(
         Some(booru_core::MediaKind::Video) => p.video[i] && !p.external,
         Some(booru_core::MediaKind::Animation) => p.animation[i],
         _ => false,
+    }
+}
+#[test]
+fn playback_retry_stays_on_failed_rendition() {
+    assert_eq!(retry_step("retry_preview", None), Some(ViewerStep::Preview));
+    assert_eq!(retry_step("retry_sample", None), Some(ViewerStep::Sample));
+    assert_eq!(retry_step("retry", None), None);
+}
+
+fn retry_step(name: &str, failed: Option<ViewerStep>) -> Option<ViewerStep> {
+    match name {
+        "retry_preview" => Some(ViewerStep::Preview),
+        "retry_sample" => Some(ViewerStep::Sample),
+        "retry_original" => Some(ViewerStep::Original),
+        _ => failed,
     }
 }

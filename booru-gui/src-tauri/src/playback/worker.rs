@@ -21,10 +21,12 @@ pub enum Update {
     Time(f64, f64),
     Error(&'static str),
     Finished,
+    End,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controls {
     pub paused: bool,
+    pub ended: bool,
     pub background: bool,
     pub mute: bool,
     pub repeat: bool,
@@ -33,6 +35,24 @@ pub struct Controls {
     pub seek: Option<f64>,
     pub width: i32,
     pub height: i32,
+}
+impl Controls {
+    pub fn configure(&mut self, p: PlaybackPreferences) {
+        self.volume = p.volume;
+        self.mute = p.mute;
+        self.repeat = p.repeat;
+    }
+    pub fn at_end(&mut self) {
+        self.ended = true;
+        self.paused = true
+    }
+    pub fn toggle(&mut self) {
+        if self.ended {
+            self.ended = false;
+            self.seek = Some(0.);
+        }
+        self.paused = !self.paused
+    }
 }
 pub struct Transport {
     pub controls: Controls,
@@ -61,7 +81,7 @@ impl Transport {
             // Release the previous decoder and audio device before opening the next one.
             static EXCLUSIVE: Mutex<()> = Mutex::new(());
             let Ok(_lock) = EXCLUSIVE.lock() else { return };
-            if !owner.valid() {
+            if !owner.media_valid() {
                 return;
             }
             let mut run = Run {
@@ -89,6 +109,7 @@ impl Transport {
         Self {
             controls: Controls {
                 paused,
+                ended: false,
                 background: false,
                 mute: p.mute,
                 repeat: p.repeat,
@@ -129,7 +150,7 @@ struct Run {
 type Result<T> = std::result::Result<T, &'static str>;
 impl Run {
     fn controls(&mut self, old: Option<Controls>) -> Result<Controls> {
-        if !self.owner.valid() {
+        if !self.owner.media_valid() {
             return Err("revoked");
         }
         let mut c = match old {
@@ -172,6 +193,7 @@ impl Run {
         let mut last = None;
         let mut tick = Instant::now();
         let start = tick;
+        let mut ended = false;
         loop {
             let c = self.controls(last)?;
             let resize = last.is_none_or(|v| (v.width, v.height) != (c.width, c.height));
@@ -196,6 +218,10 @@ impl Run {
                 last = Some(Controls { seek: None, ..c });
             }
             p.poll(&mut clocks).map_err(|_| "mpv_decode")?;
+            if clocks.ended && !ended && !c.repeat {
+                self.send.send(Update::End).map_err(|_| "closed")?;
+            }
+            ended = clocks.ended;
             if clocks.position.is_none() && start.elapsed().as_secs() > 10 {
                 return Err("mpv_timeout");
             }
@@ -265,4 +291,31 @@ impl Run {
             }
         }
     }
+}
+#[test]
+fn playback_live_preferences_and_eof() {
+    let mut c = Controls {
+        paused: false,
+        ended: false,
+        background: false,
+        mute: false,
+        repeat: true,
+        volume: 22,
+        speed: 1.,
+        seek: None,
+        width: 1,
+        height: 1,
+    };
+    let p = PlaybackPreferences {
+        volume: 32,
+        mute: true,
+        repeat: false,
+        ..Default::default()
+    };
+    c.configure(p);
+    assert!(c.mute && !c.repeat && c.volume == 32);
+    c.at_end();
+    assert!(c.paused);
+    c.toggle();
+    assert!(!c.paused && c.seek == Some(0.));
 }

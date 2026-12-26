@@ -11,6 +11,7 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_VISIBLE: usize = 128;
 
 struct Entry {
+    source: Arc<[u8]>,
     key: String,
     mime: &'static str,
     bytes: Arc<[u8]>,
@@ -92,7 +93,7 @@ impl Registry {
         }
         self.entries
             .get(if sample { SAMPLE } else { key })
-            .map(|e| e.bytes.clone())
+            .map(|e| e.source.clone())
     }
     pub fn sample(&mut self, version: u64, bytes: Arc<[u8]>) -> Option<String> {
         if self.focus_version != version || self.focus.is_none() {
@@ -108,10 +109,11 @@ impl Registry {
             return Err(Error::PreviewCapacity);
         }
         if let Some(entry) = self.entries.get(selection)
-            && Arc::ptr_eq(&entry.bytes, bytes)
+            && Arc::ptr_eq(&entry.source, bytes)
         {
             return Ok(entry.key.clone());
         }
+        let source = bytes.clone();
         #[cfg(target_os = "linux")]
         let still: Arc<[u8]>;
         #[cfg(target_os = "linux")]
@@ -127,8 +129,20 @@ impl Registry {
             bytes
         };
         self.entries.remove(selection);
-        let used: usize = self.entries.values().map(|e| e.bytes.len()).sum();
-        if self.entries.len() >= MAX_VISIBLE || bytes.len() > MAX_BYTES - used {
+        let cost = |source: &Arc<[u8]>, bytes: &Arc<[u8]>| {
+            bytes.len()
+                + if Arc::ptr_eq(source, bytes) {
+                    0
+                } else {
+                    source.len()
+                }
+        };
+        let used: usize = self
+            .entries
+            .values()
+            .map(|e| cost(&e.source, &e.bytes))
+            .sum();
+        if self.entries.len() >= MAX_VISIBLE || cost(&source, bytes) > MAX_BYTES - used {
             return Err(Error::PreviewCapacity);
         }
         let mime = infer::get(bytes)
@@ -143,6 +157,7 @@ impl Registry {
             selection.to_owned(),
             Entry {
                 key: key.clone(),
+                source,
                 mime,
                 bytes: bytes.clone(),
             },
@@ -300,4 +315,23 @@ mod tests {
             Err(Error::PreviewCapacity)
         ));
     }
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn animation_poster_does_not_replace_the_viewer_source() {
+    let mut registry = Registry::default();
+    let bytes: Arc<[u8]> = include_bytes!("samples/playback.gif").as_slice().into();
+    let key = registry.register("1", &bytes).unwrap();
+    assert_eq!(registry.register("1", &bytes).unwrap(), key);
+    assert_eq!(registry.cached("1", false).unwrap(), bytes);
+    assert_eq!(registry.entries["1"].mime, "image/png");
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn animation_and_poster_share_the_registry_budget() {
+    let mut registry = Registry::default();
+    let mut bytes = include_bytes!("samples/playback.gif").to_vec();
+    bytes.resize(8 << 20, 0);
+    registry.register("1", &bytes.clone().into()).unwrap();
+    assert!(registry.register("2", &bytes.into()).is_err());
 }

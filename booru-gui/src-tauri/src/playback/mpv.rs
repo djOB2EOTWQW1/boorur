@@ -42,6 +42,7 @@ const EVENT_END_FILE: c_int = 7;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 const OBSERVE_POSITION: u64 = 1;
 const OBSERVE_DURATION: u64 = 2;
+const OBSERVE_EOF: u64 = 3;
 
 #[repr(C)]
 struct Event {
@@ -62,6 +63,7 @@ struct Property {
 pub struct Clocks {
     pub position: Option<f64>,
     pub duration: Option<f64>,
+    pub ended: bool,
 }
 
 // A process-lifetime library keeps function pointers valid through teardown.
@@ -190,6 +192,14 @@ impl Player {
                 (api().mpv_observe_property)(handle.as_ptr(), tag, name.as_ptr(), FORMAT_DOUBLE)
             })?;
         }
+        check(unsafe {
+            (api().mpv_observe_property)(
+                handle.as_ptr(),
+                OBSERVE_EOF,
+                c"eof-reached".as_ptr(),
+                FORMAT_FLAG,
+            )
+        })?;
         Ok(player)
     }
 
@@ -262,6 +272,11 @@ impl Player {
                     match event.tag {
                         OBSERVE_POSITION => clocks.position = value,
                         OBSERVE_DURATION => clocks.duration = value,
+                        OBSERVE_EOF => {
+                            clocks.ended = property.format == FORMAT_FLAG
+                                && !property.data.is_null()
+                                && unsafe { *property.data.cast::<c_int>() != 0 }
+                        }
                         _ => {}
                     }
                 }

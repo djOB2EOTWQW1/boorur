@@ -67,7 +67,7 @@ fn webp(b: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-fn gif(b: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn gif_canvas(b: &[u8], multiple: bool) -> Option<(u32, u32)> {
     let size = (le(b, 6)?, le(b, 8)?);
     let palette = |flags: u8| {
         if flags & 128 == 0 {
@@ -82,7 +82,7 @@ fn gif(b: &[u8]) -> Option<(u32, u32)> {
         match *rest.first()? {
             0x3b => return frame.then_some(size),
             0x21 => rest = rest.get(2..)?,
-            0x2c if !frame => {
+            0x2c if !frame || multiple => {
                 if le(rest, 1)? + le(rest, 5)? > size.0 || le(rest, 3)? + le(rest, 7)? > size.1 {
                     return None;
                 }
@@ -127,7 +127,7 @@ fn dimensions(b: &[u8], mime: Option<&str>) -> Option<(u32, u32)> {
     let (w, h) = match kind {
         "image/jpeg" => jpeg(b.strip_prefix(&[255, 216])?)?,
         "image/png" if b.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") => png(b)?,
-        "image/gif" => gif(b)?,
+        "image/gif" => gif_canvas(b, false)?,
         "image/webp" if b.starts_with(b"RIFF") && b.get(8..12)? == b"WEBP" => webp(b)?,
         _ => return None,
     };
@@ -296,6 +296,7 @@ impl Item {
             && self.parent.len() < 64
             && self.label.len() < 128
             && self.action.len() < 64
+            && !self.action.contains(':')
     }
 }
 #[derive(serde::Deserialize)]
@@ -341,10 +342,10 @@ impl Menu {
 }
 #[path = "playback/surface.rs"]
 mod video;
-pub(crate) use video::{Bounds, animated, play, resize};
+pub(crate) use video::{Bounds, animated, configure, play, resize};
 struct Canvas {
     player: Option<crate::playback::Transport>,
-    resume: Option<(f64, bool)>,
+    decoder_failed: Option<ViewerStep>,
     labels: Labels,
     details: String,
     expanded: bool,
@@ -441,6 +442,7 @@ pub fn update(
                     }
                 }
                 c.player = None;
+                c.decoder_failed = None;
                 c.step = Some(step);
                 if !retain_error(step, failed) {
                     c.status.clear();
@@ -529,7 +531,7 @@ pub fn show(
     let mut previous_window = None;
     let mut frame = None;
     let mut reused = None;
-    let mut resume = None;
+    let mut transfer = None;
     let mut zoom = Zoom::default();
     let mut pin = prefs.pin;
     ACTIVE.with_borrow_mut(|current| {
@@ -545,11 +547,8 @@ pub fn show(
             let mut c = old.canvas.borrow_mut();
             if old.key == key && c.details.is_empty() {
                 frame = c.frame.take();
-                if let Some(t) = &c.player {
-                    resume = Some((t.position, t.controls.paused));
-                } else {
-                    reused = c.step;
-                }
+                transfer = c.player.take();
+                reused = c.step;
             }
             pin = c.pin;
             if pin || old.key == key {
@@ -604,8 +603,8 @@ pub fn show(
         host.upcast()
     };
     let canvas = Rc::new(RefCell::new(Canvas {
-        player: None,
-        resume,
+        player: transfer,
+        decoder_failed: None,
         zoom,
         pin,
         swap: prefs.swap,
@@ -771,7 +770,12 @@ pub fn show(
             k::Left => "previous",
             k::Right => "next",
             k::o | k::O if c.step != Some(ViewerStep::Original) => "original",
-            k::r | k::R if !c.details.is_empty() => "retry",
+            k::r | k::R if !c.details.is_empty() => match c.decoder_failed {
+                Some(ViewerStep::Preview) => "retry_preview",
+                Some(ViewerStep::Sample) => "retry_sample",
+                Some(ViewerStep::Original) => "retry_original",
+                None => "retry",
+            },
             k::b | k::B => "bookmark",
             k::s | k::S if e.state().contains(gdk::ModifierType::CONTROL_MASK) => "download",
             k::f | k::F => {

@@ -46,9 +46,13 @@
     const item = current.item;
     dismissed = key;
     manual = '';
-    close();
-    if (action === 'viewer' || action === 'window') await open(key, action === 'window');
-    else if (action !== 'close') await act(item, action);
+    if (action === 'viewer' || action === 'window') {
+      current = undefined;
+      await open(key, action === 'window');
+    } else {
+      close();
+      if (action !== 'close') await act(item, action);
+    }
   }
   function update() {
     const p = preferences?.playback;

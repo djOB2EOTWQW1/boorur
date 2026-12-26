@@ -103,15 +103,26 @@ pub(crate) fn play(
         c.step = Some(step);
         c.details.clear();
         c.status.clear();
-        let mut transport = Transport::start(input, owner.clone(), p, private, paused);
-        if let Some((pos, paused)) = c.resume.take() {
-            transport.controls.paused = paused;
-            if pos > 0. {
-                transport.controls.seek = Some(pos)
-            }
-        }
+        c.decoder_failed = None;
+        let transport = Transport::start(input, owner.clone(), p, private, paused);
         c.player = Some(transport);
     });
+}
+pub(crate) fn configure(owner: &Lease, p: PlaybackPreferences) {
+    ACTIVE.with_borrow(|slot| {
+        if let Some(s) = slot
+            .as_ref()
+            .filter(|s| s.owner.same(owner) && owner.valid())
+            && let Some(t) = &mut s.canvas.borrow_mut().player
+        {
+            t.controls.configure(p);
+            t.minimize = p.minimize;
+            t.permanent = p.controls;
+            t.visible = p.controls;
+            t.flush();
+            s.area.queue_draw();
+        }
+    })
 }
 pub(super) fn poll(
     area: &gtk::DrawingArea,
@@ -131,7 +142,9 @@ pub(super) fn poll(
             return Break;
         };
         if !owner.valid() {
-            model.borrow_mut().player = None;
+            if !owner.media_valid() {
+                model.borrow_mut().player = None;
+            }
             return Break;
         }
         let mut c = model.borrow_mut();
@@ -170,15 +183,16 @@ pub(super) fn poll(
                     area.queue_draw()
                 }
             }
+            Ok(Update::End) => {
+                t.controls.at_end();
+                area.queue_draw();
+            }
             Ok(Update::Error(code)) => {
+                let step = c.step.unwrap_or(ViewerStep::Preview);
+                c.decoder_failed = Some(step);
                 c.player = None;
                 drop(c);
-                update(
-                    &owner,
-                    ViewerStep::Original,
-                    Some(ViewerStep::Original),
-                    Err(code.into()),
-                );
+                update(&owner, step, Some(step), Err(code.into()));
             }
             Ok(Update::Finished) => {
                 let external = t.external;
@@ -194,7 +208,7 @@ pub(super) fn poll(
 }
 fn action(c: &mut crate::playback::Controls, name: &str, position: f64, duration: f64) -> bool {
     match name {
-        "video.pause" => c.paused = !c.paused,
+        "video.pause" => c.toggle(),
         "video.forward" | "video.back"
             if duration > 0. && duration.is_finite() && position.is_finite() =>
         {
@@ -464,7 +478,7 @@ pub(super) fn click(
             c.volume = v;
             c.mute = false
         }
-        Hit::Pause => c.paused = !c.paused,
+        Hit::Pause => c.toggle(),
         Hit::Repeat => c.repeat = !c.repeat,
         Hit::Mute => c.mute = !c.mute,
         Hit::Speed => c.speed = if c.speed >= 2. { 0.5 } else { c.speed + 0.1 },
@@ -515,6 +529,7 @@ fn playback_rejects_empty_or_outside_rectangles() {
 fn playback_uses_only_registered_binding_and_finite_seek() {
     let mut c = crate::playback::Controls {
         paused: false,
+        ended: false,
         background: false,
         mute: true,
         repeat: true,

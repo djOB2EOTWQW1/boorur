@@ -1969,3 +1969,24 @@ async fn playback_commands_require_current_owner_and_closed_payload() {
         assert!(serde_json::from_value::<super::dto::Command>(value).is_err());
     }
 }
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn playback_transfer_only_keeps_same_post_decoder() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let key = page["posts"][0]["selection"].as_str().unwrap();
+    let other = page["posts"][1]["selection"].as_str().unwrap();
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            let old = s.start_view(key)?;
+            let current = s.start_view(key)?;
+            assert!(!old.valid() && old.media_valid() && current.media_valid());
+            let next = s.start_view(other)?;
+            assert!(!old.media_valid() && !current.media_valid());
+            s.end_view();
+            assert!(!next.media_valid());
+            Ok(())
+        })
+        .unwrap();
+}
