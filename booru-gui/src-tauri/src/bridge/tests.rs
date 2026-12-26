@@ -1615,3 +1615,32 @@ async fn directory_writer_does_not_lock_queue_or_preference_reads() {
             .is_ok()
     );
 }
+
+#[tokio::test]
+async fn failed_transfer_has_safe_diagnostic_and_explicit_retry() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let result = c
+        .call(
+            json!({"op":"search","context":context,"revision":1,"tags":["sky"],"page":1,"size":50}),
+        )
+        .await
+        .unwrap();
+    let key = &result["posts"][3]["selection"];
+    c.call(json!({"op":"enqueue","selection":key}))
+        .await
+        .unwrap();
+    let event = c
+        .event(|e| e["jobs"][0]["state"]["status"] == "failed")
+        .await;
+    let state = &event["jobs"][0]["state"];
+    assert_eq!(state["diagnostic"]["source"], "media");
+    assert_eq!(state["diagnostic"]["code"], "http");
+    assert_eq!(state["diagnostic"]["http"], 404);
+    assert!(state["diagnostic"]["time"].is_number());
+    assert!(!state.to_string().contains("sky"));
+    assert_eq!(event["jobs"][0]["attempt"], 1);
+    c.call(json!({"op":"retry","job_id":"1"})).await.unwrap();
+    c.event(|e| e["jobs"][0]["state"]["status"] == "failed")
+        .await;
+}

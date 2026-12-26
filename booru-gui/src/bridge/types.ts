@@ -104,7 +104,15 @@ export type Job = {
   saved_file: SavedFile | null;
   state:
     | { status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'succeeded' }
-    | Failed
+    | (Failed & {
+        diagnostic?: {
+          source: string;
+          code: string;
+          http: number | null;
+          time: number | null;
+          retry_after_ms: number | null;
+        };
+      })
     | { status: 'waiting_retry'; retry_after_ms: number };
 };
 

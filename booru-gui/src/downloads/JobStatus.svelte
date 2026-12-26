@@ -77,6 +77,10 @@
           {size(job.bytes_written)}{#if value !== undefined && job.total_bytes}
             / {size(job.total_bytes)} · {value}%{/if}
         </small>
+      {:else if statusInfo.status === 'waiting_retry'}
+        <small>
+          {t('downloads.delay', { seconds: Math.ceil(statusInfo.retry_after_ms / 1000) })}
+        </small>
       {:else if job.saved_file}
         <small>{size(job.saved_file.bytes_written)}</small>
       {/if}
@@ -88,15 +92,24 @@
     >
       {labels[control]}
     </button>{/if}
-  {#if statusInfo.status === 'failed'}<div class="failed">
+  {#if statusInfo.status === 'failed'}{@const info = statusInfo.diagnostic}
+    <div class="failed">
       {bridgeErrors[statusInfo.error.code]}
       {#if !compact && statusInfo.error.code === 'directory_required'}<button onclick={settings}>
           {t('settings.title')}
         </button>{/if}
       <details>
-        <summary>{t('details')}</summary>{labels.download} · {statusInfo.error.code} · {labels.attempt(
-          job.attempt,
-        )}
+        <summary>{t('details')}</summary>
+        {#if info}
+          {info.source} · {info.code}
+          {#if info.http}
+            · HTTP {info.http}{/if}
+          {#if info.time}
+            · {new Date(info.time * 1000).toLocaleString()}{/if}
+          {#if info.retry_after_ms}
+            · {t('downloads.delay', { seconds: Math.ceil(info.retry_after_ms / 1000) })}{/if}
+        {:else}{statusInfo.error.code}{/if}
+        · {labels.attempt(job.attempt)}
       </details>
     </div>{/if}
   {#if job.saved_file && !compact}<div class="path">{job.saved_file.path}</div>{/if}

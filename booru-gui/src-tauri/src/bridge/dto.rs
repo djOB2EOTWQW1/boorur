@@ -607,10 +607,24 @@ enum State {
     Queued,
     Running,
     Cancelling,
-    WaitingRetry { retry_after_ms: u64 },
+    WaitingRetry {
+        retry_after_ms: u64,
+    },
     Cancelled,
-    Failed { error: Error },
+    Failed {
+        error: Error,
+        diagnostic: FailureDetails,
+    },
     Succeeded,
+}
+
+#[derive(Debug, Serialize)]
+struct FailureDetails {
+    source: &'static str,
+    code: &'static str,
+    http: Option<u16>,
+    time: Option<u64>,
+    retry_after_ms: Option<u64>,
 }
 
 pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
@@ -634,9 +648,24 @@ pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
                     retry_after_ms: delay.as_millis() as u64,
                 },
                 DownloadState::Cancelled => State::Cancelled,
-                DownloadState::Failed(e) => State::Failed {
-                    error: e.as_ref().into(),
-                },
+                DownloadState::Failed(e) => {
+                    let info = e.diagnostic();
+                    State::Failed {
+                        error: e.as_ref().into(),
+                        diagnostic: FailureDetails {
+                            source: info.source(),
+                            code: info.code(),
+                            http: info.status,
+                            time: j
+                                .failed_at
+                                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs()),
+                            retry_after_ms: info
+                                .retry_after
+                                .and_then(|delay| delay.as_millis().try_into().ok()),
+                        },
+                    }
+                }
                 DownloadState::Succeeded => State::Succeeded,
             },
         })

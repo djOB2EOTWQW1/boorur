@@ -39,6 +39,7 @@ pub struct DownloadJob {
     pub id: JobId,
     pub post: PostId,
     pub state: DownloadState,
+    pub failed_at: Option<std::time::SystemTime>,
     /// Transfer attempts started in this run. An explicit transfer retry starts a new run.
     pub attempt: u8,
     pub bytes_written: u64,
@@ -231,6 +232,7 @@ impl DownloadQueue {
             id,
             post: post.id.clone(),
             state: DownloadState::Queued,
+            failed_at: None,
             attempt: 0,
             bytes_written: 0,
             total_bytes: None,
@@ -271,6 +273,7 @@ impl DownloadQueue {
             return Err(RetryError::PostActive(other));
         }
         let job = &mut jobs.entries[id.0].job;
+        job.failed_at = None;
         job.state = DownloadState::Queued;
         if job.saved_file.is_none() {
             job.attempt = 0;
@@ -310,6 +313,7 @@ impl Queue {
                         entry.pending_plan = None;
                     }
                     Err(error) => {
+                        entry.job.failed_at = Some(std::time::SystemTime::now());
                         entry.job.state = DownloadState::Failed(Arc::new(error.into()));
                         jobs.publish(id);
                         continue;
@@ -412,6 +416,7 @@ impl Queue {
                     if let DownloadError::Metadata { file, .. } = &error {
                         entry.job.saved_file = Some(file.clone());
                     }
+                    entry.job.failed_at = Some(std::time::SystemTime::now());
                     DownloadState::Failed(Arc::new(error))
                 }
             }
