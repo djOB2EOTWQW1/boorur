@@ -8,6 +8,7 @@
   let blacklist: Blacklist;
   let filtering = $state(false);
   let filterSerial = 0;
+  let filterError = $state('');
   async function toggleRules() {
     const { token, shown } = view;
     if (!token) return;
@@ -26,16 +27,24 @@
     sample = undefined;
     hiddenSelection = false;
     filtering = true;
+    filterError = '';
+    feed?.revoke();
     try {
+      // Read one full snapshot after the current page settles, including its retry state.
+      await feed?.settled();
+      if (ticket !== filterSerial || disposed) return;
       const result = await api.filtered();
       if (ticket !== filterSerial || result.tab !== tab || tab !== currentTab || disposed) return;
       hiddenSelection = result.hidden_selection;
       selected = result.posts.find((p) => p.post.number === result.selected);
       position = { anchor: result.anchor, offset: result.offset };
       messages = new Map();
-      feed?.restore(result.posts, !!result.after, result.hidden, result.shown, result.token);
+      feed?.refilter(result.posts, !!result.after, result.hidden, result.shown, result.token);
     } catch (e) {
-      if (ticket === filterSerial && !disposed) settingsIssue = describe(e);
+      if (ticket === filterSerial && !disposed) {
+        feed?.revoke();
+        filterError = describe(e);
+      }
     } finally {
       if (ticket === filterSerial) filtering = false;
     }
@@ -386,6 +395,7 @@
   function runSearch(query: string[], recordHistory = false) {
     filterSerial++;
     filtering = false;
+    filterError = '';
     position = undefined;
     hasSearch = true;
     requestedFeed = true;
@@ -491,6 +501,7 @@
       } else if (event.kind === 'reset') {
         filterSerial++;
         filtering = false;
+        filterError = '';
         if (event.ratings !== undefined) policy = event.ratings;
         choose();
         feed?.reset();
@@ -633,7 +644,12 @@
             {credentialsRequired ? settingsText.accountRequired : text.retry}
           </button>
         </div>
-      {:else if hasSearch && feed && !filtering}
+      {:else if filterError}
+        <div class="notice" role="alert">
+          {filterError}<button onclick={refreshRules}>{text.retry}</button>
+        </div>
+      {:else if filtering}<div class="notice">{text.loading}</div>
+      {:else if hasSearch && feed}
         {#key view.generation}
           <Gallery
             bind:this={gallery}

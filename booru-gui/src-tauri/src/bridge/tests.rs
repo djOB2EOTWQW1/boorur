@@ -331,7 +331,7 @@ async fn real_adapters_load_config_and_skip_http_for_an_empty_policy() {
         let ctx = c.call(json!({"op":"open","site":site})).await.unwrap();
         assert_eq!(
             c.page(&ctx["context"], 1).await,
-            json!({"hidden":0,"posts":[],"has_next":false,"skipped":[]})
+            json!({"hidden":0,"shown":false,"token":format!("{}-1-0",ctx["context"].as_str().unwrap()),"posts":[],"has_next":false,"skipped":[]})
         );
         c.call(json!({"op":"close"})).await.unwrap();
     }
@@ -1354,6 +1354,9 @@ async fn rule_edits_revoke_and_explain_only_current_selections() {
     let context = c.open().await;
     let page = c.page(&context, 1).await;
     let uri = c.ready(&page["posts"][0]["selection"], 1).await;
+    c.call(json!({"op":"remember","anchor":page["posts"][0]["selection"],"offset":10,"width":400}))
+        .await
+        .unwrap();
     let owner = c
         .bridge
         .with_client(&c.scope(), |s| {
@@ -1373,6 +1376,7 @@ async fn rule_edits_revoke_and_explain_only_current_selections() {
     assert!(c.call(json!({"op":"rules"})).await.is_err());
     let hidden = c.call(json!({"op":"resume"})).await.unwrap();
     assert_eq!(hidden["hidden"], 2);
+    assert!(hidden["anchor"].is_null());
     c.call(json!({"op":"reveal","token":hidden["token"],"shown":true}))
         .await
         .unwrap();
@@ -1443,4 +1447,43 @@ async fn overlap_fixture_counts_and_two_tabs() {
         .unwrap();
     assert_eq!(restored["posts"].as_array().unwrap().len(), 43);
     assert_eq!(restored["shown"], true);
+}
+
+#[tokio::test]
+async fn search_and_site_resets_are_independent() {
+    for (search, site) in [(true, true), (false, true), (true, false), (false, false)] {
+        let c = Client::new();
+        c.call(json!({"op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}})).await.unwrap();
+        let owner = c
+            .bridge
+            .with_client(&c.scope(), |s| {
+                s.attach("settings", Channel::new(|_| Ok(())))
+            })
+            .unwrap();
+        let revision =
+            c.call(json!({"op":"preferences"})).await.unwrap()["preferences"]["revision"].clone();
+        let cmd=serde_json::from_value(json!({"op":"edit_preferences","revision":revision,"edit":{"kind":"resets","search":search,"site":site,"restart":true}})).unwrap();
+        c.bridge.aux("settings", &owner, cmd).unwrap();
+        let context = c.open().await;
+        let first = c.page(&context, 1).await;
+        c.call(json!({"op":"reveal","shown":true,"token":first["token"]}))
+            .await
+            .unwrap();
+        let next = c.page(&context, 2).await;
+        assert_eq!(next["shown"], !search);
+        if search {
+            c.call(json!({"op":"reveal","shown":true,"token":next["token"]}))
+                .await
+                .unwrap();
+        }
+        c.call(json!({"op":"choose_site","site":"yande.re"}))
+            .await
+            .unwrap();
+        let opened = c
+            .call(json!({"op":"open","site":"yande.re"}))
+            .await
+            .unwrap();
+        let other = c.page(&opened["context"], 1).await;
+        assert_eq!(other["shown"], !site);
+    }
 }

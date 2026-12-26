@@ -208,7 +208,6 @@ impl Session {
         self.tab.filter += 1;
         self.tab.selected.clear();
         self.tab.seen.clear();
-        self.tab.refresh_pending = self.tab.pending.is_some();
         self.filtered_event();
     }
     pub(super) fn filtered_event(&self) {

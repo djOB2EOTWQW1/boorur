@@ -1,6 +1,7 @@
 <script lang="ts">
   import Editor from '../blacklist/Editor.svelte';
   import { t } from '../text/catalog';
+  let editor = $state<Editor>();
   let counts = $state(0);
   let target = $state.raw<{ id: string | null }>();
   async function locate() {
@@ -425,7 +426,13 @@
             <div class="row">
               <label>
                 {t('ruleEditing')}
-                <select bind:value={site}>
+                <select
+                  value={site}
+                  onchange={(e) => {
+                    const el = e.currentTarget;
+                    if (!editor?.selectSite(el.value as Site)) el.value = site;
+                  }}
+                >
                   {#each Object.entries(sites) as [id, name]}<option value={id}>
                       {name}
                     </option>{/each}
@@ -454,7 +461,7 @@
                   type="button"
                   aria-pressed={site === id}
                   onclick={() => {
-                    site = id as Site;
+                    if (!editor?.selectSite(id as Site)) return;
                     userId = '';
                     key = '';
                   }}
@@ -546,6 +553,7 @@
       {#if api}
         <div hidden={shown !== 'blacklist'}>
           <Editor
+            bind:this={editor}
             {api}
             {preferences}
             {edit}

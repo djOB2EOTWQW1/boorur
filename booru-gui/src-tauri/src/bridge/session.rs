@@ -108,7 +108,6 @@ fn subscribe<T: Send + Sync + Clone + 'static>(
 #[derive(Default)]
 struct Tab {
     filter: u64,
-    refresh_pending: bool,
     carry: Option<bool>,
     auto: bool,
     site: Option<booru_core::SiteId>,
@@ -582,7 +581,10 @@ impl Session {
             shown: self.site().is_ok_and(|s| s.feed().temporary()),
             hidden: self.site().map_or(0, |s| s.feed().matched_count()),
             entries: self.entries(),
-            anchor: view.anchor.map(|p| p.number.to_string()),
+            anchor: view
+                .anchor
+                .filter(|id| self.site().is_ok_and(|s| !s.feed().hidden(id)))
+                .map(|p| p.number.to_string()),
             offset: view.offset,
             width: view.panel_width,
             selected: selected
@@ -630,7 +632,6 @@ impl Session {
         if let Some(shown) = carry {
             self.site()?.reveal_filtered(shown);
         }
-        self.tab.refresh_pending = false;
         self.windows.send_settings(Event::RuleCounts);
         self.request(revision)
     }
@@ -679,9 +680,6 @@ impl Session {
         })?;
         self.tab.next = page.has_next.then_some(revision);
         self.windows.send_settings(Event::RuleCounts);
-        if std::mem::take(&mut self.tab.refresh_pending) {
-            self.filtered_event();
-        }
         Ok(Reply::Page {
             token: self.token(),
             shown: self.site().is_ok_and(|s| s.feed().temporary()),

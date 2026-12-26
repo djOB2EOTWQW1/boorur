@@ -20,6 +20,7 @@ export class Feed {
   private tags: string[] = [];
   private first = true;
   private recordHistory = false;
+  private pending?: Promise<void>;
   constructor(
     private api: Pick<Client, 'search' | 'loadMore'>,
     private render: (view: Snapshot) => void,
@@ -31,6 +32,7 @@ export class Feed {
   }
 
   restore(posts: SearchPost[], more: boolean, hidden = 0, shown = false, token?: string) {
+    this.pending = undefined;
     this.first = false;
     this.recordHistory = false;
     this.show({
@@ -41,6 +43,24 @@ export class Feed {
       posts,
       generation: this.view.generation + 1,
       phase: more ? 'paused' : 'end',
+    });
+  }
+  revoke() {
+    this.show({ ...this.view, posts: [], token: undefined, hidden: undefined, shown: false });
+  }
+  settled() {
+    return this.pending;
+  }
+  refilter(posts: SearchPost[], more: boolean, hidden: number, shown: boolean, token: string) {
+    const failed = this.view.phase === 'failed';
+    this.show({
+      ...this.view,
+      posts,
+      hidden,
+      shown,
+      token,
+      generation: this.view.generation + 1,
+      phase: failed ? 'failed' : more ? 'paused' : 'end',
     });
   }
   reset() {
@@ -63,7 +83,10 @@ export class Feed {
     if (this.view.phase === 'failed' || this.view.phase === 'paused') return this.fetchPage();
   }
 
-  private async fetchPage() {
+  private fetchPage() {
+    return (this.pending = this.requestPage());
+  }
+  private async requestPage() {
     const { generation, posts, skipped, hidden, token, shown } = this.view;
     this.show({ generation, posts, skipped, hidden, token, shown, phase: 'loading' });
     try {

@@ -137,3 +137,35 @@ it('preserves the reveal token on continuation and pauses when all posts are hid
   await x.feed.resume();
   expect(x.state).toMatchObject({ token: 'b', shown: true, hidden: 3 });
 });
+
+it('retains the first-page retry when rules change while searching', async () => {
+  const x = setup();
+  x.api.search.mockRejectedValueOnce(new Error('offline'));
+  const pending = x.feed.start(['sky']);
+  await x.feed.settled();
+  x.feed.refilter([], false, 0, false, 'changed');
+  await pending;
+  expect(x.state.phase).toBe('failed');
+  await x.feed.resume();
+  expect(x.api.search).toHaveBeenCalledTimes(2);
+  expect(x.api.loadMore).not.toHaveBeenCalled();
+});
+it('keeps new permissions when a continuation fails during refiltering', async () => {
+  const x = setup();
+  await x.feed.start([]);
+  x.api.loadMore.mockRejectedValueOnce(new Error('offline'));
+  void x.feed.more();
+  await x.feed.settled();
+  x.feed.refilter(page('new').posts, true, 1, true, 'changed');
+  expect(x.state.phase).toBe('failed');
+  await x.feed.resume();
+  expect(x.state.posts.map((p) => p.selection)).toEqual(['new', '2']);
+});
+it('revokes cached posts if synchronizing a filter fails without repeating the search', async () => {
+  const x = setup();
+  await x.feed.start([]);
+  x.feed.revoke();
+  expect(x.state.posts).toEqual([]);
+  expect(x.state.token).toBeUndefined();
+  expect(x.api.search).toHaveBeenCalledOnce();
+});

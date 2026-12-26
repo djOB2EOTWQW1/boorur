@@ -12,7 +12,7 @@
   } from '../bridge/types';
   import { t } from '../text/catalog';
   import { sites, describe } from '../text/search';
-  import { mergeText, replaceLine, summary } from './rules';
+  import { mergeText, replaceLine, summary, nextScope, pendingSwitch, LatestRead } from './rules';
   let {
     api,
     preferences,
@@ -43,6 +43,15 @@
   let imported = $state<string>();
   let seen: typeof target;
   let serial = 0;
+  const reads = new LatestRead();
+  export function selectSite(next: Site) {
+    if (busy) return false;
+    const scope = nextScope(area, next, leave);
+    if (scope === undefined) return false;
+    area = scope;
+    site = next;
+    return true;
+  }
   const source = $derived(doc?.texts[area] ?? '');
   const dirty = $derived(draft !== undefined && draft !== source);
   const scopeName = (s: Scope) => (s ? t('ruleLocal', { site: sites[s] }) : t('ruleGlobal'));
@@ -69,7 +78,9 @@
     }
   }
   async function load(request: typeof target) {
+    const current = reads.begin();
     const next = await api.rules();
+    if (!current() || !active || request !== target) return;
     if (doc && BigInt(doc.revision) > BigInt(next.revision)) return;
     doc = next;
     if (request && request !== seen) {
@@ -124,6 +135,7 @@
   }
   function start(scope: Scope, row?: RuleRow) {
     if (!leave()) return;
+    list = true;
     area = scope;
     line =
       row?.line ??
@@ -182,7 +194,6 @@
         class="add"
         onclick={() => {
           start(area);
-          list = true;
         }}
       >
         + {t('ruleAdd')}
@@ -201,7 +212,8 @@
                 disabled={dirty}
                 type="checkbox"
                 checked={doc.globals[site]}
-                onchange={(e) => save({ kind: 'globals', site, enabled: e.currentTarget.checked })}
+                onchange={(e) =>
+                  save({ kind: 'globals', site, enabled: pendingSwitch(e.currentTarget) })}
               />
             </label>{/if}
           <button aria-label={t('ruleAdd') + ' · ' + scopeName(scope)} onclick={() => start(scope)}>
@@ -226,7 +238,12 @@
                   aria-label={t('ruleUse', { site: sites[site] }) + ' ' + row.text}
                   checked={!row.except.includes(site)}
                   onchange={(e) =>
-                    save({ kind: 'except', site, id: row.id, excluded: !e.currentTarget.checked })}
+                    save({
+                      kind: 'except',
+                      site,
+                      id: row.id,
+                      excluded: !pendingSwitch(e.currentTarget),
+                    })}
                 />
               {/if}
               <input
@@ -236,7 +253,7 @@
                 aria-label={t('ruleActive') + ' ' + row.text}
                 checked={row.enabled}
                 onchange={(e) =>
-                  save({ kind: 'enabled', id: row.id, enabled: e.currentTarget.checked })}
+                  save({ kind: 'enabled', id: row.id, enabled: pendingSwitch(e.currentTarget) })}
               />
             </div>
           </div>
@@ -315,12 +332,12 @@
     {/if}
     <p>{t('ruleReset')}</p>
     <div class="bar">
-      {#each ['search', 'site', 'restart'] as key}
+      {#each ['search', 'site', 'restart'] as const as key}
         <label>
           <input
             type="checkbox"
-            checked={preferences[('reset_' + key) as 'reset_search'] ?? true}
-            onchange={(e) => resets(key as 'search', e.currentTarget.checked)}
+            checked={preferences[`reset_${key}`] ?? true}
+            onchange={(e) => resets(key, pendingSwitch(e.currentTarget))}
           />{t(key === 'search' ? 'ruleNew' : key === 'site' ? 'ruleSite' : 'ruleRestart')}
         </label>
       {/each}
