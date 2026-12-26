@@ -2,16 +2,33 @@
   import type { Client } from '../bridge/client';
   import type { Job } from '../bridge/types';
   import { bridgeErrors } from '../text/bridge';
+  import { t } from '../text/catalog';
   import { labels } from '../text/downloads';
   import { describe } from '../text/search';
   import { action, percent, size } from './jobs';
-  let { api, job, blocked = false }: { api: Client; job: Job; blocked?: boolean } = $props();
+  let {
+    api,
+    job,
+    blocked = false,
+    compact = false,
+  }: { api: Client; job: Job; blocked?: boolean; compact?: boolean } = $props();
   const statusInfo = $derived(job.state);
   const control = $derived(action(job));
   const value = $derived(percent(job));
   let busy = $state(false);
   let finishing = $state(false);
   let error = $state('');
+  async function open() {
+    error = '';
+    busy = true;
+    try {
+      await api.openSaved(job.job_id);
+    } catch (e) {
+      error = describe(e);
+    } finally {
+      busy = false;
+    }
+  }
   async function run() {
     if (!control || busy) return;
     busy = true;
@@ -29,26 +46,35 @@
 </script>
 
 <div class="job">
-  <div class="details">
-    <div class="row">
-      <span class:failed={statusInfo.status === 'failed'}>
-        {#if statusInfo.status === 'failed' && job.saved_file}{labels.saved}
-        {:else if statusInfo.status === 'running' && job.saved_file}{labels.saving}
-        {:else if statusInfo.status === 'running' && finishing}{labels.finishing}
-        {:else}{labels.statuses[statusInfo.status]}{/if}
-      </span>
-      {#if job.attempt > 1 && !job.saved_file}<small>{labels.attempt(job.attempt)}</small>{/if}
+  {#if statusInfo.status === 'succeeded'}
+    <button class="success" disabled={busy} onclick={open}>
+      ✓ {t('downloads.complete')} · {t(
+        job.quality === 'original' ? 'downloads.original' : 'downloads.sample',
+      )}
+    </button>
+  {:else}
+    <div class="details" class:compact>
+      <div class="row">
+        <span class:failed={statusInfo.status === 'failed'}>
+          {#if statusInfo.status === 'failed' && job.saved_file}{labels.saved}
+          {:else if statusInfo.status === 'running' && job.saved_file}{labels.saving}
+          {:else if statusInfo.status === 'running' && finishing}{labels.finishing}
+          {:else}{labels.statuses[statusInfo.status]}{/if}
+        </span>
+        <small>{t(job.quality === 'original' ? 'downloads.original' : 'downloads.sample')}</small>
+        {#if job.attempt > 1 && !job.saved_file}<small>{labels.attempt(job.attempt)}</small>{/if}
+      </div>
+      {#if statusInfo.status === 'running' && !job.saved_file}
+        <progress aria-label={labels.download} max="100" {value}></progress>
+        <small>
+          {size(job.bytes_written)}{#if value !== undefined && job.total_bytes}
+            / {size(job.total_bytes)} · {value}%{/if}
+        </small>
+      {:else if job.saved_file}
+        <small>{size(job.saved_file.bytes_written)}</small>
+      {/if}
     </div>
-    {#if statusInfo.status === 'running' && !job.saved_file}
-      <progress aria-label={labels.download} max="100" {value}></progress>
-      <small>
-        {size(job.bytes_written)}{#if value !== undefined && job.total_bytes}
-          / {size(job.total_bytes)} · {value}%{/if}
-      </small>
-    {:else if job.saved_file}
-      <small>{size(job.saved_file.bytes_written)}</small>
-    {/if}
-  </div>
+  {/if}
   {#if control}<button
       disabled={busy || blocked || (finishing && control === 'cancel')}
       onclick={run}
@@ -57,8 +83,13 @@
     </button>{/if}
   {#if statusInfo.status === 'failed'}<div class="failed">
       {bridgeErrors[statusInfo.error.code]}
+      <details>
+        <summary>{t('details')}</summary>{labels.download} · {statusInfo.error.code} · {labels.attempt(
+          job.attempt,
+        )}
+      </details>
     </div>{/if}
-  {#if job.saved_file}<div class="path">{job.saved_file.path}</div>{/if}
+  {#if job.saved_file && !compact}<div class="path">{job.saved_file.path}</div>{/if}
   {#if error}<div class="failed" role="alert">{error}</div>{/if}
 </div>
 
@@ -68,6 +99,16 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 4px 8px;
     align-items: center;
+  }
+  .compact,
+  .success {
+    background: var(--surface-active);
+    padding: 0.38rem 0.55rem;
+    border-radius: var(--radius-sm);
+    min-height: var(--control-height);
+  }
+  .success {
+    color: var(--accent);
   }
   .details {
     display: grid;

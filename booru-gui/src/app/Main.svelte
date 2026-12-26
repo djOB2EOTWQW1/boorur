@@ -117,6 +117,7 @@
     {api}
     start={startup}
     {listen}
+    quality={snapshot?.download_quality ?? 'original'}
     downloadFolder={snapshot?.download_folder}
   />
 {:else}

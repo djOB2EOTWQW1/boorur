@@ -1,4 +1,5 @@
-import type { Job, PostId } from '../bridge/types';
+import { BridgeFailure, type Client } from '../bridge/client';
+import type { Quality, SearchPost, Job, PostId } from '../bridge/types';
 
 export function active(job: Job) {
   return !['cancelled', 'failed', 'succeeded'].includes(job.state.status);
@@ -43,4 +44,26 @@ export function size(value: string) {
   }
   const tenth = (bytes * 10n + scale / 2n) / scale;
   return Number(tenth) / 10 + ' ' + units[i];
+}
+
+export function rendition(
+  post: Pick<SearchPost, 'has_sample' | 'has_original'>,
+  quality: Quality,
+): Quality | undefined {
+  if (quality === 'sample' && post.has_sample) return 'sample';
+  return post.has_original ? 'original' : undefined;
+}
+export async function submit(
+  api: Pick<Client, 'enqueue' | 'saveAs'>,
+  selection: string,
+  mode: 'normal' | 'once' | 'choose' = 'normal',
+) {
+  if (mode !== 'normal') return api.saveAs(selection, mode === 'choose');
+  try {
+    return await api.enqueue(selection);
+  } catch (e) {
+    if (e instanceof BridgeFailure && e.detail.code === 'directory_required')
+      return api.saveAs(selection, true);
+    throw e;
+  }
 }

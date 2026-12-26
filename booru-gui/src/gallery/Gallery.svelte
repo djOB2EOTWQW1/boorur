@@ -265,7 +265,7 @@
           aria-pressed={post.selection === focus}
           oncontextmenu={(e) => {
             e.preventDefault();
-            if (post.returned) why(e, post.selection);
+            why(e, post.selection);
           }}
           onclick={(event) => {
             const action = resolvePointer(event, 'feed');

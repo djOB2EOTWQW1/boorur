@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { Client } from '../bridge/client';
-  import type { RuleRow } from '../bridge/types';
+  import { active, forPost, rendition, submit } from '../downloads/jobs';
+  import type { Job, Quality, RuleRow } from '../bridge/types';
   import { t } from '../text/catalog';
   import { sites, describe } from '../text/search';
   import type { Snapshot } from '../search/feed';
@@ -9,12 +10,40 @@
     api,
     view,
     report,
+    jobs,
+    quality,
     toggle,
-  }: { api: Client; view: Snapshot; report: (message: string) => void; toggle: () => void } =
-    $props();
+  }: {
+    jobs: Job[];
+    quality: Quality;
+    api: Client;
+    view: Snapshot;
+    report: (message: string) => void;
+    toggle: () => void;
+  } = $props();
   let root: HTMLDivElement;
   let popup = $state<{ key: string; x: number; y: number }>();
-  let button = $state<HTMLButtonElement>();
+  let choices = $state<HTMLDivElement>();
+  const post = $derived(view.posts.find((p) => p.selection === popup?.key));
+  const job = $derived(post && forPost(jobs, post.post));
+  const unavailable = $derived(
+    !post ||
+      !rendition(post, quality) ||
+      !!(job && (active(job) || (job.saved_file && job.state.status !== 'succeeded'))),
+  );
+  async function run(action: 'post.download' | 'post.saveAs' | 'post.openPage') {
+    if (!post) return;
+    const key = post.selection;
+    close();
+    origin?.focus();
+    report('');
+    try {
+      if (action === 'post.openPage') await api.openPost(key);
+      else await submit(api, key, action === 'post.saveAs' ? 'once' : 'normal');
+    } catch (e) {
+      if (view.posts.some((p) => p.selection === key)) report(describe(e));
+    }
+  }
   let dialog: HTMLDialogElement;
   let reasons = $state.raw<RuleRow[]>([]);
   let origin: HTMLElement | null = null;
@@ -31,10 +60,10 @@
   async function show(key: string, x: number, y: number) {
     popup = { key, x, y };
     await tick();
-    if (!popup || !button) return;
-    popup.x = Math.max(0, Math.min(x, innerWidth - button.offsetWidth - 12));
-    popup.y = Math.max(0, Math.min(y, innerHeight - button.offsetHeight - 12));
-    button.focus();
+    if (!popup || !choices) return;
+    popup.x = Math.max(0, Math.min(x, innerWidth - choices.offsetWidth - 12));
+    popup.y = Math.max(0, Math.min(y, innerHeight - choices.offsetHeight - 12));
+    choices.querySelector<HTMLButtonElement>('button:enabled')?.focus();
   }
   async function explain(key: string) {
     try {
@@ -104,12 +133,18 @@
     </svg>{t(view.shown ? 'ruleShown' : 'ruleHidden', { count: view.hidden ?? 0 })}
   </button>
   {#if popup}
-    <div class="choices" style:left={popup.x + 'px'} style:top={popup.y + 'px'}>
+    <div bind:this={choices} class="choices" style:left={popup.x + 'px'} style:top={popup.y + 'px'}>
       {#if popup.key}
-        <button bind:this={button} onclick={() => explain(popup!.key)}>{t('ruleWhy')}</button>
+        <button disabled={unavailable} onclick={() => run('post.download')}>
+          {t('downloads.download')}
+        </button>
+        <button disabled={unavailable} onclick={() => run('post.saveAs')}>
+          {t('downloads.saveAs')}
+        </button>
+        {#if post?.returned}<button onclick={() => explain(popup!.key)}>{t('ruleWhy')}</button>{/if}
+        <button onclick={() => run('post.openPage')}>{t('downloads.browser')}</button>
       {:else}
         <button
-          bind:this={button}
           disabled={!view.token || (!view.hidden && !view.shown)}
           onclick={() => {
             close();
@@ -174,6 +209,9 @@
     padding: 0.3rem;
   }
   .choices {
+    display: grid;
+    max-height: 90vh;
+    overflow: auto;
     position: fixed;
     z-index: 20;
   }

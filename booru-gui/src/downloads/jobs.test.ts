@@ -37,3 +37,28 @@ it('uses metadata recovery for an already published file including after cancell
     'cancel',
   );
 });
+
+import { rendition, submit } from './jobs';
+import { BridgeFailure } from '../bridge/client';
+
+it('selects separate samples without requiring an original and falls back only on missing links', () => {
+  expect(rendition({ has_sample: true, has_original: false }, 'sample')).toBe('sample');
+  expect(rendition({ has_sample: true, has_original: false }, 'original')).toBeUndefined();
+  expect(rendition({ has_sample: false, has_original: true }, 'sample')).toBe('original');
+  expect(rendition({ has_sample: false, has_original: false }, 'sample')).toBeUndefined();
+});
+it('requests a permanent destination only for a missing directory and respects native cancellation', async () => {
+  const choices: boolean[] = [];
+  const api = {
+    enqueue: async () => {
+      throw new BridgeFailure({ code: 'directory_required' });
+    },
+    saveAs: async (_: string, permanent: boolean) => {
+      choices.push(permanent);
+      return null;
+    },
+  };
+  expect(await submit(api, 'selection')).toBeNull();
+  expect(await submit(api, 'selection', 'once')).toBeNull();
+  expect(choices).toEqual([true, false]);
+});
