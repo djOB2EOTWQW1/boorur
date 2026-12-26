@@ -25,6 +25,8 @@ pub(super) struct Owner {
     lease: Lease,
     task: Option<Subscription>,
     replacing: bool,
+    selection: String,
+    detached: bool,
 }
 impl Drop for Owner {
     fn drop(&mut self) {
@@ -51,10 +53,36 @@ impl Session {
         }
         self.native = Some(Owner {
             replacing: false,
+            selection: key.to_owned(),
+            detached: false,
             lease: lease.clone(),
             task: None,
         });
         Ok(lease)
+    }
+
+    pub(super) fn update_viewer_preferences(
+        &mut self,
+        old: booru_storage::ViewerPreferences,
+        next: booru_storage::ViewerPreferences,
+    ) {
+        let Some(owner) = self.native.as_ref() else {
+            return;
+        };
+        if old.quality != next.quality {
+            let action = Event::ViewerAction {
+                selection: owner.selection.clone(),
+                detached: owner.detached,
+                action: "reload".into(),
+            };
+            self.end_view();
+            if let Some(events) = &self.events {
+                let _ = events.send(action);
+            }
+        } else if old != next {
+            let lease = owner.lease.clone();
+            gtk::glib::idle_add_once(move || surface::preferences(&lease, next));
+        }
     }
 
     fn image(
@@ -116,7 +144,11 @@ pub(in crate::bridge) async fn open(
         );
         let preview = ViewerStep::Preview.url(post).is_some();
         let events = s.events.clone().ok_or(Error::Stale)?;
-        Ok((s.start_view(&key)?, prefs, events, plan, preview))
+        let owner = s.start_view(&key)?;
+        if let Some(view) = &mut s.native {
+            view.detached = detached
+        }
+        Ok((owner, prefs, events, plan, preview))
     })?;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
     let (send, recv) = tokio::sync::oneshot::channel();

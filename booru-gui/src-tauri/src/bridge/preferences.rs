@@ -451,6 +451,8 @@ impl Session {
         before: &PreferenceSnapshot,
         after: &PreferenceSnapshot,
     ) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        self.update_viewer_preferences(before.preferences.viewer, after.preferences.viewer);
         if before.preferences.startup == Startup::RestoreSession
             && after.preferences.startup != Startup::RestoreSession
         {

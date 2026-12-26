@@ -1910,3 +1910,35 @@ async fn native_view_loses_access_on_rating_change_and_never_queues() {
         json!([])
     );
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn viewer_reloads_only_for_changed_quality() {
+    let mut c = Client::new();
+    let first = c.call(json!({"op":"preferences"})).await.unwrap();
+    c.call(json!({"op":"edit_preferences","revision":first["preferences"]["revision"],"edit":{"kind":"welcome","site":"danbooru","theme":"A1","interface_scale":100,"ratings":["general"]}})).await.unwrap();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let key = page["posts"][0]["selection"].as_str().unwrap();
+    let (lease, settings) = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            Ok((
+                s.start_view(key)?,
+                s.attach("settings", Channel::new(|_| Ok(())))?,
+            ))
+        })
+        .unwrap();
+    for (quality, pin) in [("on_demand", true), ("original", true)] {
+        let rev =
+            c.call(json!({"op":"preferences"})).await.unwrap()["preferences"]["revision"].clone();
+        c.bridge.aux("settings",&settings,serde_json::from_value(json!({"op":"edit_preferences","revision":rev,"edit":{"kind":"viewer","viewer":{"quality":quality,"pin":pin,"swap":true}}})).unwrap()).unwrap();
+        if quality == "on_demand" {
+            assert!(lease.valid())
+        }
+    }
+    assert!(!lease.valid());
+    let event = c.event(|e| e["kind"] == "viewer_action").await;
+    assert_eq!(event["action"], "reload");
+    assert_eq!(event["selection"], key);
+}

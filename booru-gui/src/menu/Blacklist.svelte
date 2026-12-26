@@ -75,6 +75,7 @@
     if (key !== viewerKey || detached !== separate) return;
     const item = view.posts.find((p) => p.selection === key);
     if (!item) return;
+    if (action === 'reload') return open(key, detached);
     if (action === 'previous' || action === 'next') {
       const next = neighbor(view.posts, key, action === 'next' ? 1 : -1);
       if (next) await open(next.selection, detached);

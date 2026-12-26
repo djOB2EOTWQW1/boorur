@@ -293,6 +293,7 @@ struct Canvas {
     frame: Option<Pixbuf>,
     drag: Option<Point>,
     pin: bool,
+    swap: bool,
     status: String,
 }
 struct Surface {
@@ -333,6 +334,18 @@ pub fn close(owner: &Lease) {
             .is_some_and(|s| s.owner.same(owner) || !s.owner.valid())
         {
             current.take();
+        }
+    });
+}
+pub fn preferences(owner: &Lease, prefs: booru_storage::ViewerPreferences) {
+    ACTIVE.with_borrow(|current| {
+        if let Some(s) = current
+            .as_ref()
+            .filter(|s| owner.valid() && owner.same(&s.owner))
+        {
+            let mut c = s.canvas.borrow_mut();
+            c.swap = prefs.swap;
+            c.pin = prefs.pin;
         }
     });
 }
@@ -465,6 +478,7 @@ pub fn show(
     let canvas = Rc::new(RefCell::new(Canvas {
         zoom,
         pin,
+        swap: prefs.swap,
         frame: None,
         drag: None,
         status: "Loading…".into(),
@@ -556,7 +570,7 @@ pub fn show(
                 y < 0.
             }
         };
-        if e.state().contains(gdk::ModifierType::CONTROL_MASK) != prefs.swap {
+        if e.state().contains(gdk::ModifierType::CONTROL_MASK) != model.borrow().swap {
             let _ = send.try_send(if up { "previous" } else { "next" }.into());
         } else {
             model
