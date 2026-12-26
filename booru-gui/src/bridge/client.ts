@@ -216,6 +216,11 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     activate: (tab: string) => restore({ op: 'activate', tab }),
     unload: (tab: string) => order(() => send({ op: 'unload', tab })),
     dropTab: (tab: string) => order(() => send({ op: 'drop_tab', tab })),
+    viewer: (selection: string, detached: boolean, menu: import('../menu/image').MenuItem[]) =>
+      order(() => send({ op: 'viewer', selection, detached, menu })),
+    closeViewer: () => order(() => send({ op: 'close_viewer' })),
+    copyPost: (selection: string, field: 'id' | 'page' | 'image' | 'tags') =>
+      send({ op: 'copy_post', selection, field }),
     grantView: (selection: string) => order(() => send({ op: 'grant_view', selection })),
     bindPreview: previews.bind.bind(previews),
     chooseSite: (site: Site) => change({ op: 'choose_site', site }),

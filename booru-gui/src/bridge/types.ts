@@ -189,6 +189,7 @@ export type WireUpdate =
   | { kind: 'invalidated'; context: string; ratings: Ratings; refresh?: boolean }
   | { kind: 'disconnected' };
 export type Update =
+  | { kind: 'viewer_action'; selection: string; action: string; detached: boolean }
   | { kind: 'filtered'; context: string }
   | PreferencesEvent
   | { kind: 'switch_site'; site: Site }
@@ -322,6 +323,12 @@ type Operations = {
   activate: [{ tab: string }, Resumed];
   unload: [{ tab: string }, null];
   drop_tab: [{ tab: string }, { truncated: boolean }];
+  viewer: [
+    { selection: string; detached: boolean; menu: import('../menu/image').MenuItem[] },
+    null,
+  ];
+  close_viewer: [{}, null];
+  copy_post: [{ selection: string; field: 'id' | 'page' | 'image' | 'tags' }, null];
   grant_view: [{ selection: string }, null];
   policy: [{ site: Site }, Policy];
   change_policy: [{ site: Site; revision: string; ratings: Ratings }, Policy];
