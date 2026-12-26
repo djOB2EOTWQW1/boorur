@@ -33,3 +33,6 @@ pub fn run() -> tauri::Result<()> {
         .on_window_event(window_state::record)
         .run(tauri::generate_context!())
 }
+
+#[cfg(all(target_os = "linux", test))]
+mod viewer_surface;

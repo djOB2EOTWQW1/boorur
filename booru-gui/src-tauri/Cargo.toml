@@ -21,13 +21,13 @@ tempfile = "3.27"
 tokio = { workspace = true, features = ["time", "sync", "rt"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = { version = "0.19.0", optional = true }
+gtk = "0.19.0"
 
 [features]
 bridge-offline = ["booru-api/fake", "dep:async-trait"]
 packaging-spike = []
 gui-bench = []
-media-probe = ["gui-bench", "dep:gtk"]
+media-probe = ["gui-bench"]
 # Let only this feature enable asset handling. Setting assetProtocol.enable in
 # a CLI config would rewrite the shared tauri dependency on every bench build.
 bench-assets = ["gui-bench", "tauri/protocol-asset"]
