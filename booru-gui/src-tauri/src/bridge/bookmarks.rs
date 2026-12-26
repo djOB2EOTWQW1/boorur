@@ -52,7 +52,7 @@ impl From<booru_storage::BookmarkError> for Error {
     fn from(e: booru_storage::BookmarkError) -> Self {
         use booru_storage::BookmarkError::*;
         match e {
-            Missing => Error::Stale,
+            Missing | Revoked => Error::Stale,
             Cycle | InvalidData | InvalidThumbnail | Version(_) | Json(_) => {
                 Error::InvalidArguments
             }
@@ -93,11 +93,7 @@ fn ratings(p: &PreferenceSnapshot, site: &SiteId) -> RatingSelection {
 fn edit(db: &mut Store, p: &PreferenceSnapshot, action: Edit) -> Result<()> {
     let allowed = |s: &str| -> Result<PostId> {
         let id = post_id(s)?;
-        if !db
-            .bookmark_list(View::All, |site| ratings(p, site))?
-            .iter()
-            .any(|post| post.id == id)
-        {
+        if !db.bookmark_allowed(&id, |site| ratings(p, site))? {
             return Err(Error::UnknownSelection);
         }
         Ok(id)
@@ -161,26 +157,15 @@ fn list(
     recent: bool,
     offset: usize,
 ) -> Result<Value> {
-    let mut posts = db.bookmark_list(view(v)?, |s| ratings(p, s))?;
-    let needle = query.trim().to_lowercase();
-    posts.retain(|post| {
-        post_key(&post.id).contains(&needle)
-            || post
-                .tags
-                .iter()
-                .any(|tag| tag.as_str().to_lowercase().contains(&needle))
-    });
-    if recent {
-        let ranks: HashMap<_, _> = db
-            .bookmark_recent()?
-            .into_iter()
-            .enumerate()
-            .map(|(i, id)| (id, i))
-            .collect();
-        posts.sort_by_key(|post| ranks.get(&post.id).copied().unwrap_or(usize::MAX));
-    }
-    let total = posts.len();
-    let rows=posts.into_iter().skip(offset).take(200).map(|post|json!({"key":post_key(&post.id),"rating":dto::name(post.rating),"tags":post.tags.iter().map(|t|t.as_str()).collect::<Vec<_>>()})).collect::<Vec<_>>();
+    let (posts, total) =
+        db.bookmark_page(view(v)?, |s| ratings(p, s), recent, query, offset, 200)?;
+    let rows = posts
+        .into_iter()
+        .map(|post| {
+            let tags = post.tags.iter().map(|t| t.as_str()).collect::<Vec<_>>();
+            json!({"key":post_key(&post.id),"rating":dto::name(post.rating),"tags":tags})
+        })
+        .collect::<Vec<_>>();
     let mut body = tree(db, p)?;
     body["posts"] = json!(rows);
     body["total"] = json!(total);
@@ -210,7 +195,23 @@ impl Session {
             self.preferences.snapshot().revision
         )
     }
+    // Only the final COMMIT competes with revocation. No session lock
+    // is held by the writer while SQLite waits for locks or writes data.
+    fn begin_bookmark_commit(&mut self) -> Arc<Mutex<bool>> {
+        self.invalidate_library();
+        let permit = Arc::new(Mutex::new(true));
+        self.bookmark_commit = Some(permit.clone());
+        permit
+    }
+
+    pub(in crate::bridge) fn revoke_bookmark_commit(&mut self) {
+        if let Some(permit) = self.bookmark_commit.take() {
+            *permit.lock().unwrap() = false;
+        }
+    }
+
     pub(super) fn invalidate_library(&mut self) {
+        self.revoke_bookmark_commit();
         self.library_revision += 1;
         self.previews.lock().unwrap().clear_library();
     }
@@ -287,18 +288,24 @@ impl Bridge {
                         .map_err(|_| Error::Stale)
                 })?;
                 let bytes = preview.await.unwrap_or_default();
-                let post = self.with_client(client, |s| {
+                let (post, permit, preferences) = self.with_client(client, |s| {
                     check(s)?;
                     let selected = s.downloadable(&selection)?;
                     let post = s
                         .facade
                         .session_bookmark_post(s.id()?, selected)
                         .map_err(|_| Error::Stale)?;
-                    s.invalidate_library();
-                    Ok(post)
+                    Ok((post, s.begin_bookmark_commit(), s.directory_writer()))
                 })?;
                 let added = worker(move || {
-                    Ok(db.save_bookmark_draft(&post, &ids, &drafts, bytes.as_deref())?)
+                    Ok(
+                        db.save_bookmark_checked(&post, &ids, &drafts, bytes.as_deref(), || {
+                            let guard = permit.lock().unwrap();
+                            let prefs = preferences.try_lock().ok()?;
+                            (*guard && prefs.snapshot().revision == p.revision)
+                                .then_some((guard, prefs))
+                        })?,
+                    )
                 })
                 .await?;
                 let failed = added
@@ -387,5 +394,20 @@ impl Bridge {
         self.with_client(client, |s| check(s))?;
         body["revision"] = json!(rev);
         Ok(Reply::Library(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn resetting_the_feed_revokes_an_in_progress_confirmation() {
+        let mut s = super::super::super::offline::start(Default::default()).unwrap();
+        let commit = s.begin_bookmark_commit();
+        assert!(*commit.lock().unwrap());
+        s.reset();
+        assert!(!*commit.lock().unwrap());
+        let next = s.begin_bookmark_commit();
+        s.invalidate_library();
+        assert!(!*next.lock().unwrap());
     }
 }

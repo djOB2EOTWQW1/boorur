@@ -12,6 +12,8 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum BookmarkError {
+    #[error("bookmark confirmation was revoked")]
+    Revoked,
     #[error("invalid bookmark data")]
     InvalidData,
     #[error("bookmark folder or post does not exist")]
@@ -189,17 +191,25 @@ impl MetadataStore {
         .map(|s| parse_folder(&s?))
         .collect()
     }
-    pub fn bookmark_recent(&self) -> Result<Vec<PostId>, BookmarkError> {
-        let mut q = self
+    pub fn bookmark_allowed(
+        &self,
+        id: &PostId,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+    ) -> Result<bool, BookmarkError> {
+        let value = self
             .connection
-            .prepare("SELECT site,number FROM bookmark_added ORDER BY serial DESC")?;
-        q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .map(|row| {
-                let (s, n) = row?;
-                post_key(s, n)
-            })
-            .collect()
+            .query_row(
+                "SELECT rating FROM bookmark_posts WHERE site=?1 AND number=?2",
+                (id.site.as_str(), id.number.to_be_bytes()),
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(match value {
+            Some(r) => ratings(&id.site).allows(parse_rating(&r)?),
+            None => false,
+        })
     }
+
     pub fn place_relative(
         &mut self,
         id: &PostId,
@@ -217,6 +227,19 @@ impl MetadataStore {
         folders: &[BookmarkFolderId],
         drafts: &[String],
         thumbnail: Option<&[u8]>,
+    ) -> Result<bool, BookmarkError> {
+        self.save_bookmark_checked(post, folders, drafts, thumbnail, || Some(()))
+    }
+
+    /// The caller can revoke confirmation during the write. Only the final
+    /// SQLite commit needs the returned authorization guard.
+    pub fn save_bookmark_checked<G>(
+        &mut self,
+        post: &Post,
+        folders: &[BookmarkFolderId],
+        drafts: &[String],
+        thumbnail: Option<&[u8]>,
+        authorize: impl FnOnce() -> Option<G>,
     ) -> Result<bool, BookmarkError> {
         let tx = self.bookmark_write()?;
         let mut folders = folders.to_vec();
@@ -263,6 +286,7 @@ impl MetadataStore {
         for folder in folders {
             insert_member(&tx, &folder.to_string(), &post.id)?;
         }
+        let _authorization = authorize().ok_or(BookmarkError::Revoked)?;
         tx.commit()?;
         Ok(inserted)
     }
@@ -279,27 +303,81 @@ impl MetadataStore {
         view: BookmarkView,
         ratings: impl Fn(&SiteId) -> RatingSelection,
     ) -> Result<Vec<Post>, BookmarkError> {
-        let (sql, folder) = match view {
-            BookmarkView::All => ("SELECT site,number,rating,metadata FROM bookmark_posts ORDER BY position,site,number", None),
-            BookmarkView::Unsorted => ("SELECT site,number,rating,metadata FROM bookmark_posts p
-                 WHERE NOT EXISTS(SELECT 1 FROM bookmark_members m WHERE m.site=p.site AND m.number=p.number)
-                 ORDER BY position,site,number", None),
-            BookmarkView::Folder(folder) => ("SELECT p.site,p.number,p.rating,p.metadata FROM bookmark_posts p
-                 JOIN bookmark_members m USING(site,number) WHERE m.folder=?1 ORDER BY m.position,p.site,p.number",
-                 Some(folder.to_string())),
+        Ok(self
+            .bookmark_page(view, ratings, false, "", 0, usize::MAX)?
+            .0)
+    }
+
+    /// Stream ordered keys. A tag search inspects one allowed snapshot at a
+    /// time. With no filter, only the requested page needs metadata.
+    pub fn bookmark_page(
+        &self,
+        view: BookmarkView,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+        recent: bool,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<Post>, usize), BookmarkError> {
+        let (join, filter, folder, order) = match view {
+            BookmarkView::All => ("", "", None, "p.position"),
+            BookmarkView::Unsorted => (
+                "",
+                "WHERE NOT EXISTS(SELECT 1 FROM bookmark_members m WHERE m.site=p.site AND m.number=p.number)",
+                None,
+                "p.position",
+            ),
+            BookmarkView::Folder(f) => (
+                "JOIN bookmark_members m USING(site,number)",
+                "WHERE m.folder=?1",
+                Some(f.to_string()),
+                "m.position",
+            ),
         };
-        let mut query = self.connection.prepare(sql)?;
-        let mut rows = query.query(rusqlite::params_from_iter(folder))?;
+        let (serial, order) = if recent {
+            ("JOIN bookmark_added a USING(site,number)", "a.serial DESC")
+        } else {
+            ("", order)
+        };
+        let sql = format!(
+            "SELECT p.site,p.number,p.rating FROM bookmark_posts p {join} {serial} {filter} ORDER BY {order},p.site,p.number"
+        );
+        let needle = query.trim().to_lowercase();
+        let mut keys = self.connection.prepare(&sql)?;
+        let mut snapshots = self
+            .connection
+            .prepare("SELECT metadata FROM bookmark_posts WHERE site=?1 AND number=?2")?;
+        let mut rows = keys.query(rusqlite::params_from_iter(folder))?;
         let mut posts = Vec::new();
+        let mut total = 0;
         while let Some(row) = rows.next()? {
             let id = post_key(row.get(0)?, row.get(1)?)?;
             let rating = parse_rating(&row.get::<_, String>(2)?)?;
-            if ratings(&id.site).allows(rating) {
-                let metadata: BookmarkMetadata = serde_json::from_str(&row.get::<_, String>(3)?)?;
-                posts.push(metadata.into_post(id, rating)?);
+            if !ratings(&id.site).allows(rating) {
+                continue;
             }
+            let include = total >= offset && posts.len() < limit;
+            if include || !needle.is_empty() {
+                let raw: String = snapshots
+                    .query_row((id.site.as_str(), id.number.to_be_bytes()), |r| r.get(0))?;
+                let metadata: BookmarkMetadata = serde_json::from_str(&raw)?;
+                let post = metadata.into_post(id, rating)?;
+                if !needle.is_empty()
+                    && !format!("{}:{}", post.id.site, post.id.number).contains(&needle)
+                    && !post
+                        .tags
+                        .iter()
+                        .any(|tag| tag.as_str().to_lowercase().contains(&needle))
+                {
+                    continue;
+                }
+                if include {
+                    posts.push(post)
+                }
+            }
+            total += 1;
         }
-        Ok(posts)
+        Ok((posts, total))
     }
 
     /// Reorder within the selected library view.

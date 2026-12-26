@@ -476,5 +476,71 @@ fn draft_folders_are_atomic_and_added_order_is_stable() {
         s.bookmark_list(BookmarkView::All, defaults).unwrap()[0].id,
         b.id
     );
-    assert_eq!(s.bookmark_recent().unwrap(), [b.id, c.id, a.id]);
+    assert_eq!(
+        s.bookmark_page(
+            BookmarkView::All,
+            |_| RatingSelection::Explicit([Rating::Safe, Rating::Explicit].into()),
+            true,
+            "",
+            0,
+            3
+        )
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|p| p.id)
+        .collect::<Vec<_>>(),
+        [b.id, c.id, a.id]
+    );
+}
+
+#[test]
+fn revoked_commit_rolls_back_the_draft_and_media() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = MetadataStore::open(&paths(&root)).unwrap();
+    let p = post("a", Rating::Safe);
+    let result = db.save_bookmark_checked(&p, &[], &["Draft".into()], Some(PREVIEW), || None::<()>);
+    assert!(matches!(result, Err(booru_storage::BookmarkError::Revoked)));
+    assert!(db.bookmark_folders().unwrap().is_empty());
+    assert!(
+        db.bookmark_list(BookmarkView::All, defaults)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(db.bookmark_thumbnail(&p.id, defaults).unwrap().is_none());
+}
+#[test]
+fn local_page_filters_before_offset_and_reads_only_returned_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let p = paths(&root);
+    let mut db = MetadataStore::open(&p).unwrap();
+    let mut item = post("a", Rating::Safe);
+    for n in 0..203 {
+        item.id.number = n;
+        item.rating = if n == 201 {
+            Rating::Explicit
+        } else {
+            Rating::Safe
+        };
+        db.save_bookmark(&item, &[], None).unwrap();
+    }
+    rusqlite::Connection::open(p.metadata_file())
+        .unwrap()
+        .execute(
+            "UPDATE bookmark_posts SET metadata='bad' WHERE position=0",
+            [],
+        )
+        .unwrap();
+    let (rows, total) = db
+        .bookmark_page(BookmarkView::All, defaults, true, "", 0, 200)
+        .unwrap();
+    assert_eq!(total, 202);
+    assert_eq!(rows.len(), 200);
+    assert_eq!(rows[0].id.number, 202);
+    assert_eq!(rows[199].id.number, 2);
+    assert!(db.bookmark_allowed(&item.id, defaults).unwrap());
+    let (rows, total) = db
+        .bookmark_page(BookmarkView::All, defaults, false, "", 1, 1)
+        .unwrap();
+    assert_eq!((rows[0].id.number, total), (1, 202));
 }

@@ -136,6 +136,7 @@ fn supported(site: &str) -> &'static [Rating] {
 
 pub struct Session {
     library_revision: u64,
+    bookmark_commit: Option<Arc<Mutex<bool>>>,
     layout: tabs::Layout,
     tab: Tab,
     active: u64,
@@ -183,6 +184,7 @@ impl Session {
             .ratings;
         let mut session = Self {
             library_revision: 0,
+            bookmark_commit: None,
             active: 0,
             layout: Default::default(),
             parked: HashMap::new(),
@@ -489,6 +491,7 @@ impl Session {
         Ok(())
     }
     fn release(&mut self) {
+        self.revoke_bookmark_commit();
         self.windows.revoke();
         self.tab.focus = None;
         self.tab.sample = None;
@@ -553,6 +556,7 @@ impl Session {
         posts
     }
     fn resume(&mut self) -> Reply {
+        self.revoke_bookmark_commit();
         self.tab.selected.clear();
         let hidden_selection = self
             .site()
@@ -875,6 +879,7 @@ impl Session {
                 }
                 return true;
             }
+            self.revoke_bookmark_commit();
             self.quitting = true;
             return false;
         }
@@ -888,6 +893,7 @@ impl Session {
     }
 
     pub fn cancel_all(&mut self) -> watch::Receiver<Vec<DownloadJob>> {
+        self.revoke_bookmark_commit();
         self.quitting = true;
         let ids: Vec<_> = self
             .jobs

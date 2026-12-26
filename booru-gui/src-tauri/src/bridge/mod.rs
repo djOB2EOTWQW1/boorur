@@ -86,7 +86,10 @@ impl Bridge {
 
     fn shutdown(&self) {
         if let Some(session) = self.session.get() {
-            let retired = session.lock().unwrap().take();
+            let mut retired = session.lock().unwrap().take();
+            if let Some(s) = retired.as_mut() {
+                s.revoke_bookmark_commit();
+            }
             drop(retired);
         }
         let mut registry = self.previews.lock().unwrap();
