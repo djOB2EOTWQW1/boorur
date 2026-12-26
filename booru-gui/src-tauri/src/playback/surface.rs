@@ -121,6 +121,7 @@ pub(super) fn poll(
     tx: Sender<String>,
 ) {
     let model = Rc::downgrade(model);
+    let wayland = area.display().type_().name() == "GdkWaylandDisplay";
     let top = top.downgrade();
     let weak = area.downgrade();
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
@@ -138,12 +139,16 @@ pub(super) fn poll(
             return Continue;
         };
         t.controls.background = !area.is_mapped()
+            || t.minimize && wayland && !t.external && !top.is_active()
             || t.minimize
                 && top
                     .window()
                     .is_some_and(|w| w.state().contains(gdk::WindowState::ICONIFIED));
         t.controls.width = area.allocated_width().clamp(2, 3840);
         t.controls.height = area.allocated_height().clamp(2, 2160);
+        if t.volume_changed() {
+            let _ = tx.try_send(format!("volume:{}", t.controls.volume));
+        }
         t.flush();
         match t.updates.try_recv() {
             Ok(Update::Frame(f)) => {
@@ -187,34 +192,65 @@ pub(super) fn poll(
         Continue
     });
 }
-pub(super) fn key(t: &mut Transport, e: &gdk::EventKey) -> bool {
-    use gdk::keys::constants as k;
-    if e.state().intersects(
-        gdk::ModifierType::CONTROL_MASK
-            | gdk::ModifierType::MOD1_MASK
-            | gdk::ModifierType::SUPER_MASK,
-    ) {
-        return false;
-    }
-    let shift = e.state().contains(gdk::ModifierType::SHIFT_MASK);
-    let c = &mut t.controls;
-    match e.keyval() {
-        k::Tab if !shift => t.visible = t.permanent || !t.visible,
-        k::space => c.paused = !c.paused,
-        k::Left | k::Right if shift && t.duration > 0. => {
-            c.seek = Some(
-                (t.position + if e.keyval() == k::Left { -5. } else { 5. }).clamp(0., t.duration),
-            )
+fn action(c: &mut crate::playback::Controls, name: &str, position: f64, duration: f64) -> bool {
+    match name {
+        "video.pause" => c.paused = !c.paused,
+        "video.forward" | "video.back"
+            if duration > 0. && duration.is_finite() && position.is_finite() =>
+        {
+            c.seek =
+                Some((position + if name == "video.back" { -5. } else { 5. }).clamp(0., duration))
         }
-        k::Up => c.volume = (c.volume + 5).min(100),
-        k::Down => c.volume = c.volume.saturating_sub(5),
-        k::m | k::M => c.mute = !c.mute,
-        k::bracketleft => c.speed = (c.speed - 0.1).max(0.5),
-        k::bracketright => c.speed = (c.speed + 0.1).min(4.),
-        k::BackSpace => c.speed = 1.,
+        "video.louder" => c.volume = (c.volume + 5).min(100),
+        "video.quieter" => c.volume = c.volume.saturating_sub(5),
+        "video.mute" => c.mute = !c.mute,
+        "video.slower" => c.speed = (c.speed - 0.1).max(0.5),
+        "video.faster" => c.speed = (c.speed + 0.1).min(4.),
+        "video.reset" => c.speed = 1.,
         _ => return false,
     }
     true
+}
+pub(super) fn key(
+    t: &mut Transport,
+    e: &gdk::EventKey,
+    keys: &std::collections::BTreeMap<String, String>,
+) -> bool {
+    use gdk::keys::constants as k;
+    if t.external
+        || e.state().intersects(
+            gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::MOD1_MASK
+                | gdk::ModifierType::SUPER_MASK,
+        )
+    {
+        return false;
+    }
+    let name = match e.keyval() {
+        k::Tab => "Tab".to_string(),
+        k::Left => "ArrowLeft".into(),
+        k::Right => "ArrowRight".into(),
+        k::Up => "ArrowUp".into(),
+        k::Down => "ArrowDown".into(),
+        k::BackSpace => "Backspace".into(),
+        other => match other.to_unicode() {
+            Some(c) => c.to_ascii_lowercase().to_string(),
+            None => return false,
+        },
+    };
+    let name = if e.state().contains(gdk::ModifierType::SHIFT_MASK) {
+        format!("Shift+{name}")
+    } else {
+        name
+    };
+    let Some(id) = keys.get(&name) else {
+        return false;
+    };
+    if id == "video.toggleControls" {
+        t.visible = t.permanent || !t.visible;
+        return true;
+    }
+    action(&mut t.controls, id, t.position, t.duration)
 }
 pub(super) fn draw(t: &Transport, area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
     if !t.visible || t.external {
@@ -297,4 +333,24 @@ fn playback_rejects_empty_or_outside_rectangles() {
     assert!(b.valid());
     assert!(!Bounds { width: 311, ..b }.valid());
     assert!(!Bounds { y: -1, ..b }.valid());
+}
+#[test]
+fn playback_uses_only_registered_binding_and_finite_seek() {
+    let mut c = crate::playback::Controls {
+        paused: false,
+        background: false,
+        mute: true,
+        repeat: true,
+        volume: 99,
+        speed: 1.,
+        seek: None,
+        width: 640,
+        height: 360,
+    };
+    assert!(action(&mut c, "video.louder", 0., 0.));
+    assert_eq!(c.volume, 100);
+    assert!(!action(&mut c, "video.forward", 0., 0.));
+    assert!(action(&mut c, "video.forward", 8., 10.));
+    assert_eq!(c.seek, Some(10.));
+    assert!(!action(&mut c, "loadfile", 0., 0.));
 }

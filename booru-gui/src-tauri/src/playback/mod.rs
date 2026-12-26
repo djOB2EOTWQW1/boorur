@@ -83,4 +83,4 @@ fn animation_limits_and_poster() {
 }
 pub mod animation;
 mod worker;
-pub use worker::{Input, Transport, Update};
+pub use worker::{Controls, Input, Transport, Update};

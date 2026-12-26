@@ -109,6 +109,10 @@ impl Transport {
             last: None,
         }
     }
+    pub fn volume_changed(&self) -> bool {
+        self.last
+            .is_some_and(|old| self.controls.volume != old.volume)
+    }
     pub fn flush(&mut self) {
         if self.last != Some(self.controls) && self.tx.try_send(self.controls).is_ok() {
             self.controls.seek = None;

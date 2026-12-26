@@ -46,6 +46,8 @@ export const english = {
   playbackRemember: 'Remember volume',
   playbackRepeat: 'Repeat',
   playbackMinimize: 'Pause when minimized',
+  playbackFocus:
+    'On Wayland, embedded playback also pauses when the window loses focus, including when you open Settings.',
   playbackControls: 'Always show video controls',
   playbackCache: 'Read ahead (MiB)',
   playbackHint:

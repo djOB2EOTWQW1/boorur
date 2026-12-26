@@ -83,6 +83,9 @@ export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
 }
 
 export const viewerText = {
+  keys: Object.fromEntries(
+    actions.filter((a) => a.context === 'video').flatMap((a) => a.bindings.map((k) => [k, a.id])),
+  ),
   loading: t('search.loading'),
   retry: t('search.retry'),
   details: t('errorDetails'),

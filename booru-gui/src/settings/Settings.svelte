@@ -418,7 +418,9 @@
             {#each Object.entries( { external: 'playbackExternal', mute: 'playbackMute', remember: 'playbackRemember', repeat: 'playbackRepeat', minimize: 'playbackMinimize', controls: 'playbackControls' } as const ) as [key, label]}
               <label class="row">
                 <span>
-                  {t(label)}{#if key === 'external'}<small>{t('playbackPrivacy')}</small>{/if}
+                  {t(label)}{#if key === 'minimize'}<small>
+                      {t('playbackFocus')}
+                    </small>{/if}{#if key === 'external'}<small>{t('playbackPrivacy')}</small>{/if}
                 </span>
                 <input
                   type="checkbox"

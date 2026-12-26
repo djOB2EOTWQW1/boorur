@@ -77,12 +77,10 @@
       const bounds = clip(
         r,
         {
-          ...{
-            left: box.left,
-            right: box.right,
-            top: box.top,
-            bottom: Math.min(innerHeight, box.bottom),
-          },
+          left: box.left,
+          right: box.right,
+          top: box.top,
+          bottom: Math.min(innerHeight, box.bottom),
         },
         innerWidth,
         feed,
@@ -121,8 +119,16 @@
     manual = '';
     dismissed = '';
   });
+  const autoplay = $derived(
+    JSON.stringify([
+      preferences?.playback.video,
+      preferences?.playback.animation,
+      preferences?.playback.external,
+      preferences?.playback.cache,
+    ]),
+  );
   $effect(() => {
-    const prefs = preferences?.playback;
+    const prefs = autoplay;
     if (prefs) {
       close();
       schedule();

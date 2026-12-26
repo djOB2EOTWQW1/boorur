@@ -292,10 +292,33 @@ pub(in crate::bridge) async fn open(
         let (control, mut commands) = tokio::sync::mpsc::channel::<String>(2);
         let valid = active.clone();
         let selection = key.clone();
+        let handle = app.clone();
+        let caller = client.clone();
         let _controls = Subscription(tokio::spawn(async move {
             while let Some(action) = rx.recv().await {
                 if !valid.valid() {
                     break;
+                }
+                if let Some(volume) = action
+                    .strip_prefix("volume:")
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .filter(|v| *v <= 100)
+                {
+                    let _ = handle.state::<Bridge>().with_client(&caller, |s| {
+                        let snapshot = s.preferences.snapshot();
+                        if valid.valid()
+                            && !s.tab.private
+                            && snapshot.preferences.playback.remember
+                            && snapshot.preferences.playback.volume != volume
+                        {
+                            s.preferences
+                                .apply(snapshot.revision, |p| p.playback.volume = volume)
+                                .map_err(|_| Error::Stale)?;
+                            s.broadcast_preferences();
+                        }
+                        Ok(())
+                    });
+                    continue;
                 }
                 if matches!(action.as_str(), "original" | "retry") {
                     let _ = control.try_send(action);
@@ -414,9 +437,6 @@ pub(in crate::bridge) async fn open(
                 "original" => {
                     explicit = true;
                     plan.request_original();
-                    if ready {
-                        pending = Some(ViewerStep::Original)
-                    }
                 }
                 "retry" => pending = failed.take().or(Some(ViewerStep::Original)),
                 _ => {}

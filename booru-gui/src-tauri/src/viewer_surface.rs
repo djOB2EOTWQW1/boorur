@@ -307,6 +307,8 @@ pub(crate) struct Menu {
 }
 #[derive(serde::Deserialize)]
 struct Labels {
+    #[serde(default)]
+    keys: std::collections::BTreeMap<String, String>,
     loading: String,
     failed: String,
     retry: String,
@@ -319,7 +321,9 @@ struct Labels {
 impl Menu {
     pub fn valid(&self) -> bool {
         let t = &self.text;
-        self.items.len() <= 48
+        t.keys.len() <= 48
+            && t.keys.iter().all(|(k, v)| k.len() < 64 && v.len() < 64)
+            && self.items.len() <= 48
             && self.items.iter().all(Item::valid)
             && [
                 &t.loading,
@@ -436,6 +440,7 @@ pub fn update(
                         c.zoom.scale *= ratio
                     }
                 }
+                c.player = None;
                 c.step = Some(step);
                 if !retain_error(step, failed) {
                     c.status.clear();
@@ -676,9 +681,15 @@ pub fn show(
     let menu = popup(config.items, &tx);
     let model = canvas.clone();
     let context = menu.clone();
+    let click = tx.clone();
     area.connect_button_press_event(move |area, e| {
         area.grab_focus();
-        if e.button() == 3 {
+        if bounds.is_some()
+            && e.button() == 1
+            && e.event_type() == gdk::EventType::DoubleButtonPress
+        {
+            let _ = click.try_send("viewer".into());
+        } else if e.button() == 3 {
             context.popup_at_pointer(Some(e))
         } else if e.button() == 1 {
             let mut c = model.borrow_mut();
@@ -740,8 +751,9 @@ pub fn show(
     area.connect_key_press_event(move |area, e| {
         use gdk::keys::constants as k;
         let mut c = model.borrow_mut();
-        if let Some(t) = &mut c.player
-            && video::key(t, e)
+        let Canvas { player, labels, .. } = &mut *c;
+        if let Some(t) = player
+            && video::key(t, e, &labels.keys)
         {
             area.queue_draw();
             return Propagation::Stop;
@@ -758,8 +770,8 @@ pub fn show(
             k::Escape => "close",
             k::Left => "previous",
             k::Right => "next",
-            k::o | k::O => "original",
-            k::r | k::R => "retry",
+            k::o | k::O if c.step != Some(ViewerStep::Original) => "original",
+            k::r | k::R if !c.details.is_empty() => "retry",
             k::b | k::B => "bookmark",
             k::s | k::S if e.state().contains(gdk::ModifierType::CONTROL_MASK) => "download",
             k::f | k::F => {
