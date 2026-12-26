@@ -38,4 +38,9 @@ pub fn run() -> tauri::Result<()> {
     target_os = "linux",
     not(any(feature = "gui-bench", feature = "packaging-spike"))
 ))]
+mod playback;
+#[cfg(all(
+    target_os = "linux",
+    not(any(feature = "gui-bench", feature = "packaging-spike"))
+))]
 mod viewer_surface;
