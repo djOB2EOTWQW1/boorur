@@ -13,3 +13,20 @@ it('search keeps parent paths and original sibling order', () => {
   expect(flatTree(items, 'c').map((f) => f.path)).toEqual(['a / c']);
   expect(flatTree(items, '').map((f) => f.id)).toEqual(['a', 'b', 'c']);
 });
+import { windowRows, transfer } from './library';
+it('reaches the last post and shares the bounded viewport with covers', () => {
+  const end = windowRows(10003, 200000, 2400, 800);
+  expect(end.end).toBe(10003);
+  expect(end.end - end.start).toBeLessThanOrEqual(128);
+  expect(windowRows(0, 0, 320, 500).end).toBe(0);
+});
+it('adds from All and only removes a single membership from a folder', () => {
+  expect(transfer('a:1', 'all', 'unsorted')).toBeUndefined();
+  expect(transfer('a:1', 'all', 'b')).toEqual({ kind: 'move', key: 'a:1', from: 'all', to: 'b' });
+  expect(transfer('a:1', 'b', 'unsorted')).toEqual({
+    kind: 'move',
+    key: 'a:1',
+    from: 'b',
+    to: null,
+  });
+});

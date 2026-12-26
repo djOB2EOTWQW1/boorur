@@ -27,3 +27,28 @@ export function flatTree(folders: Folder[], query = '') {
   }
   return rows;
 }
+
+export function windowRows(count: number, top: number, width: number, height: number) {
+  const columns = Math.max(1, Math.min(12, Math.floor(width / 166)));
+  const size = Math.max(140, Math.ceil(height / Math.max(1, Math.floor(128 / columns) - 3)));
+  const rows = Math.ceil(count / columns);
+  const first = Math.max(0, Math.min(rows - Math.ceil(height / size), Math.floor(top / size)) - 1);
+  const start = first * columns;
+  return {
+    columns,
+    size,
+    start,
+    end: Math.min(count, start + columns * (Math.ceil(height / size) + 3)),
+    offset: first * size,
+    height: rows * size,
+  };
+}
+export function transfer(key: string, from: string, destination: string) {
+  if (
+    from === destination ||
+    destination === 'all' ||
+    (from === 'all' && destination === 'unsorted')
+  )
+    return;
+  return { kind: 'move' as const, key, from, to: destination === 'unsorted' ? null : destination };
+}

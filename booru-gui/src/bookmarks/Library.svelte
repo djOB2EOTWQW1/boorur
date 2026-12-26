@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { onMount, tick } from 'svelte';
   import type { Client } from '../bridge/client';
-  import type { LibraryPage } from '../bridge/types';
+  import type { LibraryPage, BookmarkEdit, Site, LocalPost } from '../bridge/types';
   import { t } from '../text/catalog';
-  import { describe } from '../text/search';
-  import { flatTree } from './library';
+  import { describe, sites } from '../text/search';
+  import { flatTree, transfer, windowRows } from './library';
   let {
     api,
     query,
@@ -13,65 +14,622 @@
   let page = $state.raw<LibraryPage>();
   let view = $state('all'),
     recent = $state(true),
-    error = $state('');
-  let refresh = $state(0);
+    error = $state(''),
+    busy = $state(false);
+  let refresh = $state(0),
+    mode = $state(''),
+    name = $state(''),
+    parent = $state(''),
+    tag = $state(''),
+    site = $state<Site | ''>(''),
+    chosen = $state(''),
+    target = $state('');
+  let scroll = $state<HTMLDivElement>(),
+    dialog: HTMLDialogElement;
+  let width = $state(0),
+    height = $state(0),
+    top = $state(0);
+  let images = $state.raw(new Map<string, string | null>());
+  let drag: { kind: 'folder' | 'post'; id: string } | undefined;
+  let showRules = false;
+  onMount(() => {
+    showRules = rules;
+  });
+  const tree = $derived(flatTree(page?.folders ?? []));
+  const current = $derived(tree.find((f) => f.id === view));
+  const siblings = $derived(tree.filter((f) => f.parent === current?.parent));
+  const index = $derived(siblings.findIndex((f) => f.id === view));
+  const manual = $derived(!recent && !query.trim());
+  type Item = { key: string; label: string; folder?: string; post?: LocalPost };
+  const covers = $derived(
+    tree
+      .filter((f) => !query.trim() && f.parent === (view === 'all' ? null : view))
+      .map((f) => ({ key: 'cover:' + f.id, label: f.name + ' · ' + f.count, folder: f.id })),
+  );
+  const items = $derived<Item[]>([
+    ...covers,
+    ...(page?.posts ?? []).map((post) => ({
+      key: post.key,
+      post,
+      label: post.key.replace(':', ' · #'),
+    })),
+  ]);
+  const range = $derived(windowRows(items.length, top, width, height));
+  const visible = $derived(items.slice(range.start, range.end));
+  const active = $derived(page?.posts.find((p) => p.key === chosen));
+  const position = $derived(page?.posts.findIndex((p) => p.key === chosen) ?? -1);
+  let request = 0;
   $effect(() => {
     void revision;
     void refresh;
-    let current = true;
+    const id = ++request;
+    const params = { view, query, recent, offset: 0 };
     page = undefined;
+    images = new Map();
+    dialog.close();
     error = '';
-    api.bookmarks({ op: 'bookmark_list', view, query, recent, offset: 0 }).then(
-      (result) => {
-        if (current) page = result;
-      },
-      (e) => {
-        if (current) error = describe(e);
-      },
+    top = 0;
+    const timer = setTimeout(
+      () =>
+        void api.bookmarks({ op: 'bookmark_list', ...params }).then(
+          async (result) => {
+            if (request !== id) return;
+            page = result;
+            if (showRules) {
+              showRules = false;
+              await tick();
+              open('rules');
+            }
+          },
+          (e) => {
+            if (request === id) error = describe(e);
+          },
+        ),
+      query ? 140 : 0,
     );
     return () => {
-      current = false;
+      ++request;
+      clearTimeout(timer);
     };
   });
+  async function more() {
+    if (!page || busy) return;
+    const before = page;
+    busy = true;
+    try {
+      const next = await api.bookmarks({
+        op: 'bookmark_list',
+        view,
+        query,
+        recent,
+        offset: before.posts.length,
+      });
+      if (page === before && next.revision === before.revision)
+        page = { ...next, posts: [...before.posts, ...next.posts] };
+    } catch (e) {
+      error = describe(e);
+    } finally {
+      busy = false;
+    }
+  }
+  let mediaVersion = 0;
+  const keys = $derived(JSON.stringify(visible.map((item) => item.key)));
+  $effect(() => {
+    const snapshot = page?.revision;
+    const list = JSON.parse(keys) as string[];
+    const ticket = ++mediaVersion;
+    if (!snapshot) return;
+    const timer = setTimeout(
+      () =>
+        void api.bookmarks({ op: 'bookmark_visible', revision: snapshot, keys: list }).then(
+          (reply) => {
+            if (ticket === mediaVersion)
+              images = new Map(list.map((key, i) => [key, reply.images[i] ?? null]));
+          },
+          (e) => {
+            if (ticket === mediaVersion) error = describe(e);
+          },
+        ),
+      35,
+    );
+    return () => {
+      ++mediaVersion;
+      clearTimeout(timer);
+    };
+  });
+  function open(kind: string, key = '') {
+    mode = kind;
+    error = '';
+    chosen = key;
+    target = tree.find((f) => f.id !== view)?.id ?? '';
+    name = kind === 'rename' ? (current?.name ?? '') : '';
+    parent = kind === 'create' || kind === 'rules' ? (current?.id ?? '') : (current?.parent ?? '');
+    tag = '';
+    site = '';
+    dialog.showModal();
+  }
+  async function edit(action: BookmarkEdit | undefined) {
+    if (!action || !page || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await api.bookmarks({ op: 'bookmark_edit', revision: page.revision, edit: action });
+      if (action.kind === 'delete_folder') view = current?.parent ?? 'all';
+      dialog.close();
+      refresh++;
+    } catch (e) {
+      dialog.close();
+      refresh++;
+      await tick();
+      error = describe(e);
+    } finally {
+      busy = false;
+    }
+  }
+  function moveFolder(id: string, parent: string | null, index = 2147483647) {
+    void edit({ kind: 'move_folder', id, parent, index });
+  }
+  function start(e: DragEvent, kind: 'folder' | 'post', id: string) {
+    drag = { kind, id };
+    e.dataTransfer?.setData('text/plain', kind);
+  }
+  function drop(e: DragEvent, destination: string) {
+    e.preventDefault();
+    const source = drag;
+    drag = undefined;
+    if (!source || busy) return;
+    if (source.kind === 'post') {
+      void edit(transfer(source.id, view, destination));
+      return;
+    }
+    if (destination === 'unsorted' || source.id === destination) return;
+    const dest = tree.find((f) => f.id === destination);
+    if (dest && tree.find((f) => f.id === source.id)?.parent === dest.parent && !e.shiftKey) {
+      moveFolder(
+        source.id,
+        dest.parent,
+        tree.filter((f) => f.parent === dest.parent).findIndex((f) => f.id === destination),
+      );
+    } else moveFolder(source.id, dest?.id ?? null);
+  }
+  function order(key: string, target?: string) {
+    if (manual && target && key !== target) void edit({ kind: 'order', key, target, view });
+  }
+  function tileDrop(e: DragEvent, item: Item) {
+    e.preventDefault();
+    if (item.folder) drop(e, item.folder);
+    else if (drag?.kind === 'post') order(drag.id, item.key);
+    drag = undefined;
+  }
 </script>
 
 <div class="library">
   {#if page}
     <aside>
-      <button onclick={() => (view = 'all')}>{t('bmAll')} · {page.all}</button>
-      <button onclick={() => (view = 'unsorted')}>{t('bmEmpty')} · {page.unsorted}</button>
-      {#each flatTree(page.folders) as folder}<button onclick={() => (view = folder.id)}>
-          {folder.path} · {folder.count}
-        </button>{/each}
+      {#each ['all', 'unsorted'] as key}
+        <button
+          class:active={view === key}
+          onclick={() => (view = key)}
+          ondragover={(e) => e.preventDefault()}
+          ondrop={(e) => drop(e, key)}
+        >
+          <span>{t(key === 'all' ? 'bmAll' : 'bmEmpty')}</span><small>
+            {key === 'all' ? page.all : page.unsorted}
+          </small>
+        </button>
+      {/each}
+      <header>
+        <strong>{t('bmFolders')}</strong><button
+          title={t('bmNew')}
+          aria-label={t('bmNew')}
+          onclick={() => open('create')}
+        >
+          +
+        </button>
+      </header>
+      {#each tree as f (f.id)}
+        <button
+          class:active={view === f.id}
+          style:padding-left={0.6 + Math.min(f.depth, 7) * 0.95 + 'rem'}
+          title={f.path}
+          onclick={() => (view = f.id)}
+          draggable="true"
+          ondragstart={(e) => start(e, 'folder', f.id)}
+          ondragend={() => (drag = undefined)}
+          ondragover={(e) => e.preventDefault()}
+          ondrop={(e) => drop(e, f.id)}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            aria-hidden="true"
+          >
+            <path d="M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z" />
+          </svg>
+          <span>{f.name}</span><small>{f.count}</small>
+        </button>
+      {/each}
+      <footer>
+        <button onclick={() => open('rules')}>{t('bmRules')}</button>
+      </footer>
     </aside>
     <section>
-      {#if rules}{#each page.rules as r}<p>
-            {r.tag} · {page.folders.find((f) => f.id === r.id)?.name}
-          </p>{/each}{/if}
-      {#each page.posts as post}<p>{post.key} · {post.tags.join(' ')}</p>{:else}{t(
-          'bmNoPosts',
-        )}{/each}
+      <header>
+        <h2>{current?.name ?? t(view === 'all' ? 'bmAll' : 'bmEmpty')}</h2>
+        {#if current}<button aria-label={t('bmFolders')} onclick={() => open('manage')}>
+            •••
+          </button>{/if}
+        <small>{page.total}</small>
+        <select aria-label={t('bmPosts')} bind:value={recent}>
+          <option value={true}>{t('bmRecent')}</option><option value={false}>
+            {t('bmManual')}
+          </option>
+        </select>
+      </header>
+      {#if error}<span role="alert">
+          {error}<button onclick={() => refresh++}>{t('settings.retry')}</button>
+        </span>{/if}
+      <div
+        class="scroll"
+        bind:this={scroll}
+        bind:clientWidth={width}
+        bind:clientHeight={height}
+        onscroll={() => (top = scroll?.scrollTop ?? 0)}
+      >
+        {#if !items.length}<p>{t('bmNoPosts')}</p>{/if}
+        <div style:height={range.height + 'px'}>
+          <div
+            class="tiles"
+            style:grid-template-columns={'repeat(' + range.columns + ',minmax(0,1fr))'}
+            style:transform={'translateY(' + range.offset + 'px)'}
+          >
+            {#each visible as item (item.key)}
+              {@const uri = images.get(item.key)}
+              <button
+                class:folder={!!item.folder}
+                class="bookmark"
+                style:height={range.size - 6 + 'px'}
+                title={item.label}
+                onclick={() => {
+                  if (item.folder) view = item.folder;
+                  else open('post', item.key);
+                }}
+                draggable="true"
+                ondragstart={(e) =>
+                  start(e, item.folder ? 'folder' : 'post', item.folder ?? item.key)}
+                ondragend={() => (drag = undefined)}
+                ondragover={(e) => e.preventDefault()}
+                ondrop={(e) => tileDrop(e, item)}
+              >
+                {#if uri}<img
+                    draggable="false"
+                    alt={item.label}
+                    src={uri}
+                    onerror={() => {
+                      if (images.get(item.key) === uri)
+                        images = new Map(images).set(item.key, null);
+                    }}
+                  />
+                {:else}<small>{uri === null ? t('bmNoPreview') : t('settings.loading')}</small>{/if}
+                <span>{item.label}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+        {#if page.total > page.posts.length}<button disabled={busy} onclick={more}>
+            {t('bmMore')}
+          </button>{/if}
+      </div>
     </section>
   {:else if error}<span role="alert">
       {error}<button onclick={() => refresh++}>{t('settings.retry')}</button>
     </span>{:else}{t('settings.loading')}{/if}
 </div>
+<dialog bind:this={dialog} aria-label={t('settings.startup.bookmarks')}>
+  {#if page}
+    <div class="actions">
+      {#if mode === 'create' || mode === 'rename'}
+        <h3>{t(mode === 'create' ? 'bmNew' : 'bmRename')}</h3>
+        <form
+          onsubmit={(e) => {
+            e.preventDefault();
+            void edit(
+              mode === 'create'
+                ? { kind: 'create', parent: parent || null, name }
+                : { kind: 'rename', id: view, name },
+            );
+          }}
+        >
+          <input required aria-label={t('bmName')} placeholder={t('bmName')} bind:value={name} />
+          {#if mode === 'create'}{@render parents()}{/if}
+          <button disabled={busy || !name.trim()}>{t('bmSave')}</button>
+        </form>
+      {:else if mode === 'manage' && current}
+        <h3>{current.path}</h3>
+        <button onclick={() => open('rename')}>{t('bmRename')}</button>
+        <button onclick={() => open('create')}>{t('bmNew')}</button>
+        <button onclick={() => open('rules')}>{t('bmRules')}</button>
+        <button onclick={() => edit({ kind: 'cover', id: view, key: null })}>
+          {t('bmClearCover')}
+        </button>
+        <div>
+          {@render parents()}<button onclick={() => moveFolder(view, parent || null)}>
+            {t('bmMove')}
+          </button>
+        </div>
+        <div>
+          <button
+            disabled={index <= 0}
+            onclick={() => moveFolder(view, current!.parent, index - 1)}
+          >
+            {t('bmUp')}
+          </button>
+          <button
+            disabled={index >= siblings.length - 1}
+            onclick={() => moveFolder(view, current!.parent, index + 1)}
+          >
+            {t('bmDown')}
+          </button>
+        </div>
+        <button onclick={() => (mode = 'delete_folder')}>{t('bmDelete')}</button>
+      {:else if mode === 'rules'}
+        <h3>{t('bmRules')}</h3>
+        {#each page.rules as r}<div>
+            {tree.find((f) => f.id === r.id)?.path} · {r.site ?? t('bmAny')} · {r.tag}
+            <button onclick={() => edit({ kind: 'rule', ...r, enabled: false })}>
+              {t('bmRemove')}
+            </button>
+          </div>{/each}
+        {#if tree.length}
+          <form
+            onsubmit={(e) => {
+              e.preventDefault();
+              void edit({ kind: 'rule', id: parent, tag, site: site || null, enabled: true });
+            }}
+          >
+            <select required aria-label={t('bmFolders')} bind:value={parent}>
+              <option value="" disabled>{t('bmFolders')}</option>{#each tree as f}<option
+                  value={f.id}
+                >
+                  {f.path}
+                </option>{/each}
+            </select>
+            <select aria-label={t('bmAny')} bind:value={site}>
+              <option value="">
+                {t('bmAny')}
+              </option>{#each Object.entries(sites) as [id, label]}<option value={id}>
+                  {label}
+                </option>{/each}
+            </select>
+            <input required aria-label={t('bmRule')} placeholder={t('bmRule')} bind:value={tag} />
+            <button disabled={!parent || !tag.trim() || busy}>{t('bmSave')}</button>
+          </form>
+        {:else}<button onclick={() => open('create')}>{t('bmNew')}</button>{/if}
+      {:else if mode === 'post' && active}
+        <h3>{active.key} · {active.rating}</h3>
+        <p>{active.tags.join(' ')}</p>
+        {#if current}
+          <button onclick={() => edit({ kind: 'cover', id: view, key: chosen })}>
+            {t('bmCover')}
+          </button>
+          <button onclick={() => edit(transfer(chosen, view, 'unsorted'))}>
+            {t('bmRemoveLink')}
+          </button>
+        {/if}
+        {#if target}
+          <div>
+            <select aria-label={t('bmFolders')} bind:value={target}>
+              {#each tree.filter((f) => f.id !== view) as f}<option value={f.id}>
+                  {f.path}
+                </option>{/each}
+            </select>
+            <button onclick={() => edit(transfer(chosen, view, target))}>
+              {t(view === 'all' ? 'bmLink' : 'bmMove')}
+            </button>
+          </div>
+        {/if}
+        {#if manual}<div>
+            <button
+              disabled={position < 1}
+              onclick={() => order(chosen, page?.posts[position - 1]?.key)}
+            >
+              {t('bmUp')}
+            </button><button
+              disabled={!page.posts[position + 1]}
+              onclick={() => order(chosen, page?.posts[position + 1]?.key)}
+            >
+              {t('bmDown')}
+            </button>
+          </div>{/if}
+        <button onclick={() => (mode = 'delete')}>{t('bmDeletePost')}</button>
+      {:else if mode === 'delete' || mode === 'delete_folder'}
+        <h3>
+          {mode === 'delete'
+            ? t('bmDeletePost') + ' · ' + chosen
+            : t('bmDelete') + ' · ' + current?.name}
+        </h3>
+        {#if mode === 'delete_folder'}<p>{t('bmKeep')}</p>{/if}
+        <button
+          disabled={busy}
+          onclick={() =>
+            edit(
+              mode === 'delete'
+                ? { kind: 'delete', key: chosen }
+                : { kind: 'delete_folder', id: view },
+            )}
+        >
+          {t('bmConfirm')}
+        </button>
+      {/if}
+      <button onclick={() => dialog.close()}>{t('ruleCancel')}</button>
+    </div>
+  {/if}
+</dialog>
+{#snippet parents()}
+  <select aria-label={t('bmFolders')} bind:value={parent}>
+    <option value="">
+      {t('bmRoot')}
+    </option>{#each tree.filter((f) => mode === 'create' || f.id !== view) as f}<option
+        value={f.id}
+      >
+        {f.path}
+      </option>{/each}
+  </select>
+{/snippet}
 
 <style>
   .library {
     display: grid;
-    grid-template-columns: 16rem minmax(0, 1fr);
+    grid-template-columns: clamp(11rem, 21vw, 19rem) minmax(0, 1fr);
     grid-area: 2/1;
     min-height: 0;
   }
   aside,
-  section {
+  .scroll {
     overflow: auto;
-    padding: 1rem;
+    min-height: 0;
   }
   aside {
     background: var(--surface);
+    padding: 0.55rem;
+    border-right: 1px solid var(--border);
+  }
+  aside button,
+  header {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  aside > button {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+  }
+  aside button span,
+  .bookmark span,
+  h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  aside button:hover,
+  .active,
+  .bookmark:hover {
+    background: var(--surface-active);
+  }
+  .active {
+    color: var(--accent);
+  }
+  aside svg {
+    width: var(--icon-size);
+    flex-shrink: 0;
+  }
+  aside small,
+  header select,
+  aside header button {
+    margin-left: auto;
+  }
+  aside header,
+  footer {
+    margin-top: 1rem;
+    border-top: 1px solid var(--border);
+    padding: 0.45rem 0;
+  }
+  section {
+    min-width: 0;
     display: flex;
     flex-direction: column;
+    min-height: 0;
+    padding: 0 0.85rem;
+  }
+  header {
+    min-height: 3.3rem;
+  }
+  h2,
+  h3 {
+    font-size: 1.07rem;
+    margin: 0;
+  }
+  small {
+    color: var(--muted);
+  }
+  .scroll {
+    flex: 1;
+  }
+  .tiles {
+    display: grid;
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .bookmark {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0.3rem;
+    min-width: 0;
+    padding: 0 0 0.25rem;
+    background: transparent;
+  }
+  .bookmark small {
+    align-self: center;
+  }
+  .bookmark span {
+    font-size: 0.8rem;
+    padding: 0 0.5rem;
+  }
+  .bookmark.folder {
+    background: var(--surface);
+    color: var(--accent);
+  }
+  img {
+    object-fit: contain;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    pointer-events: none;
+  }
+  dialog {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    width: min(27rem, 90vw);
+    overflow-wrap: anywhere;
+  }
+  dialog::backdrop {
+    background: #0009;
+  }
+  .actions,
+  form {
+    display: grid;
+    gap: 0.65rem;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .actions div {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  p {
+    max-height: 28vh;
+    overflow: auto;
+  }
+  input,
+  select {
+    font: inherit;
+    background: var(--surface-active);
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.45rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  [role='alert'] {
+    color: var(--error);
   }
 </style>
