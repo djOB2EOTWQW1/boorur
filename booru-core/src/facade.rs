@@ -785,13 +785,30 @@ impl AppFacade {
         impl Future<Output = Option<Result<crate::ViewerImage, crate::ViewerError>>> + Send + use<>,
         HiddenSelection,
     > {
+        self.session_media(id, selection, step, move |body| step.read(body))
+    }
+
+    pub fn session_media<
+        T: Send,
+        F: Future<Output = Result<T, crate::ViewerError>> + Send,
+        Reader: FnOnce(Box<dyn crate::OriginalBody>) -> F + Send,
+    >(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        step: crate::ViewerStep,
+        read: Reader,
+    ) -> Result<
+        impl Future<Output = Option<Result<T, crate::ViewerError>>> + Send + use<T, F, Reader>,
+        HiddenSelection,
+    > {
         let (_, post) = self.tab_selection(id, selection)?;
         let mut revoked = selection.revoked();
         let source = self.original_source.clone();
         Ok(async move {
             let load = async {
                 let url = step.url(post.post()).ok_or(crate::ViewerError::Invalid)?;
-                step.read(source.open(url).await?.body).await
+                read(source.open(url).await?.body).await
             };
             tokio::select! {
                 biased;

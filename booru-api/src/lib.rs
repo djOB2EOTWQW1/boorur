@@ -11,4 +11,5 @@ mod response;
 pub mod yandere;
 
 pub use error::RatingMappingError;
+pub mod playback;
 pub mod thumbnails;
