@@ -258,6 +258,7 @@
                 {:else if item === 'blacklist'}<path
                     d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6"
                   />
+                {:else if item === 'bookmarks'}<path d="M5 3h14v18l-7-5-7 5Z" />
                 {:else if item === 'downloads'}<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
                 {:else if item === 'sites'}<circle cx="12" cy="12" r="9" /><path
                     d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"
@@ -358,6 +359,17 @@
             {@render themeSelect(preferences)}
             {@render scaleSelect(preferences)}
             {@render folderRow(preferences)}
+          {:else if shown === 'bookmarks'}<label class="row">
+              <span>{t('bmAuto')}<small>{t('bmAutoHint')}</small></span><input
+                type="checkbox"
+                checked={preferences.bookmark_original}
+                onchange={(e) => {
+                  const enabled = e.currentTarget.checked;
+                  e.currentTarget.checked = preferences!.bookmark_original;
+                  void edit({ kind: 'bookmark_original', enabled });
+                }}
+              />
+            </label>
           {:else if shown === 'downloads'}
             {@render folderRow(preferences)}
             <div class="row">

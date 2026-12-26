@@ -188,7 +188,6 @@ export const english = {
   'settings.confirm': 'Confirm',
   'settings.loading': 'Loading…',
   'settings.retry': 'Retry',
-  'settings.startupPending': 'The saved startup option will be available in a later version.',
   'settings.theme.A1': 'Warm',
   'settings.theme.B1': 'Graphite',
   'settings.startup.fresh_feed': 'Fresh feed',

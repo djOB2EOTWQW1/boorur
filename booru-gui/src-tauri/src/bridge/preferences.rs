@@ -26,6 +26,7 @@ pub(in crate::bridge) struct Preferences {
     language: Language,
     default_site: String,
     startup: Startup,
+    bookmark_original: bool,
     unload_minutes: Option<u32>,
     unload_mib: Option<u64>,
     theme: Theme,
@@ -52,6 +53,9 @@ pub(in crate::bridge) enum PreferenceEdit {
     Unload {
         minutes: Option<std::num::NonZeroU32>,
         mib: Option<std::num::NonZeroU32>,
+    },
+    BookmarkOriginal {
+        enabled: bool,
     },
     DefaultSite {
         site: String,
@@ -160,6 +164,7 @@ impl Session {
             language: p.language,
             default_site: p.default_site.as_str().into(),
             startup: p.startup,
+            bookmark_original: p.bookmark_original,
             unload_minutes: p.unload_minutes.map(|v| v.get()),
             unload_mib: p.unload_memory_bytes.map(|v| v.get() / 1048576),
             theme: p.theme,
@@ -300,6 +305,7 @@ impl Session {
                     mib.and_then(|m| std::num::NonZeroU64::new(u64::from(m.get()) * 1048576));
             }
             PreferenceEdit::DefaultSite { site } => next.default_site = site_id(&site)?,
+            PreferenceEdit::BookmarkOriginal { enabled } => next.bookmark_original = enabled,
             PreferenceEdit::Startup { mode } => next.startup = mode,
             PreferenceEdit::Theme { theme } => next.theme = theme,
             PreferenceEdit::InterfaceScale { scale } => next.interface_scale = scale,

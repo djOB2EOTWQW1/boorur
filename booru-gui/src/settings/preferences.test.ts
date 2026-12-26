@@ -31,3 +31,6 @@ it('makes download quality and path components discoverable', () => {
   expect(findSettings('Sample filename')).toEqual(['downloads']);
   expect(findSettings('Download folder')).toEqual(['general', 'downloads']);
 });
+it('locates automatic original downloads in Bookmarks', () => {
+  expect(findSettings('adding a bookmark')).toEqual(['bookmarks']);
+});

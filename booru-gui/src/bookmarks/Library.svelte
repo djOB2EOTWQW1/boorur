@@ -92,6 +92,23 @@
       clearTimeout(timer);
     };
   });
+  async function exchange() {
+    if (!page || busy) return;
+    busy = true;
+    try {
+      await api.bookmarks({
+        op: mode === 'import' ? 'bookmark_import' : 'bookmark_export',
+        revision: page.revision,
+      });
+      dialog.close();
+      refresh++;
+    } catch (e) {
+      error = describe(e);
+      dialog.close();
+    } finally {
+      busy = false;
+    }
+  }
   async function more() {
     if (!page || busy) return;
     const before = page;
@@ -252,6 +269,11 @@
         </button>
       {/each}
       <footer>
+        <button onclick={() => open('import')}>{t('bmImport')}…</button><button
+          onclick={() => open('export')}
+        >
+          {t('bmExport')}…
+        </button>
         <button onclick={() => open('rules')}>{t('bmRules')}</button>
       </footer>
     </aside>
@@ -374,6 +396,11 @@
           </button>
         </div>
         <button onclick={() => (mode = 'delete_folder')}>{t('bmDelete')}</button>
+      {:else if mode === 'import' || mode === 'export'}<h3>
+          {t(mode === 'import' ? 'bmImport' : 'bmExport')}
+        </h3>
+        <p>{t(mode === 'import' ? 'bmImportInfo' : 'bmExportInfo')}</p>
+        <button disabled={busy} onclick={exchange}>{t('bmConfirm')}</button>
       {:else if mode === 'rules'}
         <h3>{t('bmRules')}</h3>
         {#each page.rules as r}<div>

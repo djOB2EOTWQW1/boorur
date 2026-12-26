@@ -144,6 +144,7 @@ export type Preferences = {
   download_folder: string | null;
   system_folder: boolean;
   download_quality: Quality;
+  bookmark_original: boolean;
   download_folders: string[];
   download_filename: string;
   active_site: Site | null;
@@ -154,6 +155,7 @@ export type PreferenceEdit =
   | { kind: 'resets'; site: boolean; restart: boolean; search: boolean }
   | { kind: 'default_site'; site: Site }
   | { kind: 'unload'; minutes: number | null; mib: number | null }
+  | { kind: 'bookmark_original'; enabled: boolean }
   | { kind: 'startup'; mode: Startup }
   | { kind: 'theme'; theme: Theme }
   | { kind: 'interface_scale'; scale: InterfaceScale }

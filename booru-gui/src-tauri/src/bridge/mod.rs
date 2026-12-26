@@ -338,6 +338,33 @@ async fn bridge_call(
     }
     let scope = format!("{client}:{context}");
     match command {
+        cmd @ (Command::BookmarkImport { .. } | Command::BookmarkExport { .. }) => {
+            state.with_client(&scope, |_| Ok(()))?;
+            let (send, recv) = tokio::sync::oneshot::channel();
+            let file = window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .add_filter("JSON", &["json"]);
+            let done = move |path| {
+                let _ = send.send(path);
+            };
+            if matches!(cmd, Command::BookmarkExport { .. }) {
+                file.set_file_name("bookmarks.json").save_file(done)
+            } else {
+                file.pick_file(done)
+            }
+            let Some(file) = recv.await.map_err(|_| Error::Unavailable)? else {
+                return Ok(Reply::Done);
+            };
+            state
+                .bookmarks(
+                    &scope,
+                    cmd,
+                    Some(file.into_path().map_err(|_| Error::InvalidArguments)?),
+                )
+                .await
+        }
         Command::OpenSettings | Command::LocateRule { .. } => {
             if let Command::LocateRule { selection, id } = command {
                 state.with_client(&scope, |s| s.locate(&selection, id))?;

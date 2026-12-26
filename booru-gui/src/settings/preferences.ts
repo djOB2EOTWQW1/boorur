@@ -25,7 +25,6 @@ const searchLabels: Record<Section, readonly string[]> = {
     text.startup,
     text.idle,
     text.memory,
-    text.startupPending,
     ...Object.values(startupNames),
     text.welcome,
     text.openWelcome,
@@ -77,6 +76,7 @@ const searchLabels: Record<Section, readonly string[]> = {
     t('downloads.scheme'),
     t('downloads.hint'),
   ],
+  bookmarks: [t('bmAuto'), t('bmAutoHint')],
   privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
 };
 

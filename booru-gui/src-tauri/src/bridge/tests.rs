@@ -1700,3 +1700,48 @@ async fn bookmarks_require_confirmation_and_revoke_local_media() {
     assert!(c.call(visible).await.is_err());
     assert_eq!(c.call(list).await.unwrap()["total"], 0);
 }
+
+#[tokio::test]
+async fn bookmark_exchange_does_not_repeat_automatic_original() {
+    let c = Client::new();
+    let first = c.call(json!({"op":"preferences"})).await.unwrap();
+    assert_eq!(first["preferences"]["bookmark_original"], false);
+    let saved=c.call(json!({"op":"edit_preferences","revision":first["preferences"]["revision"],"edit":{"kind":"welcome","site":"danbooru","theme":"A1","interface_scale":100,"ratings":["general"]}})).await.unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    c.bridge.aux("settings",&settings,serde_json::from_value(json!({"op":"edit_preferences","revision":saved["preferences"]["revision"],"edit":{"kind":"bookmark_original","enabled":true}})).unwrap()).unwrap();
+    let ctx = c.open().await;
+    let page = c.page(&ctx, 1).await;
+    let sel = &page["posts"][0]["selection"];
+    for added in [true, false] {
+        let draft = c
+            .call(json!({"op":"bookmark_prepare","selection":sel}))
+            .await
+            .unwrap();
+        let result=c.call(json!({"op":"bookmark_save","selection":sel,"revision":draft["revision"],"folders":[],"drafts":[]})).await.unwrap();
+        assert_eq!(result, json!({"added":added,"download_failed":false}));
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("exchange.json");
+    let list = json!({"op":"bookmark_list","view":"unsorted","query":"","recent":false,"offset":0});
+    for op in ["bookmark_export", "bookmark_import", "bookmark_import"] {
+        let page = c.call(list.clone()).await.unwrap();
+        assert_eq!(page["total"], 1);
+        let cmd = serde_json::from_value(json!({"op":op,"revision":page["revision"]})).unwrap();
+        c.bridge
+            .bookmarks(&c.scope(), cmd, Some(path.clone()))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

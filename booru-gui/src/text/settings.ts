@@ -7,6 +7,7 @@ export const sectionText = {
   sites: t('settings.section.sites'),
   blacklist: t('blacklist'),
   downloads: t('downloads.downloads'),
+  bookmarks: t('settings.startup.bookmarks'),
   privacy: t('settings.section.privacy'),
 } as const;
 
@@ -48,7 +49,6 @@ export const settingsText = {
   confirm: t('settings.confirm'),
   loading: t('settings.loading'),
   retry: t('settings.retry'),
-  startupPending: t('settings.startupPending'),
 };
 
 export const themeNames: Record<Theme, string> = {
