@@ -258,6 +258,7 @@
                 {:else if item === 'blacklist'}<path
                     d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6"
                   />
+                {:else if item === 'viewer'}<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
                 {:else if item === 'bookmarks'}<path d="M5 3h14v18l-7-5-7 5Z" />
                 {:else if item === 'downloads'}<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
                 {:else if item === 'sites'}<circle cx="12" cy="12" r="9" /><path
@@ -359,6 +360,40 @@
             {@render themeSelect(preferences)}
             {@render scaleSelect(preferences)}
             {@render folderRow(preferences)}
+          {:else if shown === 'viewer'}
+            <label class="row">
+              <span>{t('viewerQuality')}<small>{t('viewerHint')}</small></span>
+              <select
+                value={preferences.viewer.quality}
+                onchange={(e) => {
+                  const viewer = preferences!.viewer;
+                  const quality = e.currentTarget.value as typeof viewer.quality;
+                  e.currentTarget.value = viewer.quality;
+                  void edit({ kind: 'viewer', viewer: { ...viewer, quality } });
+                }}
+              >
+                <option value="on_demand">{t('viewerOnDemand')}</option>
+                <option value="sample_first">{t('viewerSampleFirst')}</option>
+                <option value="original">{t('viewerOriginal')}</option>
+              </select>
+            </label>
+            {#each ['pin', 'swap'] as key}
+              <label class="row">
+                <span>{t(key === 'pin' ? 'viewerPin' : 'viewerSwap')}</span>
+                <input
+                  type="checkbox"
+                  checked={key === 'pin' ? preferences.viewer.pin : preferences.viewer.swap}
+                  onchange={(e) => {
+                    const checked = e.currentTarget.checked;
+                    e.currentTarget.checked = !checked;
+                    void edit({
+                      kind: 'viewer',
+                      viewer: { ...preferences!.viewer, [key]: checked },
+                    });
+                  }}
+                />
+              </label>
+            {/each}
           {:else if shown === 'bookmarks'}<label class="row">
               <span>{t('bmAuto')}<small>{t('bmAutoHint')}</small></span><input
                 type="checkbox"

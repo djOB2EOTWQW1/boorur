@@ -3,6 +3,14 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  viewerTitle: 'Viewer',
+  viewerQuality: 'Image quality',
+  viewerOnDemand: 'On demand',
+  viewerSampleFirst: 'Sample first',
+  viewerOriginal: 'Original',
+  viewerSwap: 'Swap wheel and Ctrl + wheel',
+  viewerPin: 'Keep zoom between posts',
+  viewerHint: 'Press O to load the original on demand. Press P to toggle zoom lock.',
   bmAdd: 'Add to bookmarks',
   bmChoose: 'Choose folders…',
   bmNew: 'New folder',

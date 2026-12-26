@@ -253,6 +253,11 @@ pub struct GuiPreferences {
     pub bookmark_original: bool,
     #[serde(
         deserialize_with = "settings_object",
+        skip_serializing_if = "ViewerPreferences::is_default"
+    )]
+    pub viewer: ViewerPreferences,
+    #[serde(
+        deserialize_with = "settings_object",
         skip_serializing_if = "DownloadPreferences::is_default"
     )]
     pub downloads: DownloadPreferences,
@@ -278,6 +283,7 @@ impl Default for GuiPreferences {
             unload_memory_bytes: None,
             welcome_completed: false,
             bookmark_original: false,
+            viewer: Default::default(),
             downloads: DownloadPreferences::default(),
             ratings: BTreeMap::new(),
         }
@@ -543,4 +549,37 @@ pub(crate) fn clear_backup_download_override(paths: &AppPaths) -> Result<(), Pre
     bytes.push(b'\n');
     crate::config::replace_settings(paths, &paths.gui_file(), &bytes)?;
     Ok(())
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewerMode {
+    #[default]
+    OnDemand,
+    SampleFirst,
+    Original,
+}
+
+impl From<ViewerMode> for booru_core::ViewerQuality {
+    fn from(mode: ViewerMode) -> Self {
+        match mode {
+            ViewerMode::OnDemand => Self::OnDemand,
+            ViewerMode::SampleFirst => Self::SampleFirst,
+            ViewerMode::Original => Self::Original,
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewerPreferences {
+    #[serde(deserialize_with = "enum_string")]
+    pub quality: ViewerMode,
+    pub pin: bool,
+    pub swap: bool,
+}
+impl ViewerPreferences {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }

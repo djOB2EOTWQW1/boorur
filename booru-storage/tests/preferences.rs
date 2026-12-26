@@ -568,3 +568,23 @@ fn automatic_bookmark_download_is_opt_in() {
             .bookmark_original
     );
 }
+#[test]
+fn viewer_preferences_are_optional_and_revisioned() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let mut p = store.snapshot().preferences.clone();
+    assert!(serde_json::to_value(&p).unwrap().get("viewer").is_none());
+    p.viewer.pin = true;
+    p.viewer.swap = true;
+    p.viewer.quality = booru_storage::ViewerMode::SampleFirst;
+    store.apply(0, |next| *next = p.clone()).unwrap();
+    assert!(store.apply(0, |next| *next = p.clone()).is_err());
+    assert_eq!(
+        PreferenceStore::open(&paths)
+            .unwrap()
+            .snapshot()
+            .preferences
+            .viewer,
+        p.viewer
+    );
+}

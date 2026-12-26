@@ -8,6 +8,7 @@ export const sectionText = {
   blacklist: t('blacklist'),
   downloads: t('downloads.downloads'),
   bookmarks: t('settings.startup.bookmarks'),
+  viewer: t('viewerTitle'),
   privacy: t('settings.section.privacy'),
 } as const;
 

@@ -34,3 +34,6 @@ it('makes download quality and path components discoverable', () => {
 it('locates automatic original downloads in Bookmarks', () => {
   expect(findSettings('adding a bookmark')).toEqual(['bookmarks']);
 });
+it('locates viewer quality and wheel controls', () => {
+  expect(findSettings('on demand wheel')).toEqual(['viewer']);
+});

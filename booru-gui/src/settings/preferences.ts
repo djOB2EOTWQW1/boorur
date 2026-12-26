@@ -76,6 +76,14 @@ const searchLabels: Record<Section, readonly string[]> = {
     t('downloads.scheme'),
     t('downloads.hint'),
   ],
+  viewer: [
+    t('viewerQuality'),
+    t('viewerOnDemand'),
+    t('viewerSampleFirst'),
+    t('viewerOriginal'),
+    t('viewerSwap'),
+    t('viewerPin'),
+  ],
   bookmarks: [t('bmAuto'), t('bmAutoHint')],
   privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
 };
