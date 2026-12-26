@@ -1827,3 +1827,31 @@ async fn account_rotation_does_not_invalidate_local_library() {
         .unwrap();
     assert_eq!(c.call(list).await.unwrap(), page);
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_view_is_independent_of_focus_and_expires_on_reset() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let first = &page["posts"][0]["selection"];
+    let other = page["posts"][1]["selection"].as_str().unwrap();
+    c.call(json!({"op":"visible","selections":[first],"focus":first,"revision":1}))
+        .await
+        .unwrap();
+    let request = json!({"op":"viewer","selection":other,"detached":true,"menu":[]});
+    let cmd = || serde_json::from_value(request.clone()).unwrap();
+    assert!(c.bridge.aux("viewer", "fake", cmd()).is_err());
+    c.bridge
+        .with_client(&c.scope(), |s| {
+            assert!(s.start_view("missing").is_err());
+            let old = s.start_view(other)?;
+            let current = s.start_view(other)?;
+            assert!(!old.valid());
+            assert!(current.valid());
+            s.end_view();
+            assert!(!current.valid());
+            Ok(())
+        })
+        .unwrap();
+}

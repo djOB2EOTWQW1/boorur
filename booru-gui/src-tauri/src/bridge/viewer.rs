@@ -1,0 +1,233 @@
+use super::super::Bridge;
+use super::{
+    Session, Subscription,
+    dto::{Error, Event, Reply, Result},
+};
+use crate::viewer_surface::{self as surface, Item};
+use booru_core::{ViewerError, ViewerImage, ViewerRequest, ViewerStep};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tauri::{Manager, WebviewWindow};
+
+#[derive(Clone)]
+pub(crate) struct Lease(Arc<AtomicBool>);
+impl Lease {
+    pub(crate) fn valid(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+pub(super) struct Owner {
+    lease: Lease,
+    task: Option<Subscription>,
+    replacing: bool,
+}
+impl Drop for Owner {
+    fn drop(&mut self) {
+        self.lease.0.store(false, Ordering::Release);
+        let lease = self.lease.clone();
+        if !self.replacing {
+            gtk::glib::idle_add_once(move || surface::close(&lease));
+        }
+    }
+}
+
+impl Session {
+    pub(in crate::bridge) fn end_view(&mut self) {
+        self.native = None
+    }
+    pub(in crate::bridge) fn start_view(&mut self, key: &str) -> Result<Lease> {
+        let selected = self.downloadable(key)?;
+        self.facade
+            .session_bookmark_post(self.id()?, selected)
+            .map_err(|_| Error::UnknownSelection)?;
+        let lease = Lease(Arc::new(AtomicBool::new(true)));
+        if let Some(old) = self.native.as_mut() {
+            old.replacing = true;
+        }
+        self.native = Some(Owner {
+            replacing: false,
+            lease: lease.clone(),
+            task: None,
+        });
+        Ok(lease)
+    }
+
+    fn image(
+        &self,
+        key: &str,
+        step: ViewerStep,
+    ) -> Result<
+        impl Future<Output = Option<std::result::Result<ViewerImage, ViewerError>>> + Send + use<>,
+    > {
+        let selected = self.downloadable(key)?;
+        let request = self
+            .facade
+            .session_viewer_image(self.id()?, selected, step)
+            .map_err(|_| Error::Stale)?;
+        let cached = if step == ViewerStep::Original {
+            None
+        } else {
+            self.previews
+                .lock()
+                .unwrap()
+                .cached(key, step == ViewerStep::Sample)
+        };
+        Ok(async move {
+            if let Some(data) = cached {
+                return Some(Ok(ViewerImage {
+                    bytes: data.to_vec(),
+                    mime: None,
+                }));
+            }
+            request.await
+        })
+    }
+}
+
+static DECODE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+pub(in crate::bridge) async fn open(
+    window: WebviewWindow,
+    scope: String,
+    key: String,
+    detached: bool,
+    menu: Vec<Item>,
+) -> Result<Reply> {
+    if menu.len() > 48 || menu.iter().any(|i| !i.valid()) {
+        return Err(Error::InvalidArguments);
+    }
+    let bridge = window.state::<Bridge>();
+    let (lease, prefs, events, mut plan, preview) = bridge.with_client(&scope, |s| {
+        let prefs = s.preferences.snapshot().preferences.viewer;
+        let post = s.downloadable(&key)?.post();
+        let plan = ViewerRequest::new(post, prefs.quality.into());
+        let preview = ViewerStep::Preview.url(post).is_some();
+        let events = s.events.clone().ok_or(Error::Stale)?;
+        Ok((s.start_view(&key)?, prefs, events, plan, preview))
+    })?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
+    let (send, recv) = tokio::sync::oneshot::channel();
+    let main = window.clone();
+    let owner = lease.clone();
+    let target = key.clone();
+    window
+        .run_on_main_thread(move || {
+            let ok =
+                owner.valid() && surface::show(&main, owner, target, detached, prefs, menu, tx);
+            let _ = send.send(ok);
+        })
+        .map_err(|_| Error::Unavailable)?;
+    if !recv.await.unwrap_or(false) {
+        return Err(Error::Unavailable);
+    }
+    let app = window.app_handle().clone();
+    let client = scope.clone();
+    let active = lease.clone();
+    let task = Subscription(tokio::spawn(async move {
+        let (control, mut commands) = tokio::sync::mpsc::channel::<String>(2);
+        let valid = active.clone();
+        let selection = key.clone();
+        let _controls = Subscription(tokio::spawn(async move {
+            while let Some(action) = rx.recv().await {
+                if !valid.valid() {
+                    break;
+                }
+                if matches!(action.as_str(), "original" | "retry") {
+                    let _ = control.try_send(action);
+                    continue;
+                }
+                let _ = events.send(Event::ViewerAction {
+                    selection: selection.clone(),
+                    action,
+                    detached,
+                });
+            }
+        }));
+        let mut ready = false;
+        let mut failed = None;
+        let mut fallback = preview;
+        let mut pending = None;
+        loop {
+            if !active.valid() {
+                break;
+            }
+            if let Some(step) = pending.take().or_else(|| plan.next()) {
+                if step == ViewerStep::Preview {
+                    fallback = false
+                }
+                let request = app
+                    .state::<Bridge>()
+                    .with_client(&client, |s| s.image(&key, step));
+                let Ok(request) = request else { break };
+                let Some(image) = request.await else { break };
+                let result = match image {
+                    Ok(image) => {
+                        let Ok(permit) = DECODE.acquire().await else {
+                            break;
+                        };
+                        if !active.valid() {
+                            break;
+                        }
+                        tokio::task::spawn_blocking(move || {
+                            let _permit = permit;
+                            surface::decode(image)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                        .ok_or("Unsupported or damaged image")
+                    }
+                    Err(ViewerError::TooLarge) => Err("Image exceeds the viewer limit"),
+                    Err(ViewerError::Source(_)) => Err("Image request failed"),
+                    Err(_) => Err("Incomplete image"),
+                };
+                if result.is_ok() {
+                    ready = true;
+                    if step != ViewerStep::Preview {
+                        failed = None;
+                    }
+                } else if step != ViewerStep::Preview {
+                    failed = Some(step)
+                }
+                let current = active.clone();
+                gtk::glib::idle_add_once(move || surface::update(&current, result));
+                continue;
+            }
+            if !ready && fallback {
+                pending = Some(ViewerStep::Preview);
+                continue;
+            }
+            if !ready && failed.is_none() {
+                let current = active.clone();
+                gtk::glib::idle_add_once(move || {
+                    surface::update(&current, Err("No preview available"))
+                });
+            }
+            let Some(action) = commands.recv().await else {
+                break;
+            };
+            if !active.valid() {
+                break;
+            }
+            match action.as_str() {
+                "original" => plan.request_original(),
+                "retry" => pending = failed.take().or(Some(ViewerStep::Preview)),
+                _ => {}
+            }
+        }
+    }));
+    bridge.with_client(&scope, |s| {
+        let owner = s
+            .native
+            .as_mut()
+            .filter(|o| o.lease.same(&lease))
+            .ok_or(Error::Stale)?;
+        owner.task = Some(task);
+        Ok(Reply::Done)
+    })
+}

@@ -6,6 +6,9 @@ pub(super) mod preferences;
 pub(super) mod rules;
 #[path = "tabs.rs"]
 mod tabs;
+#[cfg(target_os = "linux")]
+#[path = "viewer.rs"]
+pub(super) mod viewer;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -142,6 +145,8 @@ pub struct Session {
     active: u64,
     parked: HashMap<String, Tab>,
     snapshots: booru_storage::SessionState,
+    #[cfg(target_os = "linux")]
+    native: Option<viewer::Owner>,
     windows: super::windows::Windows,
     epoch: u64,
     preferences: preferences::Access,
@@ -189,6 +194,8 @@ impl Session {
             layout: Default::default(),
             parked: HashMap::new(),
             snapshots: booru_storage::SessionState::new(paths),
+            #[cfg(target_os = "linux")]
+            native: None,
             windows: Default::default(),
             tab: Tab {
                 ratings,
@@ -491,6 +498,8 @@ impl Session {
         Ok(())
     }
     fn release(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.end_view();
         self.revoke_bookmark_commit();
         self.windows.revoke();
         self.tab.focus = None;
@@ -556,6 +565,8 @@ impl Session {
         posts
     }
     fn resume(&mut self) -> Reply {
+        #[cfg(target_os = "linux")]
+        self.end_view();
         self.revoke_bookmark_commit();
         self.tab.selected.clear();
         let hidden_selection = self
@@ -951,6 +962,13 @@ impl Session {
 
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
+            #[cfg(target_os = "linux")]
+            Command::Viewer { .. } => Err(Error::AccessDenied),
+            #[cfg(target_os = "linux")]
+            Command::CloseViewer => {
+                self.end_view();
+                Ok(Reply::Done)
+            }
             Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
             | Command::BookmarkList { .. }

@@ -4,6 +4,8 @@ mod offline;
 mod open;
 mod preview;
 mod session;
+#[cfg(target_os = "linux")]
+pub(crate) use session::viewer::Lease;
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -343,6 +345,12 @@ async fn bridge_call(
     }
     let scope = format!("{client}:{context}");
     match command {
+        #[cfg(target_os = "linux")]
+        Command::Viewer {
+            selection,
+            detached,
+            menu,
+        } => session::viewer::open(window, scope, selection, detached, menu).await,
         cmd @ (Command::BookmarkImport { .. } | Command::BookmarkExport { .. }) => {
             state.with_client(&scope, |_| Ok(()))?;
             let (send, recv) = tokio::sync::oneshot::channel();

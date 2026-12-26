@@ -181,3 +181,441 @@ fn decode_static_and_reject_corruption() {
     assert_eq!(frame.stride, frame.width * if frame.alpha { 4 } else { 3 });
     assert_eq!(frame.pixels.len(), (frame.stride * frame.height) as usize);
 }
+#[test]
+fn pointer_zoom_is_anchored_and_pan_is_clamped() {
+    let mut z = Zoom::default();
+    z.layout((800., 500.), (1600., 1000.));
+    assert_eq!(z.scale, 0.5);
+    z.zoom(2., (300., 200.));
+    assert_eq!(z.origin(), (-300., -200.));
+    z.pan(900., -900.);
+    assert_eq!(z.origin(), (0., -500.));
+}
+
+use crate::bridge::Lease;
+use gtk::{
+    gdk,
+    gdk_pixbuf::{Colorspace, Pixbuf},
+    glib::Propagation,
+};
+use std::{cell::RefCell, rc::Rc};
+use tokio::sync::mpsc::Sender;
+type Point = (f64, f64);
+#[derive(Default, Copy, Clone, PartialEq)]
+enum Mode {
+    #[default]
+    Fit,
+    Width,
+    Manual,
+}
+#[derive(Default, Copy, Clone)]
+struct Zoom {
+    mode: Mode,
+    scale: f64,
+    window: Point,
+    image: Point,
+    offset: Point,
+}
+impl Zoom {
+    fn layout(&mut self, window: Point, image: Point) {
+        self.window = window;
+        self.image = image;
+        let width = window.0 / image.0;
+        self.scale = match self.mode {
+            Mode::Fit => width.min(window.1 / image.1),
+            Mode::Width => width,
+            Mode::Manual => self.scale,
+        };
+        self.pan(0., 0.);
+    }
+    fn origin(&self) -> Point {
+        (
+            (self.window.0 - self.image.0 * self.scale) / 2. + self.offset.0,
+            (self.window.1 - self.image.1 * self.scale) / 2. + self.offset.1,
+        )
+    }
+    fn pan(&mut self, x: f64, y: f64) {
+        let clamp = |offset: f64, extent: f64| {
+            let max = extent.max(0.) / 2.;
+            offset.clamp(-max, max)
+        };
+        self.offset = (
+            clamp(self.offset.0 + x, self.image.0 * self.scale - self.window.0),
+            clamp(self.offset.1 + y, self.image.1 * self.scale - self.window.1),
+        )
+    }
+    fn zoom(&mut self, factor: f64, at: Point) {
+        if self.scale == 0. {
+            return;
+        }
+        let next = (self.scale * factor).clamp(0.001, 128.);
+        let k = next / self.scale;
+        self.mode = Mode::Manual;
+        self.scale = next;
+        self.offset = (
+            (self.offset.0 + self.window.0 / 2. - at.0) * k + at.0 - self.window.0 / 2.,
+            (self.offset.1 + self.window.1 / 2. - at.1) * k + at.1 - self.window.1 / 2.,
+        );
+        self.pan(0., 0.);
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Item {
+    group: u8,
+    parent: String,
+    label: String,
+    action: String,
+    enabled: bool,
+}
+impl Item {
+    pub fn valid(&self) -> bool {
+        self.group < 4 && self.parent.len() < 64 && self.label.len() < 128 && self.action.len() < 64
+    }
+}
+struct Canvas {
+    zoom: Zoom,
+    frame: Option<Pixbuf>,
+    drag: Option<Point>,
+    pin: bool,
+    status: String,
+}
+struct Surface {
+    owner: Lease,
+    key: String,
+    area: gtk::DrawingArea,
+    hidden: Vec<gtk::Widget>,
+    window: Option<gtk::Window>,
+    canvas: Rc<RefCell<Canvas>>,
+    menu: gtk::Menu,
+}
+thread_local! {static ACTIVE:RefCell<Option<Surface>>=const{RefCell::new(None)};}
+impl Drop for Surface {
+    fn drop(&mut self) {
+        self.canvas.borrow_mut().frame = None;
+        self.menu.popdown();
+        self.area.hide();
+        if let Some(window) = &self.window {
+            window.close()
+        }
+        for child in &self.hidden {
+            child.show();
+            child.grab_focus();
+        }
+        if let Some(parent) = self
+            .area
+            .parent()
+            .and_then(|w| w.downcast::<gtk::Container>().ok())
+        {
+            parent.remove(&self.area)
+        }
+    }
+}
+pub fn close(owner: &Lease) {
+    ACTIVE.with_borrow_mut(|current| {
+        if current.as_ref().is_some_and(|s| s.owner.same(owner)) {
+            current.take();
+        }
+    });
+}
+pub fn update(owner: &Lease, result: Result<Frame, &'static str>) {
+    ACTIVE.with_borrow(|current| {
+        let Some(s) = current
+            .as_ref()
+            .filter(|s| owner.valid() && owner.same(&s.owner))
+        else {
+            return;
+        };
+        let mut c = s.canvas.borrow_mut();
+        match result {
+            Ok(f) => {
+                if let Some(old) = &c.frame {
+                    let ratio = old.width() as f64 / f.width as f64;
+                    if c.zoom.mode == Mode::Manual {
+                        c.zoom.scale *= ratio
+                    }
+                }
+                c.status.clear();
+                c.frame = Some(Pixbuf::from_mut_slice(
+                    f.pixels,
+                    Colorspace::Rgb,
+                    f.alpha,
+                    8,
+                    f.width,
+                    f.height,
+                    f.stride,
+                ));
+            }
+            Err(reason) => c.status = format!("{reason}    R · Retry    O · Original"),
+        }
+        s.area.queue_draw();
+    });
+}
+fn popup(items: Vec<Item>, tx: &Sender<String>) -> gtk::Menu {
+    let root = gtk::Menu::new();
+    let mut previous = 0;
+    let mut parents = std::collections::HashMap::new();
+    for row in items {
+        if row.group != previous {
+            root.append(&gtk::SeparatorMenuItem::new());
+            previous = row.group;
+        }
+        let menu = if row.parent.is_empty() {
+            &root
+        } else {
+            parents.entry(row.parent.clone()).or_insert_with(|| {
+                let item = gtk::MenuItem::with_label(&row.parent);
+                let menu = gtk::Menu::new();
+                item.set_submenu(Some(&menu));
+                root.append(&item);
+                menu
+            })
+        };
+        let item = gtk::MenuItem::with_label(&row.label);
+        item.set_sensitive(row.enabled);
+        let send = tx.clone();
+        item.connect_activate(move |_| {
+            let _ = send.try_send(row.action.clone());
+        });
+        menu.append(&item);
+    }
+    root.show_all();
+    root
+}
+
+pub fn show(
+    main: &tauri::WebviewWindow,
+    owner: Lease,
+    key: String,
+    detached: bool,
+    prefs: booru_storage::ViewerPreferences,
+    items: Vec<Item>,
+    tx: Sender<String>,
+) -> bool {
+    let (Ok(panel), Ok(host)) = (main.default_vbox(), main.gtk_window()) else {
+        return false;
+    };
+    let mut zoom = Zoom::default();
+    let mut pin = prefs.pin;
+    ACTIVE.with_borrow_mut(|current| {
+        if let Some(old) = current.take() {
+            let c = old.canvas.borrow();
+            pin = c.pin;
+            if pin || old.key == key {
+                zoom = c.zoom
+            }
+        }
+    });
+    let area = gtk::DrawingArea::new();
+    area.set_can_focus(true);
+    area.add_events(
+        gdk::EventMask::BUTTON_PRESS_MASK
+            | gdk::EventMask::BUTTON_RELEASE_MASK
+            | gdk::EventMask::POINTER_MOTION_MASK
+            | gdk::EventMask::SCROLL_MASK
+            | gdk::EventMask::SMOOTH_SCROLL_MASK,
+    );
+    let mut window = None;
+    let mut hidden = vec![];
+    let top: gtk::Window = if detached {
+        let win = gtk::Window::new(gtk::WindowType::Toplevel);
+        win.set_title("boorur");
+        win.set_default_size(1000, 700);
+        win.add(&area);
+        let send = tx.clone();
+        let valid = owner.clone();
+        win.connect_delete_event(move |_, _| {
+            if valid.valid() {
+                let _ = send.try_send("close".into());
+                Propagation::Stop
+            } else {
+                Propagation::Proceed
+            }
+        });
+        window = Some(win.clone());
+        win
+    } else {
+        for child in panel.children() {
+            if child.is_visible() {
+                child.hide();
+                hidden.push(child)
+            }
+        }
+        panel.pack_start(&area, true, true, 0);
+        host.upcast()
+    };
+    let canvas = Rc::new(RefCell::new(Canvas {
+        zoom,
+        pin,
+        frame: None,
+        drag: None,
+        status: "Loading…".into(),
+    }));
+    let model = canvas.clone();
+    let valid = owner.clone();
+    area.connect_draw(move |area, cr| {
+        cr.set_source_rgb(0.06, 0.06, 0.06);
+        let _ = cr.paint();
+        if !valid.valid() {
+            return Propagation::Stop;
+        }
+        let mut c = model.borrow_mut();
+        if let Some(frame) = c.frame.clone() {
+            c.zoom.layout(
+                (
+                    area.allocated_width() as f64,
+                    area.allocated_height() as f64,
+                ),
+                (frame.width() as f64, frame.height() as f64),
+            );
+            let (x, y) = c.zoom.origin();
+            let _ = cr.save();
+            cr.translate(x, y);
+            cr.scale(c.zoom.scale, c.zoom.scale);
+            cr.set_source_pixbuf(&frame, 0., 0.);
+            let _ = cr.paint();
+            let _ = cr.restore();
+        }
+        if !c.status.is_empty() {
+            cr.set_source_rgb(0.12, 0.12, 0.12);
+            cr.rectangle(0., 0., area.allocated_width() as f64, 36.);
+            let _ = cr.fill();
+            cr.set_source_rgb(0.98, 0.98, 0.98);
+            cr.set_font_size(15.);
+            cr.move_to(14., 23.);
+            let _ = cr.show_text(&c.status);
+        }
+        Propagation::Stop
+    });
+    let menu = popup(items, &tx);
+    let model = canvas.clone();
+    let context = menu.clone();
+    area.connect_button_press_event(move |area, e| {
+        area.grab_focus();
+        if e.button() == 3 {
+            context.popup_at_pointer(Some(e))
+        } else if e.button() == 1 {
+            model.borrow_mut().drag = Some(e.position())
+        }
+        Propagation::Stop
+    });
+    let model = canvas.clone();
+    area.connect_button_release_event(move |_, _| {
+        model.borrow_mut().drag = None;
+        Propagation::Stop
+    });
+    let model = canvas.clone();
+    area.connect_motion_notify_event(move |area, e| {
+        let mut c = model.borrow_mut();
+        if let Some((x, y)) = c.drag {
+            let p = e.position();
+            c.zoom.pan(p.0 - x, p.1 - y);
+            c.drag = Some(p);
+            area.queue_draw()
+        }
+        Propagation::Stop
+    });
+    let model = canvas.clone();
+    let send = tx.clone();
+    area.connect_scroll_event(move |area, e| {
+        let up = match e.direction() {
+            gdk::ScrollDirection::Up => true,
+            gdk::ScrollDirection::Down => false,
+            _ => {
+                let y = e.delta().1;
+                if y == 0. {
+                    return Propagation::Stop;
+                }
+                y < 0.
+            }
+        };
+        if e.state().contains(gdk::ModifierType::CONTROL_MASK) != prefs.swap {
+            let _ = send.try_send(if up { "previous" } else { "next" }.into());
+        } else {
+            model
+                .borrow_mut()
+                .zoom
+                .zoom(if up { 1.15 } else { 1. / 1.15 }, e.position());
+            area.queue_draw()
+        }
+        Propagation::Stop
+    });
+    let model = canvas.clone();
+    let weak = top.downgrade();
+    let context = menu.clone();
+    area.connect_key_press_event(move |area, e| {
+        use gdk::keys::constants as k;
+        let mut c = model.borrow_mut();
+        let action = match e.keyval() {
+            k::Escape => "close",
+            k::Left => "previous",
+            k::Right => "next",
+            k::o | k::O => "original",
+            k::r | k::R => "retry",
+            k::b | k::B => "bookmark",
+            k::s | k::S if e.state().contains(gdk::ModifierType::CONTROL_MASK) => "download",
+            k::f | k::F => {
+                c.zoom = Zoom::default();
+                ""
+            }
+            k::_1 => {
+                c.zoom.mode = Mode::Manual;
+                c.zoom.scale = 1. / area.scale_factor() as f64;
+                c.zoom.offset = (0., 0.);
+                ""
+            }
+            k::w | k::W => {
+                c.zoom.mode = Mode::Width;
+                c.zoom.offset = (0., 0.);
+                ""
+            }
+            k::p | k::P => {
+                c.pin = !c.pin;
+                ""
+            }
+            k::F11 => {
+                if let Some(top) = weak.upgrade() {
+                    if top
+                        .window()
+                        .is_some_and(|w| w.state().contains(gdk::WindowState::FULLSCREEN))
+                    {
+                        top.unfullscreen()
+                    } else {
+                        top.fullscreen()
+                    }
+                }
+                ""
+            }
+            k::Menu | k::F10 => {
+                context.popup_at_widget(
+                    area,
+                    gdk::Gravity::Center,
+                    gdk::Gravity::NorthWest,
+                    Some(e),
+                );
+                ""
+            }
+            _ => return Propagation::Proceed,
+        };
+        if !action.is_empty() {
+            let _ = tx.try_send(action.into());
+        }
+        area.queue_draw();
+        Propagation::Stop
+    });
+    area.show();
+    top.show();
+    area.grab_focus();
+    ACTIVE.with_borrow_mut(|current| {
+        *current = Some(Surface {
+            owner,
+            key,
+            area,
+            hidden,
+            window,
+            canvas,
+            menu,
+        })
+    });
+    true
+}

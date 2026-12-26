@@ -10,6 +10,14 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    #[cfg(target_os = "linux")]
+    Viewer {
+        selection: String,
+        detached: bool,
+        menu: Vec<crate::viewer_surface::Item>,
+    },
+    #[cfg(target_os = "linux")]
+    CloseViewer,
     BookmarkPrepare {
         selection: String,
     },
@@ -315,6 +323,12 @@ pub struct FolderChoice {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
+    #[cfg(target_os = "linux")]
+    ViewerAction {
+        selection: String,
+        action: String,
+        detached: bool,
+    },
     Filtered {
         context: String,
     },

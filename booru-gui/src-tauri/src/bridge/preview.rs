@@ -80,6 +80,15 @@ impl Registry {
         Some(self.focus_version)
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn cached(&self, key: &str, sample: bool) -> Option<Arc<[u8]>> {
+        if sample && self.focus.as_deref() != Some(key) {
+            return None;
+        }
+        self.entries
+            .get(if sample { SAMPLE } else { key })
+            .map(|e| e.bytes.clone())
+    }
     pub fn sample(&mut self, version: u64, bytes: Arc<[u8]>) -> Option<String> {
         if self.focus_version != version || self.focus.is_none() {
             return None;
