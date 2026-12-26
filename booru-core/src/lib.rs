@@ -60,3 +60,4 @@ pub use tab_state::{FeedImage, OrdinaryTab, Privacy, SavedFeed, TabPhase, TabVie
 
 mod viewer;
 pub use viewer::{ViewerError, ViewerImage, ViewerQuality, ViewerRequest, ViewerStep};
+pub mod playback;
