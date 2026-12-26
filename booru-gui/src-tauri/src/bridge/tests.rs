@@ -1499,9 +1499,12 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
     let key = page["posts"][0]["selection"].as_str().unwrap();
     let dir = tempfile::tempdir().unwrap();
     c.bridge
+        .finish_choice(&c.scope(), key, "1", None, true)
+        .unwrap();
+    c.bridge
         .with_client(&c.scope(), |s| {
             assert_eq!(s.begin_choice(key)?, "1");
-            s.finish_choice(key, "1", None, true)?;
+
             Ok(())
         })
         .unwrap();
@@ -1523,15 +1526,13 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
             .ends_with("sky/gelbooru/5510179.png")
     );
     aux(json!({"op":"edit_preferences","revision":"1","edit":{"kind":"download_scheme","quality":"sample","folders":[],"filename":"{site}-{id}"}})).unwrap();
+    assert!(matches!(
+        c.bridge
+            .finish_choice(&c.scope(), key, "1", Some(dir.path().into()), true),
+        Err(Error::Stale)
+    ));
     c.bridge
-        .with_client(&c.scope(), |s| {
-            assert!(matches!(
-                s.finish_choice(key, "1", Some(dir.path().into()), true),
-                Err(Error::Stale)
-            ));
-            s.finish_choice(key, "2", Some(dir.path().into()), true)?;
-            Ok(())
-        })
+        .finish_choice(&c.scope(), key, "2", Some(dir.path().into()), true)
         .unwrap();
     let prefs = c.call(json!({"op":"preferences"})).await.unwrap();
     assert_eq!(prefs["preferences"]["download_folder"], json!(dir.path()));
@@ -1545,12 +1546,7 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
         .unwrap();
     assert!(
         c.bridge
-            .with_client(&c.scope(), |s| s.finish_choice(
-                key,
-                "3",
-                Some(dir.path().into()),
-                true
-            ))
+            .finish_choice(&c.scope(), key, "3", Some(dir.path().into()), true)
             .is_err()
     );
 }
@@ -1589,5 +1585,33 @@ async fn open_targets_are_resolved_by_rust_and_reject_replacement() {
         c.bridge
             .with_client(&c.scope(), |s| s.public_page(key))
             .is_err()
+    );
+}
+
+#[test]
+fn offline_page_handler_never_launches_an_external_browser() {
+    assert!(matches!(
+        open::page("https://example.invalid/"),
+        Err(Error::Unavailable)
+    ));
+}
+
+#[tokio::test]
+async fn directory_writer_does_not_lock_queue_or_preference_reads() {
+    let c = Client::new();
+    let writer = c
+        .bridge
+        .with_client(&c.scope(), |s| Ok(s.directory_writer()))
+        .unwrap();
+    let _busy = writer.lock().unwrap();
+    assert!(
+        c.bridge
+            .with_client(&c.scope(), |s| s.execute(Command::Preferences))
+            .is_ok()
+    );
+    assert!(
+        c.bridge
+            .with_client(&c.scope(), |s| s.execute(Command::Jobs))
+            .is_ok()
     );
 }

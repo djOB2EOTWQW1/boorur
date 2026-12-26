@@ -140,7 +140,7 @@ pub struct Session {
     snapshots: booru_storage::SessionState,
     windows: super::windows::Windows,
     epoch: u64,
-    preferences: PreferenceStore,
+    preferences: preferences::Access,
     paths: AppPaths,
     history: preferences::HistoryState,
     preference_folders: HashMap<String, (String, PathBuf)>,
@@ -190,7 +190,7 @@ impl Session {
             },
             epoch: 0,
             account: 1,
-            preferences,
+            preferences: preferences::Access::new(preferences),
             paths: paths.clone(),
             history: Default::default(),
             preference_folders: Default::default(),
@@ -805,28 +805,8 @@ impl Session {
         Ok(self.preferences.snapshot().revision.to_string())
     }
 
-    pub fn finish_choice(
-        &mut self,
-        key: &str,
-        revision: &str,
-        path: Option<PathBuf>,
-        permanent: bool,
-    ) -> Result<Reply> {
-        if self.begin_choice(key)? != revision {
-            return Err(Error::Stale);
-        }
-        let Some(path) = path else {
-            return Ok(Reply::Done);
-        };
-        if path.to_str().is_none() {
-            return Err(Error::InvalidFolder);
-        }
-        if permanent {
-            self.persist_directory(revision, path)?;
-            self.enqueue(key, None)
-        } else {
-            self.enqueue(key, Some(path))
-        }
+    pub fn directory_writer(&self) -> Arc<Mutex<PreferenceStore>> {
+        self.preferences.writer.clone()
     }
 
     pub fn enqueue(&self, key: &str, choice: Option<PathBuf>) -> Result<Reply> {

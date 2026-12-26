@@ -29,6 +29,13 @@
       busy = false;
     }
   }
+  async function settings() {
+    try {
+      await api.openSettings();
+    } catch (e) {
+      error = describe(e);
+    }
+  }
   async function run() {
     if (!control || busy) return;
     busy = true;
@@ -83,6 +90,9 @@
     </button>{/if}
   {#if statusInfo.status === 'failed'}<div class="failed">
       {bridgeErrors[statusInfo.error.code]}
+      {#if !compact && statusInfo.error.code === 'directory_required'}<button onclick={settings}>
+          {t('settings.title')}
+        </button>{/if}
       <details>
         <summary>{t('details')}</summary>{labels.download} · {statusInfo.error.code} · {labels.attempt(
           job.attempt,

@@ -40,6 +40,49 @@ impl Bridge {
         let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
         guard.as_mut().ok_or(Error::Stale)?.aux(label, client, cmd)
     }
+    // A native dialog can outlive its tab or the owner's preference revision.
+    fn finish_choice(
+        &self,
+        scope: &str,
+        key: &str,
+        revision: &str,
+        path: Option<std::path::PathBuf>,
+        permanent: bool,
+    ) -> Result<Reply> {
+        let Some(path) = path else {
+            return Ok(Reply::Done);
+        };
+        if path.to_str().is_none() {
+            return Err(Error::InvalidFolder);
+        }
+        if !permanent {
+            return self.with_client(scope, |s| {
+                if s.begin_choice(key)? != revision {
+                    return Err(Error::Stale);
+                }
+                s.enqueue(key, Some(path))
+            });
+        }
+        let writer = self.with_client(scope, |s| {
+            if s.begin_choice(key)? != revision {
+                return Err(Error::Stale);
+            }
+            Ok(s.directory_writer())
+        })?;
+        let result = session::preferences::persist_directory(&writer, revision, path);
+        let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
+        let s = guard.as_mut().ok_or(Error::Stale)?;
+        if result.is_ok() {
+            s.broadcast_preferences()
+        }
+        let saved = result?;
+        s.check_client(scope)?;
+        if s.begin_choice(key)? != saved {
+            return Err(Error::Stale);
+        }
+        s.enqueue(key, None)
+    }
+
     fn shutdown(&self) {
         if let Some(session) = self.session.get() {
             let retired = session.lock().unwrap().take();
@@ -328,7 +371,7 @@ async fn bridge_call(
         }
         Command::OpenPost { selection } => {
             let url = state.with_client(&scope, |s| s.public_page(&selection))?;
-            tokio::task::spawn_blocking(move || open::launch(url.as_ref()))
+            tokio::task::spawn_blocking(move || open::page(&url))
                 .await
                 .map_err(|_| Error::OpenFailed)?
         }
@@ -340,9 +383,8 @@ async fn bridge_call(
             let choice = pick_folder(&window).await?;
             let app = window.app_handle().clone();
             tokio::task::spawn_blocking(move || {
-                app.state::<Bridge>().with_client(&scope, |s| {
-                    s.finish_choice(&selection, &revision, choice, permanent)
-                })
+                app.state::<Bridge>()
+                    .finish_choice(&scope, &selection, &revision, choice, permanent)
             })
             .await
             .map_err(|_| Error::Unavailable)?

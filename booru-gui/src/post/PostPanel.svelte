@@ -16,7 +16,7 @@
     display = $bindable(),
     hidden,
     jobs,
-    quality,
+    preferences,
     space,
     preferred = $bindable(),
     message,
@@ -29,7 +29,7 @@
     display: import('../bridge/types').DisplayOptions;
     hidden: boolean;
     jobs: Job[];
-    quality: import('../bridge/types').Quality;
+    preferences: import('../bridge/types').Preferences | undefined;
     space: number;
     preferred: number;
     message?: string;
@@ -139,7 +139,7 @@
             ></button>
           {/if}
         {/if}
-        <PostActions {quality} {api} {post} {jobs} />
+        <PostActions {preferences} {api} {post} {jobs} />
         {#if !display.info_collapsed}
           <div class="information">
             <details>

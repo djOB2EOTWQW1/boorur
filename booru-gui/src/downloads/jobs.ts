@@ -67,3 +67,7 @@ export async function submit(
     throw e;
   }
 }
+
+export function needsFolder(job: Job | undefined, system: boolean) {
+  return system && job?.state.status === 'failed' && job.state.error.code === 'directory_required';
+}

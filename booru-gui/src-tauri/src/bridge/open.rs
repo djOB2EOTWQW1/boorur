@@ -58,3 +58,13 @@ pub(super) fn launch(target: &OsStr) -> Result<Reply> {
     let _ = target;
     Err(Error::OpenFailed)
 }
+
+pub(super) fn page(url: &str) -> Result<Reply> {
+    #[cfg(any(test, feature = "bridge-offline"))]
+    {
+        let _ = url;
+        Err(Error::Unavailable)
+    }
+    #[cfg(not(any(test, feature = "bridge-offline")))]
+    launch(url.as_ref())
+}

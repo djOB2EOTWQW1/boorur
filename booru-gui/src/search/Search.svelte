@@ -72,10 +72,9 @@
     api: Client;
     start: { site: Site; fresh: boolean };
     listen: (handler: (event: ClientUpdate) => void) => () => void;
-    quality: import('../bridge/types').Quality;
-    downloadFolder: string | null | undefined;
+    preferences: import('../bridge/types').Preferences | undefined;
   }
-  let { jobs, api, start, listen, downloadFolder, quality }: Props = $props();
+  let { jobs, api, start, listen, preferences }: Props = $props();
 
   import TabBar from '../tabs/TabBar.svelte';
   import { Navigation, type Operation } from '../tabs/model';
@@ -600,7 +599,7 @@
       <Blacklist
         bind:this={blacklist}
         {jobs}
-        {quality}
+        {preferences}
         {api}
         {view}
         toggle={toggleRules}
@@ -677,7 +676,7 @@
     </section>
     {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
-        {quality}
+        {preferences}
         {tagClick}
         bind:display
         hidden={hiddenSelection}
@@ -694,7 +693,12 @@
   </div>
 </main>
 {#if downloads && api}
-  <Downloads {api} {jobs} {downloadFolder} back={() => showQueue(false)} />
+  <Downloads
+    {api}
+    {jobs}
+    downloadFolder={preferences?.download_folder}
+    back={() => showQueue(false)}
+  />
 {/if}
 <dialog
   bind:this={quit}

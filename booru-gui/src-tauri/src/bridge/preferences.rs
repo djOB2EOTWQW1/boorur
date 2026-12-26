@@ -208,7 +208,7 @@ impl Session {
         })
     }
 
-    pub(super) fn broadcast_preferences(&self) {
+    pub(in crate::bridge) fn broadcast_preferences(&self) {
         let snapshot = self.preferences.snapshot();
         if site_id(snapshot.preferences.default_site.as_str()).is_err() {
             return;
@@ -582,34 +582,66 @@ impl Session {
     }
 }
 
-impl Session {
-    pub(super) fn persist_directory(&mut self, revision: &str, path: PathBuf) -> Result<()> {
-        let before = self.preferences.snapshot();
-        if before.revision.to_string() != revision {
-            return Err(Error::Stale);
-        }
-        let d = &before.preferences.downloads;
-        let next = DownloadPreferences::new(
-            Some(path),
-            d.quality(),
-            d.folders().to_vec(),
-            d.filename().into(),
-        )?;
-        match self
-            .preferences
-            .apply(before.revision, |p| p.downloads = next)
-        {
-            Ok(_) => {
-                self.broadcast_preferences();
-                Ok(())
-            }
-            Err(PreferenceError::Conflict) => {
-                self.reload_preferences(&before)?;
-                Err(Error::Stale)
-            }
-            Err(_) => Err(Error::Unavailable),
+use booru_storage::PreferenceStore;
+use std::sync::{Arc, Mutex};
+
+// Reads use the last published value even during a slow native directory edit.
+// Session commands never wait for the background writer while holding the bridge lock.
+pub(super) struct Access {
+    pub(super) writer: Arc<Mutex<PreferenceStore>>,
+    published: tokio::sync::watch::Receiver<PreferenceSnapshot>,
+}
+impl Access {
+    pub(super) fn new(store: PreferenceStore) -> Self {
+        Self {
+            published: store.subscribe(),
+            writer: Arc::new(Mutex::new(store)),
         }
     }
+    pub(super) fn snapshot(&self) -> PreferenceSnapshot {
+        self.published.borrow().clone()
+    }
+    pub(super) fn apply(
+        &self,
+        revision: u64,
+        edit: impl FnOnce(&mut GuiPreferences),
+    ) -> std::result::Result<PreferenceSnapshot, PreferenceError> {
+        self.writer
+            .try_lock()
+            .map_err(|_| PreferenceError::Conflict)?
+            .apply(revision, edit)
+    }
+    fn refresh(&self) -> std::result::Result<PreferenceSnapshot, PreferenceError> {
+        self.writer
+            .try_lock()
+            .map_err(|_| PreferenceError::Conflict)?
+            .refresh()
+    }
+}
+pub(in crate::bridge) fn persist_directory(
+    writer: &Mutex<PreferenceStore>,
+    revision: &str,
+    path: PathBuf,
+) -> Result<String> {
+    let mut store = writer.lock().map_err(|_| Error::Unavailable)?;
+    let before = store.snapshot();
+    if before.revision.to_string() != revision {
+        return Err(Error::Stale);
+    }
+    let d = &before.preferences.downloads;
+    let next = DownloadPreferences::new(
+        Some(path),
+        d.quality(),
+        d.folders().to_vec(),
+        d.filename().into(),
+    )?;
+    match store.apply(before.revision, |p| p.downloads = next) {
+        Ok(saved) => Ok(saved.revision.to_string()),
+        Err(PreferenceError::Conflict) => Err(Error::Stale),
+        Err(_) => Err(Error::Unavailable),
+    }
+}
+impl Session {
     pub(super) fn template_preview(&self, folders: Vec<String>, filename: String) -> Result<Reply> {
         use booru_core::{DownloadQuality, Post, PostId, Rating, Tag};
         let snapshot = self.preferences.snapshot();

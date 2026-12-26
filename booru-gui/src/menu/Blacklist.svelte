@@ -1,8 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { Client } from '../bridge/client';
-  import { active, forPost, rendition, submit } from '../downloads/jobs';
-  import type { Job, Quality, RuleRow } from '../bridge/types';
+  import { active, forPost, needsFolder, rendition, submit } from '../downloads/jobs';
+  import type { Job, Preferences, RuleRow } from '../bridge/types';
   import { t } from '../text/catalog';
   import { sites, describe } from '../text/search';
   import type { Snapshot } from '../search/feed';
@@ -11,11 +11,11 @@
     view,
     report,
     jobs,
-    quality,
+    preferences,
     toggle,
   }: {
     jobs: Job[];
-    quality: Quality;
+    preferences: Preferences | undefined;
     api: Client;
     view: Snapshot;
     report: (message: string) => void;
@@ -28,18 +28,19 @@
   const job = $derived(post && forPost(jobs, post.post));
   const unavailable = $derived(
     !post ||
-      !rendition(post, quality) ||
+      !rendition(post, preferences?.download_quality ?? 'original') ||
       !!(job && (active(job) || (job.saved_file && job.state.status !== 'succeeded'))),
   );
   async function run(action: 'post.download' | 'post.saveAs' | 'post.openPage') {
     if (!post) return;
+    const choose = needsFolder(job, !!preferences?.system_folder);
     const key = post.selection;
     close();
     origin?.focus();
     report('');
     try {
       if (action === 'post.openPage') await api.openPost(key);
-      else await submit(api, key, action === 'post.saveAs' ? 'once' : 'normal');
+      else await submit(api, key, action === 'post.saveAs' ? 'once' : choose ? 'choose' : 'normal');
     } catch (e) {
       if (view.posts.some((p) => p.selection === key)) report(describe(e));
     }
@@ -136,7 +137,11 @@
     <div bind:this={choices} class="choices" style:left={popup.x + 'px'} style:top={popup.y + 'px'}>
       {#if popup.key}
         <button disabled={unavailable} onclick={() => run('post.download')}>
-          {t('downloads.download')}
+          {t(
+            needsFolder(job, !!preferences?.system_folder)
+              ? 'downloads.choose'
+              : 'downloads.download',
+          )}
         </button>
         <button disabled={unavailable} onclick={() => run('post.saveAs')}>
           {t('downloads.saveAs')}

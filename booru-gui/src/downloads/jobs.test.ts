@@ -62,3 +62,14 @@ it('requests a permanent destination only for a missing directory and respects n
   expect(await submit(api, 'selection', 'once')).toBeNull();
   expect(choices).toEqual([true, false]);
 });
+
+import { needsFolder } from './jobs';
+it('offers a new destination for a failed system root until the user picks a permanent one', () => {
+  const failed: Job = {
+    ...running,
+    state: { status: 'failed', error: { code: 'directory_required' } },
+  };
+  expect(needsFolder(failed, true)).toBe(true);
+  expect(needsFolder(failed, false)).toBe(false);
+  expect(needsFolder(running, true)).toBe(false);
+});

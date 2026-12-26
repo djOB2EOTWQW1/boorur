@@ -1,22 +1,21 @@
 <script lang="ts">
   import type { Client } from '../bridge/client';
-  import type { SearchPost, Job, Quality } from '../bridge/types';
+  import type { SearchPost, Job, Preferences } from '../bridge/types';
   import { labels } from '../text/downloads';
   import { t } from '../text/catalog';
   import { describe } from '../text/search';
-  import { active, forPost, rendition, submit } from '../downloads/jobs';
+  import { active, forPost, needsFolder, rendition, submit } from '../downloads/jobs';
   import JobStatus from '../downloads/JobStatus.svelte';
   let {
     api,
     post,
     jobs,
-    quality,
-  }: { api: Client; post: SearchPost; jobs: Job[]; quality: Quality } = $props();
+    preferences,
+  }: { api: Client; post: SearchPost; jobs: Job[]; preferences: Preferences | undefined } =
+    $props();
   const job = $derived(forPost(jobs, post.post));
-  const actual = $derived(rendition(post, quality));
-  const needsFolder = $derived(
-    job?.state.status === 'failed' && job.state.error.code === 'directory_required',
-  );
+  const actual = $derived(rendition(post, preferences?.download_quality ?? 'original'));
+  const choose = $derived(needsFolder(job, !!preferences?.system_folder));
   const canStart = $derived(
     !job || (!active(job) && (!job.saved_file || job.state.status === 'succeeded')),
   );
@@ -26,7 +25,7 @@
   let preview = $state('');
   $effect(() => {
     const key = post.selection;
-    quality;
+    preferences?.revision;
     let current = true;
     preview = '';
     if (actual)
@@ -45,9 +44,8 @@
     busy = true;
     error = '';
     try {
-      submitted = (
-        await submit(api, post.selection, once ? 'once' : needsFolder ? 'choose' : 'normal')
-      )?.job_id;
+      submitted = (await submit(api, post.selection, once ? 'once' : choose ? 'choose' : 'normal'))
+        ?.job_id;
     } catch (e) {
       error = describe(e);
     } finally {
@@ -68,7 +66,7 @@
             disabled={busy || (!!submitted && !jobs.some((j) => j.job_id === submitted))}
             onclick={() => add(false)}
           >
-            {needsFolder ? t('downloads.choose') : job ? labels.again : labels.download} · {t(
+            {choose ? t('downloads.choose') : job ? labels.again : labels.download} · {t(
               actual === 'original' ? 'downloads.original' : 'downloads.sample',
             )}
           </button>

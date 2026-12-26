@@ -112,14 +112,7 @@
     preview={(draft) => (preview = draft)}
   />
 {:else if startup?.screen === 'search' && api}
-  <Search
-    jobs={queue?.jobs ?? []}
-    {api}
-    start={startup}
-    {listen}
-    quality={snapshot?.download_quality ?? 'original'}
-    downloadFolder={snapshot?.download_folder}
-  />
+  <Search jobs={queue?.jobs ?? []} {api} start={startup} {listen} preferences={snapshot} />
 {:else}
   <main>
     {#if error}<p role="alert">{error}</p>
