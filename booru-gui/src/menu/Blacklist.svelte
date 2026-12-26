@@ -8,7 +8,7 @@
   import { imageMenu } from './image';
   import { ViewerRevision, neighbor } from '../viewer/navigation';
   import type { SearchPost } from '../bridge/types';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Client } from '../bridge/client';
   import { active, forPost, needsFolder, rendition, submit } from '../downloads/jobs';
   import type { Job, Preferences, RuleRow } from '../bridge/types';
@@ -245,7 +245,7 @@
   const generation = $derived(view.generation);
   $effect(() => {
     generation;
-    stop();
+    untrack(stop);
     close();
   });
 </script>

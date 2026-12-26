@@ -71,12 +71,16 @@ impl Transport {
                 model: Playback::default(),
             };
             run.model.apply(Event::Open(1, Context::Viewer));
+            #[cfg(feature = "bridge-offline")]
+            eprintln!("BRIDGE_TEST worker start");
             let result = match input {
                 Input::Animation(b) => run.animate(&b),
                 Input::Movie(f) if external => run.external(f, private, p),
                 Input::Movie(f) => run.movie(f, p),
             };
             run.model.apply(Event::Revoke);
+            #[cfg(feature = "bridge-offline")]
+            eprintln!("BRIDGE_TEST worker stop {:?}", result);
             let _ = run.send.send(match result {
                 Ok(()) => Update::Finished,
                 Err(e) => Update::Error(e),

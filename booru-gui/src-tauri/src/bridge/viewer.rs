@@ -203,6 +203,12 @@ pub(in crate::bridge) async fn open(
     original: bool,
     bounds: Option<Bounds>,
 ) -> Result<Reply> {
+    #[cfg(feature = "bridge-offline")]
+    eprintln!(
+        "BRIDGE_TEST open inline={} detached={}",
+        bounds.is_some(),
+        detached
+    );
     if !menu.valid() {
         return Err(Error::InvalidArguments);
     }
