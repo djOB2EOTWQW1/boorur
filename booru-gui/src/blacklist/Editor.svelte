@@ -92,6 +92,7 @@
       query = '';
       list = true;
       await tick();
+      if (request.id === 'new') start(area);
       if (row) document.getElementById('rule-' + row.id)?.focus();
     }
   }

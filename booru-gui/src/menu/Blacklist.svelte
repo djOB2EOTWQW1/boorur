@@ -1,4 +1,8 @@
 <script lang="ts">
+  import ImageMenu from './ImageMenu.svelte';
+  import { imageMenu } from './image';
+  import { neighbor } from '../viewer/navigation';
+  import type { SearchPost } from '../bridge/types';
   import { tick } from 'svelte';
   import type { Client } from '../bridge/client';
   import { active, forPost, needsFolder, rendition, submit } from '../downloads/jobs';
@@ -15,6 +19,8 @@
     toggle,
     bookmark,
     rules,
+    preview,
+    search,
   }: {
     jobs: Job[];
     preferences: Preferences | undefined;
@@ -23,44 +29,146 @@
     report: (message: string) => void;
     bookmark: (post: import('../bridge/types').SearchPost, create?: boolean) => void;
     rules: () => void;
+    preview: (index: number) => void;
+    search: (name: string) => void;
     toggle: () => void;
   } = $props();
-  let submenu = $state(false);
-  function add(create = false) {
-    const item = post;
-    close();
-    origin?.focus();
-    if (item) bookmark(item, create);
-  }
   let root: HTMLDivElement;
   let popup = $state<{ key: string; x: number; y: number }>();
   let choices = $state<HTMLDivElement>();
   const post = $derived(view.posts.find((p) => p.selection === popup?.key));
-  const job = $derived(post && forPost(jobs, post.post));
-  const unavailable = $derived(
-    !post ||
-      !rendition(post, preferences?.download_quality ?? 'original') ||
-      !!(job && (active(job) || (job.saved_file && job.state.status !== 'succeeded'))),
-  );
-  async function run(action: 'post.download' | 'post.saveAs' | 'post.openPage') {
-    if (!post) return;
-    const choose = needsFolder(job, !!preferences?.system_folder);
-    const key = post.selection;
+  let info: HTMLDialogElement;
+  let detail = $state.raw<SearchPost>();
+  let terms = $state<string[]>([]);
+  let viewerKey = '';
+  let returned: HTMLElement | null = null;
+  let separate = false;
+  export function stop() {
+    if (!viewerKey) return;
+    viewerKey = '';
+    void api.closeViewer().catch(() => {});
+  }
+  function items(item: SearchPost) {
+    const job = forPost(jobs, item.post);
+    return imageMenu(
+      item,
+      !rendition(item, preferences?.download_quality ?? 'original') ||
+        !!(job && (active(job) || (job.saved_file && job.state.status !== 'succeeded'))),
+    );
+  }
+  export async function open(key: string, detached = false, original = false) {
+    const item = view.posts.find((p) => p.selection === key);
+    if (!item) return;
+    if (!viewerKey) returned = document.activeElement as HTMLElement;
+    viewerKey = key;
+    separate = detached;
+    try {
+      await api.viewer(key, detached, items(item), original);
+    } catch (e) {
+      if (viewerKey === key) {
+        viewerKey = '';
+        report(describe(e));
+      }
+    }
+  }
+  export async function native(key: string, action: string, detached: boolean) {
+    if (key !== viewerKey || detached !== separate) return;
+    const item = view.posts.find((p) => p.selection === key);
+    if (!item) return;
+    if (action === 'previous' || action === 'next') {
+      const next = neighbor(view.posts, key, action === 'next' ? 1 : -1);
+      if (next) await open(next.selection, detached);
+      return;
+    }
+    if (action === 'window' || action === 'viewer') {
+      if ((action === 'window') !== detached) await open(key, !detached);
+      return;
+    }
+    if (!['page', 'tags', 'image', 'id'].includes(action)) {
+      viewerKey = '';
+      await api.closeViewer();
+      returned?.focus({ preventScroll: true });
+    }
+    if (action !== 'close') await act(item, action);
+  }
+  async function act(item: SearchPost, action: string) {
+    const key = item.selection;
+    if (!view.posts.some((p) => p.selection === key)) return;
     close();
-    origin?.focus();
+    origin?.focus({ preventScroll: true });
     report('');
     try {
-      if (action === 'post.openPage') await api.openPost(key);
-      else await submit(api, key, action === 'post.saveAs' ? 'once' : choose ? 'choose' : 'normal');
+      switch (action) {
+        case 'viewer':
+        case 'window':
+          return await open(key, action === 'window');
+        case 'preview':
+          return preview(view.posts.findIndex((p) => p.selection === key));
+        case 'bookmark':
+        case 'folder':
+          return bookmark(item, action === 'folder');
+        case 'rules':
+          return rules();
+        case 'download':
+        case 'save': {
+          const job = forPost(jobs, item.post);
+          if (!rendition(item, preferences?.download_quality ?? 'original') || (job && active(job)))
+            return;
+          await submit(
+            api,
+            key,
+            action === 'save'
+              ? 'once'
+              : needsFolder(job, !!preferences?.system_folder)
+                ? 'choose'
+                : 'normal',
+          );
+          break;
+        }
+        case 'browser':
+          await api.openPost(key);
+          break;
+        case 'page':
+        case 'image':
+        case 'tags':
+        case 'id':
+          await api.copyPost(key, action);
+          break;
+        case 'addRule':
+        case 'editRules':
+          await api.locateRule(key, action === 'addRule' ? 'new' : 'editor');
+          break;
+        case 'why':
+          popup = { key, x: 0, y: 0 };
+          await explain(key);
+          break;
+        case 'artist':
+        case 'character':
+        case 'copyright':
+        case 'information':
+          terms =
+            action === 'information'
+              ? []
+              : [...new Set(item.tags.filter((t) => t.category === action).map((t) => t.name))];
+          if (terms.length === 1) return search(terms[0]!);
+          detail = item;
+          await tick();
+          if (detail) info.showModal();
+          break;
+      }
     } catch (e) {
       if (view.posts.some((p) => p.selection === key)) report(describe(e));
     }
+  }
+  export function download(item: SearchPost) {
+    void act(item, 'download');
   }
   let dialog: HTMLDialogElement;
   let reasons = $state.raw<RuleRow[]>([]);
   let origin: HTMLElement | null = null;
   export function close() {
-    submenu = false;
+    detail = undefined;
+    info?.close();
     popup = undefined;
     reasons = [];
     dialog?.close();
@@ -110,6 +218,7 @@
   }
   $effect(() => {
     view.generation;
+    stop();
     close();
   });
 </script>
@@ -148,39 +257,7 @@
   {#if popup}
     <div bind:this={choices} class="choices" style:left={popup.x + 'px'} style:top={popup.y + 'px'}>
       {#if popup.key}
-        <button disabled={unavailable} onclick={() => run('post.download')}>
-          {t(
-            needsFolder(job, !!preferences?.system_folder)
-              ? 'downloads.choose'
-              : 'downloads.download',
-          )}
-        </button>
-        <button disabled={unavailable} onclick={() => run('post.saveAs')}>
-          {t('downloads.saveAs')}
-        </button>
-        <button
-          aria-expanded={submenu}
-          onclick={async () => {
-            submenu = !submenu;
-            await tick();
-            if (choices && popup)
-              popup.y = Math.max(0, Math.min(popup.y, innerHeight - choices.offsetHeight - 12));
-          }}
-        >
-          {t('bmAdd')} ›
-        </button>
-        {#if submenu}<button onclick={() => add()}>{t('bmChoose')} <kbd>B</kbd></button>
-          <button onclick={() => add(true)}>{t('bmNew')}…</button>
-          <button
-            onclick={() => {
-              close();
-              rules();
-            }}
-          >
-            {t('bmRules')}
-          </button>{/if}
-        {#if post?.returned}<button onclick={() => explain(popup!.key)}>{t('ruleWhy')}</button>{/if}
-        <button onclick={() => run('post.openPage')}>{t('downloads.browser')}</button>
+        {#if post}<ImageMenu items={items(post)} run={(action) => post && act(post, action)} />{/if}
       {:else}
         <button
           disabled={!view.token || (!view.hidden && !view.shown)}
@@ -194,6 +271,38 @@
       {/if}
     </div>
   {/if}
+  <dialog bind:this={info} aria-label={t('postInformation')}>
+    {#if detail}
+      <strong>{terms.length ? t('imageSearch') : t('postInformation')}</strong>
+      {#if terms.length}
+        {#each terms as term}<button
+            onclick={() => {
+              close();
+              search(term);
+            }}
+          >
+            {term}
+          </button>{/each}
+      {:else}
+        <p>{sites[detail.post.site]} · #{detail.post.number} · {detail.rating}</p>
+        {#if detail.media?.width && detail.media.height}<p>
+            {detail.media.width} × {detail.media.height}
+            {detail.media.format ?? ''}
+          </p>{/if}
+        <p style="overflow-wrap:anywhere">{detail.tags.map((t) => t.name).join(' ')}</p>
+        {#if detail.has_original}<button
+            onclick={() => {
+              const key = detail!.selection;
+              close();
+              void open(key, false, true);
+            }}
+          >
+            {t('loadOriginal')} <kbd>O</kbd>
+          </button>{/if}
+      {/if}
+      <button onclick={close}>{t('ruleClose')}</button>
+    {/if}
+  </dialog>
   <dialog bind:this={dialog} aria-label={t('ruleWhy')} onclose={close}>
     <strong>{t('ruleWhy')}</strong>
     {#each reasons as rule}

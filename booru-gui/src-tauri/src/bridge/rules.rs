@@ -238,7 +238,9 @@ impl Session {
             .collect())
     }
     pub(in crate::bridge) fn locate(&mut self, selection: &str, key: String) -> Result<()> {
-        if !self.reasons(selection)?.iter().any(|r| r.id == key) {
+        if matches!(key.as_str(), "new" | "editor") {
+            self.downloadable(selection)?;
+        } else if !self.reasons(selection)?.iter().any(|r| r.id == key) {
             return Err(Error::Stale);
         }
         self.locate_rule = Some(key);

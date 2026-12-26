@@ -31,6 +31,7 @@
     focus,
     hiddenSelection,
     choose,
+    openViewer,
     why,
     paused,
     initialPosition,
@@ -44,6 +45,7 @@
     empty: string;
     focus?: string;
     hiddenSelection: boolean;
+    openViewer: (key: string) => void;
     why: (e: MouseEvent, key: string) => void;
     choose: (index: number) => void;
     paused: boolean;
@@ -267,12 +269,15 @@
             e.preventDefault();
             why(e, post.selection);
           }}
+          onkeydown={(e) => {
+            if (resolveKey(e, false, 'feed') === 'feed.view') {
+              e.preventDefault();
+              openViewer(post.selection);
+            }
+          }}
           onclick={(event) => {
             const action = resolvePointer(event, 'feed');
-            if (action === 'feed.view')
-              event.currentTarget.dispatchEvent(
-                new CustomEvent('boorur-view', { bubbles: true, detail: post.selection }),
-              );
+            if (action === 'feed.view') openViewer(post.selection);
             if (event.detail === 0 || action === 'feed.select') choose(item.index);
           }}
         >

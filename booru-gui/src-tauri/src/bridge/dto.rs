@@ -17,6 +17,8 @@ pub enum Command {
     #[cfg(target_os = "linux")]
     Viewer {
         selection: String,
+        #[serde(default)]
+        original: bool,
         detached: bool,
         menu: Vec<crate::viewer_surface::Item>,
     },

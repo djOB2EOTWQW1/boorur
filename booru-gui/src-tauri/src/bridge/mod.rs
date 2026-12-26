@@ -349,9 +349,10 @@ async fn bridge_call(
         #[cfg(target_os = "linux")]
         Command::Viewer {
             selection,
+            original,
             detached,
             menu,
-        } => session::viewer::open(window, scope, selection, detached, menu).await,
+        } => session::viewer::open(window, scope, selection, detached, menu, original).await,
         cmd @ (Command::BookmarkImport { .. } | Command::BookmarkExport { .. }) => {
             state.with_client(&scope, |_| Ok(()))?;
             let (send, recv) = tokio::sync::oneshot::channel();

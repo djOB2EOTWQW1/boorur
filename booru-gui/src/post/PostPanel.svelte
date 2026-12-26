@@ -23,6 +23,8 @@
     sample,
     close,
     tagClick,
+    openViewer,
+    context,
     bookmark,
   }: {
     api: Client;
@@ -36,6 +38,8 @@
     message?: string;
     sample?: string | null;
     close: () => void;
+    openViewer: (key: string) => void;
+    context: (e: MouseEvent, key: string) => void;
     bookmark: (post: SearchPost) => void;
     tagClick: (tag: string, e: MouseEvent) => void;
   } = $props();
@@ -112,7 +116,7 @@
       <div class="content" bind:clientHeight={height}>
         {#if !display.image_collapsed}
           <div class="picture" class:expanded={display.info_collapsed} style:height={art + 'px'}>
-            <PostImage {api} {post} {sample} {message} />
+            <PostImage {context} {openViewer} {api} {post} {sample} {message} />
           </div>
           {#if !display.info_collapsed}
             <button

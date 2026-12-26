@@ -324,7 +324,12 @@ type Operations = {
   unload: [{ tab: string }, null];
   drop_tab: [{ tab: string }, { truncated: boolean }];
   viewer: [
-    { selection: string; detached: boolean; menu: import('../menu/image').MenuItem[] },
+    {
+      selection: string;
+      detached: boolean;
+      original: boolean;
+      menu: import('../menu/image').MenuItem[];
+    },
     null,
   ];
   close_viewer: [{}, null];

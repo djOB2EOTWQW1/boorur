@@ -461,6 +461,15 @@ pub fn show(
         }
         let mut c = model.borrow_mut();
         if let Some(frame) = c.frame.clone() {
+            #[cfg(feature = "bridge-offline")]
+            if std::env::var_os("BOORU_SETTINGS_REPORT").is_some() {
+                eprintln!(
+                    "BRIDGE_TEST native FRAME {} {} {}",
+                    detached,
+                    frame.width(),
+                    frame.height()
+                );
+            }
             c.zoom.layout(
                 (
                     area.allocated_width() as f64,

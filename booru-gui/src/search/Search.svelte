@@ -23,6 +23,7 @@
     void tick().then(() => back?.isConnected && back.focus());
   }
   function toggleLibrary(showRules = false) {
+    blacklist?.stop();
     menu = false;
     popup = undefined;
     blacklist?.close();
@@ -365,6 +366,32 @@
   function keydown(event: KeyboardEvent) {
     alt.keydown(event);
     if (quit?.open || adding || document.querySelector('dialog[open]')) return;
+    if (
+      !library &&
+      !downloads &&
+      !menu &&
+      !popup &&
+      selected &&
+      !document.querySelector('.image-menu')
+    ) {
+      const action = resolveKey(event, isEditing(event.target), 'feed');
+      if (action === 'post.download') {
+        event.preventDefault();
+        blacklist.download(selected);
+        return;
+      }
+      if (
+        action === 'feed.view' &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('button,input,select,textarea,[role=separator]')
+        )
+      ) {
+        event.preventDefault();
+        void blacklist.open(selected.selection);
+        return;
+      }
+    }
     if (library && !downloads) {
       if (event.key === 'Escape' && !isEditing(event.target) && !event.defaultPrevented)
         toggleLibrary();
@@ -537,6 +564,12 @@
     site = start.site;
     const unlisten = listen((event) => {
       if (disposed) return;
+      if (event.kind === 'viewer_action') {
+        void blacklist
+          .native(event.selection, event.action, event.detached)
+          .catch((e) => (settingsIssue = describe(e)));
+        return;
+      }
       if (adding && (event.kind === 'filtered' || event.kind === 'reset')) dismissAdd();
       if (event.kind === 'filtered') {
         void refreshRules();
@@ -660,6 +693,8 @@
       {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
       <Blacklist
         bind:this={blacklist}
+        preview={choose}
+        search={(name) => command('new', currentTab, [name])}
         {bookmark}
         rules={() => toggleLibrary(true)}
         {jobs}
@@ -748,6 +783,7 @@
         {#key view.generation}
           <Gallery
             bind:this={gallery}
+            openViewer={(key) => blacklist.open(key)}
             why={(e, key) => blacklist.context(e, key)}
             initialPosition={position}
             {preferred}
@@ -769,6 +805,8 @@
     </section>
     {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
+        openViewer={(key) => blacklist.open(key)}
+        context={(e, key) => blacklist.context(e, key)}
         {preferences}
         {bookmark}
         {tagClick}

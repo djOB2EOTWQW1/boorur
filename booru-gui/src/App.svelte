@@ -33,6 +33,7 @@
 </script>
 
 <svelte:window
+  oncontextmenu={(e) => e.preventDefault()}
   onkeydown={(event) => {
     if (role === 'main' && resolveKey(event, isEditing(event.target)) === fullscreen.id) {
       event.preventDefault();

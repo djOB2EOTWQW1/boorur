@@ -97,6 +97,7 @@ pub(in crate::bridge) async fn open(
     key: String,
     detached: bool,
     menu: Vec<Item>,
+    original: bool,
 ) -> Result<Reply> {
     if menu.len() > 48 || menu.iter().any(|i| !i.valid()) {
         return Err(Error::InvalidArguments);
@@ -105,7 +106,14 @@ pub(in crate::bridge) async fn open(
     let (lease, prefs, events, mut plan, preview) = bridge.with_client(&scope, |s| {
         let prefs = s.preferences.snapshot().preferences.viewer;
         let post = s.downloadable(&key)?.post();
-        let plan = ViewerRequest::new(post, prefs.quality.into());
+        let plan = ViewerRequest::new(
+            post,
+            if original {
+                booru_core::ViewerQuality::Original
+            } else {
+                prefs.quality.into()
+            },
+        );
         let preview = ViewerStep::Preview.url(post).is_some();
         let events = s.events.clone().ok_or(Error::Stale)?;
         Ok((s.start_view(&key)?, prefs, events, plan, preview))

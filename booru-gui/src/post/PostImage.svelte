@@ -13,8 +13,17 @@
     api,
     post,
     message,
+    openViewer,
+    context,
     sample,
-  }: { api: Client; post: SearchPost; message?: string; sample?: string | null } = $props();
+  }: {
+    openViewer: (key: string) => void;
+    context: (e: MouseEvent, key: string) => void;
+    api: Client;
+    post: SearchPost;
+    message?: string;
+    sample?: string | null;
+  } = $props();
   let decoded = $state<string>();
   let failed = $state<string>();
   const loaded = $derived(!!sample && sample === decoded);
@@ -22,7 +31,24 @@
   const fallback = $derived(sample === null || (!!sample && sample === failed));
 </script>
 
-<div class="art">
+<div
+  class="art"
+  role="button"
+  tabindex="0"
+  ondblclick={(e) => {
+    if (e.button === 0) openViewer(post.selection);
+  }}
+  onkeydown={(e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      openViewer(post.selection);
+    }
+  }}
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    context(e, post.selection);
+  }}
+>
   {#if !loaded && !fallback}
     <div class="loading" role="status">
       <progress aria-label={text.loading}></progress>
