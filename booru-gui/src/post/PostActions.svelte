@@ -11,8 +11,14 @@
     post,
     jobs,
     preferences,
-  }: { api: Client; post: SearchPost; jobs: Job[]; preferences: Preferences | undefined } =
-    $props();
+    bookmark,
+  }: {
+    bookmark: (post: SearchPost) => void;
+    api: Client;
+    post: SearchPost;
+    jobs: Job[];
+    preferences: Preferences | undefined;
+  } = $props();
   const job = $derived(forPost(jobs, post.post));
   const actual = $derived(rendition(post, preferences?.download_quality ?? 'original'));
   const choose = $derived(needsFolder(job, !!preferences?.system_folder));
@@ -75,6 +81,7 @@
       </div>
     {:else}<small>{t('downloads.noSource')}</small>{/if}
   {/if}
+  <button onclick={() => bookmark(post)}>{t('bmAdd')}</button>
   {#if error}<span role="alert">{error}</span>{/if}
 </div>
 

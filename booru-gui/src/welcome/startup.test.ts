@@ -16,7 +16,10 @@ describe('startup', () => {
       site: 'yande.re',
       fresh: true,
     });
-    for (const startup of ['empty', 'restore_session', 'bookmarks'] as const) {
+    expect(
+      decideStartup({ ...snapshot, welcome_completed: true, startup: 'bookmarks' }),
+    ).toMatchObject({ screen: 'search', library: true, fresh: false });
+    for (const startup of ['empty', 'restore_session'] as const) {
       expect(decideStartup({ ...snapshot, startup, welcome_completed: true })).toEqual({
         screen: 'search',
         site: 'yande.re',

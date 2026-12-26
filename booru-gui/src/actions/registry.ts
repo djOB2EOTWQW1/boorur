@@ -52,6 +52,7 @@ export const actions = [
   action('tags.favorite', 'favoriteTags', 'tags', ['RightClick']),
   action('tags.include', 'includeTag', 'tags', ['Click']),
   action('tags.exclude', 'excludeTag', 'tags', ['Shift+Click']),
+  action('post.bookmark', 'bmAdd', 'feed', ['b']),
   action('post.download', 'downloads.download', 'feed', []),
   action('post.saveAs', 'downloads.saveAs', 'feed', []),
   action('post.openPage', 'downloads.browser', 'feed', []),

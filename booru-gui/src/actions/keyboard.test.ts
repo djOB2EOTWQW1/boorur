@@ -95,3 +95,7 @@ it('routes tab commands while typing without intercepting text', () => {
     );
   }
 });
+it('reserves B for explicit bookmark confirmation outside editors', () => {
+  expect(resolveKey({ ...key, key: 'b' }, false, 'feed')).toBe('post.bookmark');
+  expect(resolveKey({ ...key, key: 'b' }, true, 'feed')).toBeUndefined();
+});

@@ -300,15 +300,7 @@ impl Session {
                     mib.and_then(|m| std::num::NonZeroU64::new(u64::from(m.get()) * 1048576));
             }
             PreferenceEdit::DefaultSite { site } => next.default_site = site_id(&site)?,
-            PreferenceEdit::Startup { mode } => {
-                if !matches!(
-                    mode,
-                    Startup::FreshFeed | Startup::Empty | Startup::RestoreSession
-                ) {
-                    return Err(Error::InvalidArguments);
-                }
-                next.startup = mode;
-            }
+            PreferenceEdit::Startup { mode } => next.startup = mode,
             PreferenceEdit::Theme { theme } => next.theme = theme,
             PreferenceEdit::InterfaceScale { scale } => next.interface_scale = scale,
             PreferenceEdit::Resets {

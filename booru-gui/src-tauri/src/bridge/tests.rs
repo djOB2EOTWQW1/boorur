@@ -914,6 +914,11 @@ async fn welcome_and_settings_share_a_revision_and_enforce_roles() {
         .aux("settings", &settings, serde_json::from_value(read).unwrap())
         .unwrap();
     assert_eq!(serde_json::to_value(settings_copy).unwrap(), saved);
+    let prefs=c.bridge.aux("settings",&settings,serde_json::from_value(json!({"op":"edit_preferences","revision":saved["preferences"]["revision"],"edit":{"kind":"startup","mode":"bookmarks"}})).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(prefs).unwrap()["preferences"]["startup"],
+        "bookmarks"
+    );
 }
 
 #[tokio::test]

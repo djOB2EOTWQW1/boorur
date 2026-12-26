@@ -13,14 +13,25 @@
     jobs,
     preferences,
     toggle,
+    bookmark,
+    rules,
   }: {
     jobs: Job[];
     preferences: Preferences | undefined;
     api: Client;
     view: Snapshot;
     report: (message: string) => void;
+    bookmark: (post: import('../bridge/types').SearchPost, create?: boolean) => void;
+    rules: () => void;
     toggle: () => void;
   } = $props();
+  let submenu = $state(false);
+  function add(create = false) {
+    const item = post;
+    close();
+    origin?.focus();
+    if (item) bookmark(item, create);
+  }
   let root: HTMLDivElement;
   let popup = $state<{ key: string; x: number; y: number }>();
   let choices = $state<HTMLDivElement>();
@@ -49,6 +60,7 @@
   let reasons = $state.raw<RuleRow[]>([]);
   let origin: HTMLElement | null = null;
   export function close() {
+    submenu = false;
     popup = undefined;
     reasons = [];
     dialog?.close();
@@ -146,6 +158,27 @@
         <button disabled={unavailable} onclick={() => run('post.saveAs')}>
           {t('downloads.saveAs')}
         </button>
+        <button
+          aria-expanded={submenu}
+          onclick={async () => {
+            submenu = !submenu;
+            await tick();
+            if (choices && popup)
+              popup.y = Math.max(0, Math.min(popup.y, innerHeight - choices.offsetHeight - 12));
+          }}
+        >
+          {t('bmAdd')} ›
+        </button>
+        {#if submenu}<button onclick={() => add()}>{t('bmChoose')} <kbd>B</kbd></button>
+          <button onclick={() => add(true)}>{t('bmNew')}…</button>
+          <button
+            onclick={() => {
+              close();
+              rules();
+            }}
+          >
+            {t('bmRules')}
+          </button>{/if}
         {#if post?.returned}<button onclick={() => explain(popup!.key)}>{t('ruleWhy')}</button>{/if}
         <button onclick={() => run('post.openPage')}>{t('downloads.browser')}</button>
       {:else}

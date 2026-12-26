@@ -4,6 +4,43 @@
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
   import { actionLabel, settings } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
+  import Library from '../bookmarks/Library.svelte';
+  import Add from '../bookmarks/Add.svelte';
+  let library = $state(false),
+    libraryQuery = $state(''),
+    rules = $state(false);
+  let adding = $state.raw<{ post: SearchPost; create: boolean }>();
+  let back: HTMLElement | null = null;
+  let deferred = $state<Site>();
+  function bookmark(post: SearchPost, create = false) {
+    if (library || downloads || adding) return;
+    back = document.activeElement as HTMLElement;
+    adding = { post, create };
+  }
+  function dismissAdd(message = '') {
+    adding = undefined;
+    settingsIssue = message;
+    void tick().then(() => back?.isConnected && back.focus());
+  }
+  function toggleLibrary(showRules = false) {
+    menu = false;
+    popup = undefined;
+    blacklist?.close();
+    if (library) {
+      library = false;
+      void api.bookmarks({ op: 'bookmark_release' }).catch(() => {});
+      if (deferred) {
+        const target = deferred;
+        deferred = undefined;
+        void configure(target, requestedFeed);
+      }
+    } else {
+      void gallery?.remember().catch(() => {});
+      sample = undefined;
+      library = true;
+      rules = showRules;
+    }
+  }
   import Blacklist from '../menu/Blacklist.svelte';
   let blacklist: Blacklist;
   let filtering = $state(false);
@@ -70,7 +107,7 @@
   interface Props {
     jobs: Job[];
     api: Client;
-    start: { site: Site; fresh: boolean };
+    start: { site: Site; fresh: boolean; library?: boolean };
     listen: (handler: (event: ClientUpdate) => void) => () => void;
     preferences: import('../bridge/types').Preferences | undefined;
   }
@@ -268,6 +305,7 @@
     try {
       const result = await api.startupTabs();
       if (disposed) return;
+      library = !!start.library;
       present(result);
       if (start.fresh && !result.opened) void configure(start.site, true);
     } catch {
@@ -326,7 +364,23 @@
   }
   function keydown(event: KeyboardEvent) {
     alt.keydown(event);
-    if (quit?.open) return;
+    if (quit?.open || adding || document.querySelector('dialog[open]')) return;
+    if (library && !downloads) {
+      if (event.key === 'Escape' && !isEditing(event.target) && !event.defaultPrevented)
+        toggleLibrary();
+      return;
+    }
+    if (
+      !downloads &&
+      !menu &&
+      !popup &&
+      selected &&
+      resolveKey(event, isEditing(event.target), 'feed') === 'post.bookmark'
+    ) {
+      event.preventDefault();
+      bookmark(selected);
+      return;
+    }
     const action = resolveKey(event, isEditing(event.target));
     if (action?.startsWith('tab.') && !downloads) {
       event.preventDefault();
@@ -346,7 +400,8 @@
 
   async function keyup(event: KeyboardEvent) {
     if (event.key === 'Control') void chain.then(() => navigation.end());
-    if (alt.keyup(event, false, downloads || quit?.open) !== 'menu.toggle') return;
+    if (alt.keyup(event, false, library || !!adding || downloads || quit?.open) !== 'menu.toggle')
+      return;
     event.preventDefault();
     if (menu) {
       menu = false;
@@ -482,6 +537,7 @@
     site = start.site;
     const unlisten = listen((event) => {
       if (disposed) return;
+      if (adding && (event.kind === 'filtered' || event.kind === 'reset')) dismissAdd();
       if (event.kind === 'filtered') {
         void refreshRules();
         return;
@@ -495,9 +551,11 @@
       } else if (event.kind === 'confirm_quit') {
         if (!quit.open) quit.showModal();
       } else if (event.kind === 'switch_site') {
-        if (site !== event.site || !opened) void configure(event.site, requestedFeed);
+        if (library) deferred = event.site;
+        else if (site !== event.site || !opened) void configure(event.site, requestedFeed);
       } else if (event.kind === 'account_saved') {
-        if (site === 'gelbooru') void configure(site, requestedFeed);
+        if (library && site === 'gelbooru') deferred = site;
+        else if (site === 'gelbooru') void configure(site, requestedFeed);
       } else if (event.kind === 'reset') {
         filterSerial++;
         filtering = false;
@@ -510,6 +568,10 @@
         messages = new Map();
         cacheWarning = false;
         if (event.refresh && opened && !busy && hasSearch) {
+          if (library) {
+            deferred = site;
+            return;
+          }
           const version = operation;
           void tick().then(() => {
             if (version === operation && !disposed) runSearch(tags);
@@ -565,7 +627,7 @@
         close={() => (popup = undefined)}
       />
     {/if}
-    {#if entries.length > 1}<TabBar
+    {#if !library && entries.length > 1}<TabBar
         {entries}
         current={currentTab}
         {context}
@@ -598,6 +660,8 @@
       {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
       <Blacklist
         bind:this={blacklist}
+        {bookmark}
+        rules={() => toggleLibrary(true)}
         {jobs}
         {preferences}
         {api}
@@ -605,15 +669,38 @@
         toggle={toggleRules}
         report={(message) => (settingsIssue = message)}
       />
-      {#key currentTab}<TagField
-          {locked}
-          choices={api.searchChoices}
-          bind:value={input}
-          disabled={transitioning || !currentTab || busy || !!error}
-          {suggestions}
-          {suggest}
-          submit={search}
-        />{/key}
+      <button
+        class="books"
+        aria-pressed={library}
+        title={library ? t('bmReturn') : t('settings.startup.bookmarks')}
+        onclick={() => toggleLibrary()}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          aria-hidden="true"
+        >
+          <path d="M5 3h14v18l-7-5-7 5Z" />
+        </svg>{t('settings.startup.bookmarks')}
+      </button>
+      {#if library}<input
+          type="search"
+          class="local"
+          bind:value={libraryQuery}
+          placeholder={t('bmSearch')}
+          aria-label={t('bmSearch')}
+        />{:else}
+        {#key currentTab}<TagField
+            {locked}
+            choices={api.searchChoices}
+            bind:value={input}
+            disabled={transitioning || !currentTab || busy || !!error}
+            {suggestions}
+            {suggest}
+            submit={search}
+          />{/key}{/if}
       <button
         class="download-nav"
         aria-label={dl.downloads}
@@ -637,7 +724,13 @@
     {#if network && view.phase !== 'failed'}<div role="alert">{bridgeErrors.transport}</div>{/if}
     {#if cacheWarning}<div role="alert">{text.cache}</div>{/if}
   </header>
-  <div class="workspace" bind:clientWidth={space}>
+  {#if library && currentTab}<Library
+      {api}
+      query={libraryQuery}
+      revision={preferences?.revision ?? ''}
+      {rules}
+    />{/if}
+  <div class="workspace" class:covered={library} inert={library} bind:clientWidth={space}>
     <section>
       {#if error}
         <div class="notice" role="alert">
@@ -666,7 +759,7 @@
             focus={selected?.selection}
             {hiddenSelection}
             {choose}
-            paused={downloads}
+            paused={downloads || library}
             empty={choices.some((r) => selectedRatings(policy).includes(r))
               ? text.empty
               : text.none}
@@ -677,6 +770,7 @@
     {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
         {preferences}
+        {bookmark}
         {tagClick}
         bind:display
         hidden={hiddenSelection}
@@ -692,6 +786,7 @@
     {/if}
   </div>
 </main>
+{#if adding}<Add {api} post={adding.post} create={adding.create} close={dismissAdd} />{/if}
 {#if downloads && api}
   <Downloads
     {api}
@@ -724,7 +819,26 @@
   .covered {
     visibility: hidden;
   }
+  .books {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .books svg {
+    width: var(--icon-size);
+  }
+  .books[aria-pressed='true'] {
+    color: var(--accent);
+  }
+  .local {
+    background: var(--surface-active);
+    color: var(--text);
+    border: 1px solid var(--border);
+    min-width: 0;
+    padding: 0.5rem;
+  }
   .workspace {
+    grid-area: 2/1;
     min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -732,7 +846,7 @@
   }
   .toolbar {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-2);
     background: var(--surface);

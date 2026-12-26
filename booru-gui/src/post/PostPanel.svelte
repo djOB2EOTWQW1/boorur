@@ -23,6 +23,7 @@
     sample,
     close,
     tagClick,
+    bookmark,
   }: {
     api: Client;
     post?: SearchPost;
@@ -35,6 +36,7 @@
     message?: string;
     sample?: string | null;
     close: () => void;
+    bookmark: (post: SearchPost) => void;
     tagClick: (tag: string, e: MouseEvent) => void;
   } = $props();
   const width = $derived(panelWidth(preferred, space));
@@ -139,7 +141,7 @@
             ></button>
           {/if}
         {/if}
-        <PostActions {preferences} {api} {post} {jobs} />
+        <PostActions {bookmark} {preferences} {api} {post} {jobs} />
         {#if !display.info_collapsed}
           <div class="information">
             <details>

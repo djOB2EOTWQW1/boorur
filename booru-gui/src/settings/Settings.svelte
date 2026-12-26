@@ -299,20 +299,13 @@
             <label class="row">
               <span>
                 {text.startup}
-                {#if preferences.startup === 'bookmarks'}<small>
-                    {text.startupPending}
-                  </small>{/if}
               </span>
               <select
                 value={preferences.startup}
                 onchange={(e) =>
                   edit({ kind: 'startup', mode: resetChoice(e, preferences!.startup) as Startup })}
               >
-                {#if preferences.startup === 'bookmarks'}
-                  <option disabled value={preferences.startup}>
-                    {startupNames[preferences.startup]}
-                  </option>
-                {/if}
+                <option value="bookmarks">{startupNames.bookmarks}</option>
                 <option value="fresh_feed">{startupNames.fresh_feed}</option>
                 <option value="restore_session">{startupNames.restore_session}</option><option
                   value="empty"
