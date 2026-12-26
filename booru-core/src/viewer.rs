@@ -54,6 +54,16 @@ impl ViewerRequest {
         }
     }
 
+    /// Transferring a decoded rendition between surfaces needs no new read.
+    pub fn reuse(&mut self, step: ViewerStep) {
+        if step == ViewerStep::Original {
+            self.available = false;
+            self.lower = None;
+        } else if self.lower == Some(step) {
+            self.lower = None;
+        }
+    }
+
     pub fn request_original(&mut self) {
         if self.available {
             self.lower = None;

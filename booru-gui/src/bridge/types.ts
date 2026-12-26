@@ -189,7 +189,13 @@ export type WireUpdate =
   | { kind: 'invalidated'; context: string; ratings: Ratings; refresh?: boolean }
   | { kind: 'disconnected' };
 export type Update =
-  | { kind: 'viewer_action'; selection: string; action: string; detached: boolean }
+  | {
+      kind: 'viewer_action';
+      revision: number;
+      selection: string;
+      action: string;
+      detached: boolean;
+    }
   | { kind: 'filtered'; context: string }
   | PreferencesEvent
   | { kind: 'switch_site'; site: Site }
@@ -330,6 +336,7 @@ type Operations = {
       original: boolean;
       menu: {
         items: import('../menu/image').MenuItem[];
+        revision: number;
         text: typeof import('../menu/image').viewerText;
       };
     },

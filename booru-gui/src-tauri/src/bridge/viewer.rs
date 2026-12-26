@@ -12,10 +12,15 @@ use std::sync::{
 use tauri::{Manager, WebviewWindow};
 
 #[derive(Clone)]
-pub(crate) struct Lease(Arc<AtomicBool>);
+pub(crate) struct Lease(Arc<AtomicBool>, Option<std::sync::Weak<AtomicBool>>);
 impl Lease {
     pub(crate) fn valid(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+    pub(crate) fn replaces(&self, other: &Self) -> bool {
+        self.1
+            .as_ref()
+            .is_some_and(|prev| prev.ptr_eq(&Arc::downgrade(&other.0)))
     }
     pub(crate) fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -24,6 +29,7 @@ impl Lease {
 pub(super) struct Owner {
     lease: Lease,
     task: Option<Subscription>,
+    revision: u32,
     replacing: bool,
     selection: String,
     detached: bool,
@@ -47,11 +53,15 @@ impl Session {
         self.facade
             .session_bookmark_post(self.id()?, selected)
             .map_err(|_| Error::UnknownSelection)?;
-        let lease = Lease(Arc::new(AtomicBool::new(true)));
+        let lease = Lease(
+            Arc::new(AtomicBool::new(true)),
+            self.native.as_ref().map(|old| Arc::downgrade(&old.lease.0)),
+        );
         if let Some(old) = self.native.as_mut() {
             old.replacing = true;
         }
         self.native = Some(Owner {
+            revision: 0,
             replacing: false,
             selection: key.to_owned(),
             detached: false,
@@ -71,6 +81,7 @@ impl Session {
         };
         if old.quality != next.quality {
             let action = Event::ViewerAction {
+                revision: owner.revision,
                 selection: owner.selection.clone(),
                 detached: owner.detached,
                 action: "reload".into(),
@@ -148,6 +159,7 @@ pub(in crate::bridge) async fn open(
     if !menu.valid() {
         return Err(Error::InvalidArguments);
     }
+    let revision = menu.revision;
     let bridge = window.state::<Bridge>();
     let (lease, prefs, events, mut plan, preview) = bridge.with_client(&scope, |s| {
         let prefs = s.preferences.snapshot().preferences.viewer;
@@ -164,6 +176,7 @@ pub(in crate::bridge) async fn open(
         let events = s.events.clone().ok_or(Error::Stale)?;
         let owner = s.start_view(&key)?;
         if let Some(view) = &mut s.native {
+            view.revision = revision;
             view.detached = detached
         }
         Ok((owner, prefs, events, plan, preview))
@@ -175,13 +188,17 @@ pub(in crate::bridge) async fn open(
     let target = key.clone();
     window
         .run_on_main_thread(move || {
-            let ok =
-                owner.valid() && surface::show(&main, owner, target, detached, prefs, menu, tx);
+            let ok = if owner.valid() {
+                surface::show(&main, owner, target, detached, prefs, menu, tx)
+            } else {
+                None
+            };
             let _ = send.send(ok);
         })
         .map_err(|_| Error::Unavailable)?;
-    if !recv.await.unwrap_or(false) {
-        return Err(Error::Unavailable);
+    let reused = recv.await.ok().flatten().ok_or(Error::Unavailable)?;
+    if let Some(step) = reused {
+        plan.reuse(step)
     }
     let app = window.app_handle().clone();
     let client = scope.clone();
@@ -200,13 +217,14 @@ pub(in crate::bridge) async fn open(
                     continue;
                 }
                 let _ = events.send(Event::ViewerAction {
+                    revision,
                     selection: selection.clone(),
                     action,
                     detached,
                 });
             }
         }));
-        let mut ready = false;
+        let mut ready = reused.is_some();
         let mut failed = None;
         let mut fallback = preview;
         let mut pending = None;
@@ -251,7 +269,7 @@ pub(in crate::bridge) async fn open(
                     failed = Some(step)
                 }
                 let current = active.clone();
-                gtk::glib::idle_add_once(move || surface::update(&current, result));
+                gtk::glib::idle_add_once(move || surface::update(&current, step, failed, result));
                 continue;
             }
             if !ready && fallback {
@@ -260,7 +278,9 @@ pub(in crate::bridge) async fn open(
             }
             if !ready && failed.is_none() {
                 let current = active.clone();
-                gtk::glib::idle_add_once(move || surface::update(&current, Err("missing".into())));
+                gtk::glib::idle_add_once(move || {
+                    surface::update(&current, ViewerStep::Preview, None, Err("missing".into()))
+                });
             }
             let Some(action) = commands.recv().await else {
                 break;

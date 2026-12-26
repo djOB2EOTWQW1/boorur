@@ -221,6 +221,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       selection: string,
       detached: boolean,
       menu: import('../menu/image').MenuItem[],
+      revision: number,
       original = false,
     ) =>
       order(() =>
@@ -228,7 +229,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
           op: 'viewer',
           selection,
           detached,
-          menu: { items: menu, text: viewerText },
+          menu: { revision, items: menu, text: viewerText },
           original,
         }),
       ),

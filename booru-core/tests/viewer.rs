@@ -94,3 +94,21 @@ async fn bounded_even_if_length_is_missing_or_wrong() {
         }
     }
 }
+
+#[test]
+fn transfer_keeps_original_and_never_fetches_a_lower_version() {
+    let p = post(true, true);
+    for quality in [
+        ViewerQuality::OnDemand,
+        ViewerQuality::SampleFirst,
+        ViewerQuality::Original,
+    ] {
+        let mut plan = ViewerRequest::new(&p, quality);
+        plan.reuse(Original);
+        plan.request_original();
+        assert_eq!(plan.next(), None);
+    }
+    let mut plan = ViewerRequest::new(&p, ViewerQuality::SampleFirst);
+    plan.reuse(Sample);
+    assert_eq!(plan.collect::<Vec<_>>(), [Original]);
+}

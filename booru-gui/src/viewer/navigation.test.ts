@@ -14,3 +14,14 @@ it('keeps enter and wheel gestures contextual', () => {
   expect(lookup('Ctrl+s', 'feed')?.id).toBe('post.download');
   expect(lookup('o', 'viewer')?.id).toBe('viewer.original');
 });
+
+it('rejects late messages for the same post reopened in place', async () => {
+  const { ViewerRevision } = await import('./navigation');
+  const v = new ViewerRevision();
+  const old = v.open();
+  const current = v.open();
+  expect(v.isCurrent(old)).toBe(false);
+  expect(v.isCurrent(current)).toBe(true);
+  v.close();
+  expect(v.isCurrent(current)).toBe(false);
+});

@@ -366,14 +366,15 @@
   function keydown(event: KeyboardEvent) {
     alt.keydown(event);
     if (quit?.open || adding || document.querySelector('dialog[open]')) return;
-    if (
-      !library &&
-      !downloads &&
-      !menu &&
-      !popup &&
-      selected &&
-      !document.querySelector('.image-menu')
-    ) {
+    if (document.querySelector('.image-menu')) {
+      const action = resolveKey(event, false, 'feed');
+      if (action === 'post.bookmark' || action === 'post.download') {
+        event.preventDefault();
+        blacklist.shortcut(action === 'post.bookmark' ? 'bookmark' : 'download');
+      }
+      return;
+    }
+    if (!library && !downloads && !menu && !popup && selected) {
       const action = resolveKey(event, isEditing(event.target), 'feed');
       if (action === 'post.download') {
         event.preventDefault();
@@ -566,7 +567,7 @@
       if (disposed) return;
       if (event.kind === 'viewer_action') {
         void blacklist
-          .native(event.selection, event.action, event.detached)
+          .native(event.selection, event.action, event.detached, event.revision)
           .catch((e) => (settingsIssue = describe(e)));
         return;
       }

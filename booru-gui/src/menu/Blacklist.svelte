@@ -1,7 +1,7 @@
 <script lang="ts">
   import ImageMenu from './ImageMenu.svelte';
   import { imageMenu } from './image';
-  import { neighbor } from '../viewer/navigation';
+  import { ViewerRevision, neighbor } from '../viewer/navigation';
   import type { SearchPost } from '../bridge/types';
   import { tick } from 'svelte';
   import type { Client } from '../bridge/client';
@@ -40,12 +40,14 @@
   let info: HTMLDialogElement;
   let detail = $state.raw<SearchPost>();
   let terms = $state<string[]>([]);
+  const revisions = new ViewerRevision();
   let viewerKey = '';
   let returned: HTMLElement | null = null;
   let separate = false;
   export function stop() {
     if (!viewerKey) return;
     viewerKey = '';
+    revisions.close();
     void api.closeViewer().catch(() => {});
   }
   function items(item: SearchPost) {
@@ -61,17 +63,20 @@
     if (!item) return;
     if (!viewerKey) returned = document.activeElement as HTMLElement;
     viewerKey = key;
+    const revision = revisions.open();
     separate = detached;
     try {
-      await api.viewer(key, detached, items(item), original);
+      await api.viewer(key, detached, items(item), revision, original);
     } catch (e) {
-      if (viewerKey === key) {
+      if (revisions.isCurrent(revision)) {
+        revisions.close();
         viewerKey = '';
         report(describe(e));
       }
     }
   }
-  export async function native(key: string, action: string, detached: boolean) {
+  export async function native(key: string, action: string, detached: boolean, revision: number) {
+    if (!revisions.isCurrent(revision)) return;
     if (key !== viewerKey || detached !== separate) return;
     const item = view.posts.find((p) => p.selection === key);
     if (!item) return;
@@ -87,6 +92,7 @@
     }
     if (!['page', 'tags', 'image', 'id'].includes(action)) {
       viewerKey = '';
+      revisions.close();
       await api.closeViewer();
       returned?.focus({ preventScroll: true });
     }
@@ -209,6 +215,9 @@
       report(describe(e));
     }
   }
+  export function shortcut(action: 'bookmark' | 'download') {
+    if (post) void act(post, action);
+  }
   function dismiss(event: KeyboardEvent) {
     if (popup && event.key === 'Escape') {
       event.preventDefault();
@@ -217,8 +226,9 @@
       origin?.focus();
     }
   }
+  const generation = $derived(view.generation);
   $effect(() => {
-    view.generation;
+    generation;
     stop();
     close();
   });

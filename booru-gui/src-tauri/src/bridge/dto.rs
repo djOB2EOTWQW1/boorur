@@ -331,6 +331,7 @@ pub struct FolderChoice {
 pub enum Event {
     #[cfg(target_os = "linux")]
     ViewerAction {
+        revision: u32,
         selection: String,
         action: String,
         detached: bool,

@@ -208,6 +208,7 @@ fn pointer_zoom_is_anchored_and_pan_is_clamped() {
 }
 
 use crate::bridge::Lease;
+use booru_core::ViewerStep;
 use gtk::{
     gdk,
     gdk_pixbuf::{Colorspace, Pixbuf},
@@ -290,6 +291,8 @@ impl Item {
 }
 #[derive(serde::Deserialize)]
 pub(crate) struct Menu {
+    #[serde(default)]
+    pub revision: u32,
     items: Vec<Item>,
     text: Labels,
 }
@@ -329,6 +332,7 @@ struct Canvas {
     expanded: bool,
     zoom: Zoom,
     frame: Option<Pixbuf>,
+    step: Option<ViewerStep>,
     drag: Option<Point>,
     pin: bool,
     swap: bool,
@@ -340,6 +344,7 @@ struct Surface {
     area: gtk::DrawingArea,
     hidden: Vec<gtk::Widget>,
     window: Option<gtk::Window>,
+    delete: Option<gtk::glib::SignalHandlerId>,
     canvas: Rc<RefCell<Canvas>>,
     menu: gtk::Menu,
 }
@@ -350,6 +355,9 @@ impl Drop for Surface {
         self.menu.popdown();
         self.area.hide();
         if let Some(window) = &self.window {
+            if let Some(handler) = self.delete.take() {
+                window.disconnect(handler);
+            }
             window.close()
         }
         for child in &self.hidden {
@@ -387,7 +395,15 @@ pub fn preferences(owner: &Lease, prefs: booru_storage::ViewerPreferences) {
         }
     });
 }
-pub fn update(owner: &Lease, result: Result<Frame, String>) {
+fn retain_error(step: ViewerStep, failed: Option<ViewerStep>) -> bool {
+    step == ViewerStep::Preview && failed.is_some_and(|s| s != ViewerStep::Preview)
+}
+pub fn update(
+    owner: &Lease,
+    step: ViewerStep,
+    failed: Option<ViewerStep>,
+    result: Result<Frame, String>,
+) {
     ACTIVE.with_borrow(|current| {
         let Some(s) = current
             .as_ref()
@@ -404,9 +420,12 @@ pub fn update(owner: &Lease, result: Result<Frame, String>) {
                         c.zoom.scale *= ratio
                     }
                 }
-                c.status.clear();
-                c.details.clear();
-                c.expanded = false;
+                c.step = Some(step);
+                if !retain_error(step, failed) {
+                    c.status.clear();
+                    c.details.clear();
+                    c.expanded = false;
+                }
                 c.frame = Some(Pixbuf::from_mut_slice(
                     f.pixels,
                     Colorspace::Rgb,
@@ -425,10 +444,14 @@ pub fn update(owner: &Lease, result: Result<Frame, String>) {
                     "missing" => &l.missing,
                     _ => &l.failed,
                 };
-                c.status = format!(
-                    "{msg}    R · {}    O · {}    D · {}",
-                    l.retry, l.original, l.details
-                );
+                c.status = if reason == "missing" {
+                    msg.clone()
+                } else {
+                    format!(
+                        "{msg}    R · {}    O · {}    D · {}",
+                        l.retry, l.original, l.details
+                    )
+                };
                 c.details = reason;
             }
         }
@@ -475,15 +498,30 @@ pub fn show(
     prefs: booru_storage::ViewerPreferences,
     config: Menu,
     tx: Sender<String>,
-) -> bool {
+) -> Option<Option<ViewerStep>> {
     let (Ok(panel), Ok(host)) = (main.default_vbox(), main.gtk_window()) else {
-        return false;
+        return None;
     };
+    let mut previous_window = None;
+    let mut frame = None;
+    let mut reused = None;
     let mut zoom = Zoom::default();
     let mut pin = prefs.pin;
     ACTIVE.with_borrow_mut(|current| {
-        if let Some(old) = current.take() {
-            let c = old.canvas.borrow();
+        if let Some(mut old) = current.take()
+            && owner.replaces(&old.owner)
+        {
+            if detached && let Some(win) = old.window.take() {
+                if let Some(handler) = old.delete.take() {
+                    win.disconnect(handler)
+                }
+                previous_window = Some(win);
+            }
+            let mut c = old.canvas.borrow_mut();
+            if old.key == key && c.details.is_empty() {
+                frame = c.frame.take();
+                reused = c.step;
+            }
             pin = c.pin;
             if pin || old.key == key {
                 zoom = c.zoom
@@ -500,22 +538,26 @@ pub fn show(
             | gdk::EventMask::SMOOTH_SCROLL_MASK,
     );
     let mut window = None;
+    let mut delete = None;
     let mut hidden = vec![];
     let top: gtk::Window = if detached {
-        let win = gtk::Window::new(gtk::WindowType::Toplevel);
-        win.set_title("boorur");
-        win.set_default_size(1000, 700);
+        let win = previous_window.unwrap_or_else(|| {
+            let win = gtk::Window::new(gtk::WindowType::Toplevel);
+            win.set_title("boorur");
+            win.set_default_size(1000, 700);
+            win
+        });
         win.add(&area);
         let send = tx.clone();
         let valid = owner.clone();
-        win.connect_delete_event(move |_, _| {
+        delete = Some(win.connect_delete_event(move |_, _| {
             if valid.valid() {
                 let _ = send.try_send("close".into());
                 Propagation::Stop
             } else {
                 Propagation::Proceed
             }
-        });
+        }));
         window = Some(win.clone());
         win
     } else {
@@ -532,9 +574,14 @@ pub fn show(
         zoom,
         pin,
         swap: prefs.swap,
-        frame: None,
+        frame,
+        step: reused,
         drag: None,
-        status: config.text.loading.clone(),
+        status: if reused.is_some() {
+            String::new()
+        } else {
+            config.text.loading.clone()
+        },
         labels: config.text,
         details: String::new(),
         expanded: false,
@@ -727,11 +774,12 @@ pub fn show(
             area,
             hidden,
             window,
+            delete,
             canvas,
             menu,
         })
     });
-    true
+    Some(reused)
 }
 
 #[test]
@@ -740,4 +788,12 @@ fn animation_is_rejected_before_decoder() {
     png.extend([0; 9]);
     png.extend(b"\0\0\0\x08acTL");
     assert_eq!(dimensions(&png, None), None);
+}
+#[test]
+fn successful_fallback_keeps_the_higher_quality_failure() {
+    use booru_core::ViewerStep::*;
+    assert!(retain_error(Preview, Some(Original)));
+    assert!(retain_error(Preview, Some(Sample)));
+    assert!(!retain_error(Original, None));
+    assert!(!retain_error(Preview, None));
 }
