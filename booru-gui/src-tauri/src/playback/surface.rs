@@ -215,6 +215,8 @@ fn action(c: &mut crate::playback::Controls, name: &str, position: f64, duration
             c.seek =
                 Some((position + if name == "video.back" { -5. } else { 5. }).clamp(0., duration))
         }
+        // The chord still belongs to the player before duration is known.
+        "video.forward" | "video.back" => {}
         "video.louder" => c.volume = (c.volume + 5).min(100),
         "video.quieter" => c.volume = c.volume.saturating_sub(5),
         "video.mute" => c.mute = !c.mute,
@@ -541,7 +543,8 @@ fn playback_uses_only_registered_binding_and_finite_seek() {
     };
     assert!(action(&mut c, "video.louder", 0., 0.));
     assert_eq!(c.volume, 100);
-    assert!(!action(&mut c, "video.forward", 0., 0.));
+    assert!(action(&mut c, "video.forward", 0., 0.));
+    assert!(c.seek.is_none());
     assert!(action(&mut c, "video.forward", 8., 10.));
     assert_eq!(c.seek, Some(10.));
     assert!(!action(&mut c, "loadfile", 0., 0.));

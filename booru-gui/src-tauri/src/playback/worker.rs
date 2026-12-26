@@ -207,6 +207,8 @@ impl Run {
                 set(c"speed", c.speed.to_string())?;
                 set(c"loop-file", if c.repeat { "inf" } else { "no" }.into())?;
                 if let Some(t) = c.seek {
+                    #[cfg(feature = "bridge-offline")]
+                    eprintln!("BRIDGE_TEST seek {t:.2}");
                     p.command(&[
                         c"seek",
                         &CString::new(t.to_string()).unwrap(),
@@ -249,10 +251,13 @@ impl Run {
                     .map_err(|_| "closed")?;
             }
             if tick.elapsed().as_millis() >= 150 {
-                let _ = self.send.try_send(Update::Time(
-                    clocks.position.unwrap_or_default(),
-                    clocks.duration.unwrap_or_default(),
-                ));
+                // Do not starve duration updates behind a continuous stream of frames.
+                self.send
+                    .send(Update::Time(
+                        clocks.position.unwrap_or_default(),
+                        clocks.duration.unwrap_or_default(),
+                    ))
+                    .map_err(|_| "closed")?;
                 tick = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(8));

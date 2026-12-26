@@ -767,6 +767,7 @@ pub fn show(
                 ""
             }
             k::Escape => "close",
+            k::Left | k::Right if e.state().contains(gdk::ModifierType::SHIFT_MASK) => "",
             k::Left => "previous",
             k::Right => "next",
             k::o | k::O if c.step != Some(ViewerStep::Original) => "original",
