@@ -60,3 +60,25 @@ fn external_private_denied() {
     assert!(external::External::start(memory().unwrap(), true, Default::default()).is_err());
 }
 mod external;
+#[test]
+fn animation_limits_and_poster() {
+    let mut data = vec![];
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut data);
+        for i in [0, 255] {
+            encoder
+                .encode_frame(image::Frame::new(image::RgbaImage::from_pixel(
+                    2,
+                    2,
+                    image::Rgba([i, 0, 0, 255]),
+                )))
+                .unwrap();
+        }
+    }
+    let poster = animation::poster(&data).unwrap();
+    assert!(poster.starts_with(b"\x89PNG"));
+    assert_eq!(animation::frames(&data).unwrap().count(), 2);
+    data[6..10].fill(255);
+    assert!(animation::frames(&data).is_none());
+}
+pub mod animation;

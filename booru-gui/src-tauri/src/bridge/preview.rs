@@ -107,6 +107,20 @@ impl Registry {
         {
             return Ok(entry.key.clone());
         }
+        #[cfg(target_os = "linux")]
+        let still: Arc<[u8]>;
+        #[cfg(target_os = "linux")]
+        let bytes = if crate::playback::animation::candidate(bytes) {
+            still = crate::playback::animation::poster(bytes)
+                .ok_or(Error::UnsupportedImage)?
+                .into();
+            if still.len() > 8 << 20 {
+                return Err(Error::PreviewCapacity);
+            }
+            &still
+        } else {
+            bytes
+        };
         self.entries.remove(selection);
         let used: usize = self.entries.values().map(|e| e.bytes.len()).sum();
         if self.entries.len() >= MAX_VISIBLE || bytes.len() > MAX_BYTES - used {
