@@ -59,4 +59,4 @@ pub use tab_state::UnloadPolicy;
 pub use tab_state::{FeedImage, OrdinaryTab, Privacy, SavedFeed, TabPhase, TabView};
 
 mod viewer;
-pub use viewer::{ViewerQuality, ViewerRequest, ViewerStep};
+pub use viewer::{ViewerError, ViewerImage, ViewerQuality, ViewerRequest, ViewerStep};

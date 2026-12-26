@@ -776,6 +776,31 @@ impl AppFacade {
         Ok(self.download(&post))
     }
 
+    pub fn session_viewer_image(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        step: crate::ViewerStep,
+    ) -> Result<
+        impl Future<Output = Option<Result<crate::ViewerImage, crate::ViewerError>>> + Send + use<>,
+        HiddenSelection,
+    > {
+        let (_, post) = self.tab_selection(id, selection)?;
+        let mut revoked = selection.revoked();
+        let source = self.original_source.clone();
+        Ok(async move {
+            let load = async {
+                let url = step.url(post.post()).ok_or(crate::ViewerError::Invalid)?;
+                step.read(source.open(url).await?.body).await
+            };
+            tokio::select! {
+                biased;
+                _=revoked.changed()=>None,
+                result=load=>matches!(revoked.has_changed(),Ok(false)).then_some(result),
+            }
+        })
+    }
+
     pub fn session_sample(
         &self,
         id: SessionId,

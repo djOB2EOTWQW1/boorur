@@ -64,3 +64,33 @@ fn preview_alias_cannot_trigger_original() {
     );
     assert_eq!(ViewerRequest::new(&p, ViewerQuality::OnDemand).next(), None);
 }
+
+struct Stream(Option<u64>, usize);
+#[async_trait::async_trait]
+impl booru_core::OriginalBody for Stream {
+    fn content_length(&self) -> Option<u64> {
+        self.0
+    }
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, booru_core::OriginalError> {
+        let n = self.1.min(65536);
+        self.1 -= n;
+        Ok((n != 0).then(|| vec![0; n]))
+    }
+}
+#[tokio::test]
+async fn bounded_even_if_length_is_missing_or_wrong() {
+    for step in [Preview, Sample, Original] {
+        let limit = if step == Original { 16 << 20 } else { 8 << 20 };
+        for (length, size, ok) in [
+            (None, limit - 1, true),
+            (Some(limit as u64), limit, true),
+            (None, limit + 1, false),
+            (Some(1), 5, false),
+            (Some(limit as u64 + 1), 1, false),
+            (None, 0, false),
+        ] {
+            let result = step.read(Box::new(Stream(length, size))).await;
+            assert_eq!(result.is_ok(), ok);
+        }
+    }
+}

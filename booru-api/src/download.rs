@@ -37,6 +37,19 @@ struct HttpBody(Response);
 
 #[async_trait]
 impl OriginalBody for HttpBody {
+    fn content_type(&self) -> Option<&str> {
+        self.0
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .map(|v| {
+                v.to_str()
+                    .unwrap_or("")
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+            })
+    }
     fn content_length(&self) -> Option<u64> {
         self.0.content_length()
     }

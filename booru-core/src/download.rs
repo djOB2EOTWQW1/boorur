@@ -72,6 +72,9 @@ pub enum DownloadError {
 
 #[async_trait]
 pub trait OriginalBody: Send {
+    fn content_type(&self) -> Option<&str> {
+        None
+    }
     /// Size of the complete body, when known before reading.
     fn content_length(&self) -> Option<u64> {
         None

@@ -70,3 +70,47 @@ impl Iterator for ViewerRequest {
         })
     }
 }
+
+pub struct ViewerImage {
+    pub bytes: Vec<u8>,
+    pub mime: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ViewerError {
+    #[error("image exceeds viewer limit")]
+    TooLarge,
+    #[error("missing or incomplete image")]
+    Invalid,
+    #[error(transparent)]
+    Source(#[from] crate::OriginalError),
+}
+
+impl ViewerStep {
+    pub async fn read(
+        self,
+        mut body: Box<dyn crate::OriginalBody>,
+    ) -> Result<ViewerImage, ViewerError> {
+        let limit = if self == Self::Original {
+            16 << 20
+        } else {
+            8 << 20
+        };
+        let length = body.content_length();
+        if length.is_some_and(|len| len > limit as u64) {
+            return Err(ViewerError::TooLarge);
+        }
+        let mime = body.content_type().map(str::to_owned);
+        let mut bytes = Vec::new();
+        while let Some(chunk) = body.next_chunk().await? {
+            if chunk.len() > limit - bytes.len() {
+                return Err(ViewerError::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.is_empty() || length.is_some_and(|len| len != bytes.len() as u64) {
+            return Err(ViewerError::Invalid);
+        }
+        Ok(ViewerImage { bytes, mime })
+    }
+}
