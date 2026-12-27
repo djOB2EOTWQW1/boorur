@@ -22,6 +22,7 @@ pub(in crate::bridge) struct SitePolicy {
 
 #[derive(Debug, Serialize)]
 pub(in crate::bridge) struct Preferences {
+    suggestions: bool,
     revision: String,
     personalization: Box<booru_storage::personalization::Personalization>,
     language: Language,
@@ -53,6 +54,9 @@ pub(in crate::bridge) struct Preferences {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::bridge) enum PreferenceEdit {
+    Suggestions {
+        enabled: bool,
+    },
     Unload {
         minutes: Option<std::num::NonZeroU32>,
         mib: Option<std::num::NonZeroU32>,
@@ -173,6 +177,7 @@ impl Session {
     fn preference_view(&self, snapshot: &PreferenceSnapshot) -> Preferences {
         let p = &snapshot.preferences;
         Preferences {
+            suggestions: p.suggestions,
             revision: snapshot.revision.to_string(),
             personalization: Box::new(p.personalization.clone()),
             language: p.language,
@@ -315,6 +320,7 @@ impl Session {
         let mut used_folder = false;
         let mut confirm_prune = false;
         match edit {
+            PreferenceEdit::Suggestions { enabled } => next.suggestions = enabled,
             PreferenceEdit::Unload { minutes, mib } => {
                 next.unload_minutes = minutes;
                 next.unload_memory_bytes =
@@ -558,7 +564,7 @@ impl Session {
 }
 
 impl Session {
-    fn tag_store(&mut self) -> Result<&mut booru_storage::History> {
+    pub(super) fn tag_store(&mut self) -> Result<&mut booru_storage::History> {
         if self.history.blocked {
             return Err(Error::Unavailable);
         }

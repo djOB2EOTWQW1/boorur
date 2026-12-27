@@ -15,6 +15,8 @@ export type Inventory = {
 };
 type Folder = 'metadata' | 'cache' | 'downloads';
 export type ServiceAction =
+  | { kind: 'favorites'; site: string }
+  | { kind: 'remove_favorite'; site: string; tag: string }
   | {
       kind:
         | 'inventory'
@@ -38,13 +40,15 @@ export type ServiceAction =
   | { kind: 'policy'; cache: Inventory['cache']; revision: string }
   | { kind: 'export_report'; token: string };
 export type Report = { text: string; token: string };
-export type ServiceReply<K> = K extends 'logs' | 'clear_logs'
-  ? { entries: Entry[] }
-  : K extends 'diagnostics'
-    ? Report
-    : K extends 'inventory'
-      ? Inventory
-      : K extends 'version'
-        ? { version: string }
-        : null;
+export type ServiceReply<K> = K extends 'favorites'
+  ? { tags: string[] }
+  : K extends 'logs' | 'clear_logs'
+    ? { entries: Entry[] }
+    : K extends 'diagnostics'
+      ? Report
+      : K extends 'inventory'
+        ? Inventory
+        : K extends 'version'
+          ? { version: string }
+          : null;
 export type Service = <A extends ServiceAction>(action: A) => Promise<ServiceReply<A['kind']>>;

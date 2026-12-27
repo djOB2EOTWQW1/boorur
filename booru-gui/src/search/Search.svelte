@@ -590,7 +590,7 @@
   async function suggest(prefix: string) {
     const request = ++suggestionRequest;
     suggestions = undefined;
-    if (!prefix) return;
+    if (!prefix || preferences?.suggestions === false) return;
     if (opened !== site) {
       if (warming?.site !== site) {
         const ready = configure(site, false, false, true);
@@ -799,7 +799,7 @@
                   choices={api.searchChoices}
                   bind:value={input}
                   disabled={transitioning || !currentTab || busy || !!error}
-                  {suggestions}
+                  suggestions={preferences?.suggestions === false ? undefined : suggestions}
                   {suggest}
                   submit={search}
                 />{/key}{/if}

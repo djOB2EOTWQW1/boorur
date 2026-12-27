@@ -419,13 +419,13 @@ pub fn start(previews: Previews) -> Result<Session> {
     let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
     std::fs::create_dir_all(paths.downloads_dir()).map_err(|_| Error::InvalidFolder)?;
     let paths = booru_storage::open_profile(&paths).map_err(|_| Error::Unavailable)?;
-    let cache = super::session::storage::cache(&paths)?;
+    let (cache, preferences) = super::session::storage::cache(&paths)?;
     let media = Arc::new(Media::default());
     let store = Arc::new(DiskDownloadStore::from_paths(&paths));
     let facade = AppFacade::new(media.clone(), Arc::new(cache.clone()), media, store);
     let mut session = Session::new(
         facade,
-        cache,
+        (cache, preferences),
         &paths,
         Some(paths.downloads_dir()),
         previews,

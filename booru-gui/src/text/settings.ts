@@ -1,4 +1,4 @@
-import { logText } from './maintenance';
+import { logText, otherText, storageText } from './maintenance';
 import { t } from './catalog';
 import type { HistoryPolicy, Startup, Theme } from '../bridge/types';
 
@@ -6,13 +6,16 @@ export const sectionText = {
   general: t('settings.section.general'),
   appearance: t('settings.section.appearance'),
   sites: t('settings.section.sites'),
+  search: otherText.search,
   blacklist: t('blacklist'),
   downloads: t('downloads.downloads'),
   bookmarks: t('settings.startup.bookmarks'),
   viewer: t('viewerTitle'),
+  storage: storageText.storage,
   keybindings: t('keybindings'),
   privacy: t('settings.section.privacy'),
   logs: logText.logs,
+  about: otherText.about,
 } as const;
 
 export const settingsText = {

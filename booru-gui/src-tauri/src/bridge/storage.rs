@@ -17,6 +17,13 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::bridge) enum Action {
     Inventory {},
+    Favorites {
+        site: String,
+    },
+    RemoveFavorite {
+        site: String,
+        tag: String,
+    },
     Logs {},
     ClearLogs {},
     Diagnostics {},
@@ -64,15 +71,16 @@ impl Class {
         }
     }
 }
-pub(in crate::bridge) fn cache(paths: &AppPaths) -> Result<DiskThumbnailCache> {
-    let settings = PreferenceStore::open(paths)
-        .map_err(|_| Error::Unavailable)?
-        .snapshot()
-        .preferences
-        .cache;
-    CacheStore::open(paths, settings.policy())
-        .map(DiskThumbnailCache::new)
-        .map_err(|_| Error::Unavailable)
+pub(in crate::bridge) fn cache(paths: &AppPaths) -> Result<(DiskThumbnailCache, PreferenceStore)> {
+    let preferences = PreferenceStore::open(paths).map_err(|_| Error::Unavailable)?;
+    let policy = preferences.snapshot().preferences.cache.policy();
+    let cache = CacheStore::open(paths, policy).map_err(|_| Error::Unavailable)?;
+    Ok((DiskThumbnailCache::new(cache), preferences))
+}
+impl super::Session {
+    pub(in crate::bridge) fn portable_settings(&self) -> Result<String> {
+        portable(&self.preferences.snapshot())
+    }
 }
 fn exclusive(
     defaults: AppPaths,
@@ -195,8 +203,7 @@ pub(in crate::bridge) async fn run(
             .await;
         }
         Action::ExportSettings {} => {
-            let snapshot = state.with_settings(client, |s| Ok(s.preferences.snapshot()))?;
-            let text = portable(&snapshot)?;
+            let text = state.with_settings(client, |s| s.portable_settings())?;
             return diagnostics::save(&window, state, client, text, "boorur-settings.json").await;
         }
         _ => {}
@@ -218,47 +225,104 @@ pub(in crate::bridge) async fn run(
     }
     let app = window.app_handle().clone();
     let client = client.to_owned();
-    tokio::task::spawn_blocking(move||{
- let state=app.state::<Bridge>();
- state.with_settings(&client,|_|Ok(()))?;
- match action{
- Action::Diagnostics{}=>{
- let size=std::fs::metadata(paths.cache_file()).ok().map(|m|m.len());
- let text=crate::diagnostics::report(size);
- let token=getrandom::u64().map_err(|_|Error::Unavailable)?.to_string();
- state.with_settings(&client,|s|{s.report=Some((client.clone(),token.clone(),text.as_str().into()));Ok(())})?;
- Ok(Reply::Service(json!({"text":text,"token":token})))}
- Action::Github{}=>open::page("https://github.com/djOB2EOTWQW1/boorur"),
- Action::Issue{}=>open::page("https://github.com/djOB2EOTWQW1/boorur/issues/new"),
- Action::Inventory{}=>{
- let rows=booru_storage::inventory(&paths).map_err(|_|Error::Unavailable)?.into_iter().map(|r|json!({"class":format!("{:?}",r.class),"path":r.path.map(|p|p.display().to_string()),"bytes":r.file_bytes.or(r.payload_bytes).map(|n|n.to_string())})).collect::<Vec<_>>();
- Ok(Reply::Service(json!({"rows":rows,"cache":snapshot.preferences.cache,"revision":snapshot.revision.to_string(),"images":images.map(|p|p.display().to_string())})))
- }
- Action::OpenFolder{class}=>{
- let path=match class{Class::Metadata=>paths.data_dir().to_owned(),Class::Settings=>paths.config_dir().to_owned(),Class::Cache=>paths.cache_dir().to_owned(),Class::Downloads=>paths.downloads_dir(),Class::Images=>images.ok_or(Error::InvalidFolder)?};
- if !path.is_absolute()||!path.is_dir(){return Err(Error::InvalidFolder);}
- open::launch(path.as_os_str())
- }
- _=>cache.maintain(|store|{
- match action{
- Action::Policy{revision,cache}=>{
- state.with_settings(&client,|s|{
- if revision!=snapshot.revision.to_string(){return Err(Error::Stale);}
- s.preferences.apply(snapshot.revision,|p|p.cache=cache).map_err(|_|Error::Unavailable)?;
- s.broadcast_preferences();Ok(())})?;
- let p=cache.policy();store.set_thumbnail_ttl(p.thumbnail_ttl);store.set_limit(p.max_bytes)
- }
- Action::ClearThumbnails{}=>store.clear_thumbnails(),
- Action::ClearNamed{}=>store.clear_all_named(),
- Action::ClearCache{}=>store.clear(),
- Action::Expire{}=>store.expire(),
- Action::Compact{}=>store.compact().map(|_|0),
- _=>return Err(Error::InvalidArguments)
- }.map_err(|_|Error::FileFailed)?;
- Ok(Reply::Done)
- })
- }
- }).await.map_err(|_|Error::Unavailable)?
+    tokio::task::spawn_blocking(move || -> Result<Reply> {
+        let state = app.state::<Bridge>();
+        state.with_settings(&client, |_| Ok(()))?;
+        match action {
+            Action::Favorites { site } => state.with_settings(&client, |s| {
+                let site = super::preferences::site_id(&site)?;
+                let tags = s
+                    .tag_store()?
+                    .favorites(&site)
+                    .map_err(|_| Error::Unavailable)?;
+                Ok(Reply::Service(
+                    json!({"tags":tags.iter().map(|t|t.as_str()).collect::<Vec<_>>()}),
+                ))
+            }),
+            Action::RemoveFavorite { site, tag } => state.with_settings(&client, |s| {
+                let site = super::preferences::site_id(&site)?;
+                let tag = booru_core::Tag::new(&tag).map_err(|_| Error::InvalidArguments)?;
+                s.tag_store()?
+                    .favorite(&site, &tag, false)
+                    .map_err(|_| Error::Unavailable)?;
+                Ok(Reply::Done)
+            }),
+            Action::Diagnostics {} => {
+                let size = std::fs::metadata(paths.cache_file()).ok().map(|m| m.len());
+                let text = crate::diagnostics::report(size);
+                let token = getrandom::u64()
+                    .map_err(|_| Error::Unavailable)?
+                    .to_string();
+                state.with_settings(&client, |s| {
+                    s.report = Some((client.clone(), token.clone(), text.as_str().into()));
+                    Ok(())
+                })?;
+                Ok(Reply::Service(json!({"text":text,"token":token})))
+            }
+            Action::Github {} => open::page("https://github.com/djOB2EOTWQW1/boorur"),
+            Action::Issue {} => open::page("https://github.com/djOB2EOTWQW1/boorur/issues/new"),
+            Action::Inventory {} => {
+                let rows = booru_storage::inventory(&paths)
+                    .map_err(|_| Error::Unavailable)?
+                    .into_iter()
+                    .map(|r| {
+                        json!({
+                        "class":format!("{:?}",r.class),
+                        "path":r.path.map(|p|p.display().to_string()),
+                        "bytes":r.file_bytes.or(r.payload_bytes).map(|n|n.to_string())
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(Reply::Service(json!({
+                "rows":rows,"cache":snapshot.preferences.cache,
+                "revision":snapshot.revision.to_string(),
+                "images":images.map(|p|p.display().to_string())
+                })))
+            }
+            Action::OpenFolder { class } => {
+                let path = match class {
+                    Class::Metadata => paths.data_dir().to_owned(),
+                    Class::Settings => paths.config_dir().to_owned(),
+                    Class::Cache => paths.cache_dir().to_owned(),
+                    Class::Downloads => paths.downloads_dir(),
+                    Class::Images => images.ok_or(Error::InvalidFolder)?,
+                };
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err(Error::InvalidFolder);
+                }
+                open::launch(path.as_os_str())
+            }
+            _ => cache.maintain(|store| {
+                match action {
+                    Action::Policy { revision, cache } => {
+                        state.with_settings(&client, |s| {
+                            if revision != snapshot.revision.to_string() {
+                                return Err(Error::Stale);
+                            }
+                            s.preferences
+                                .apply(snapshot.revision, |p| p.cache = cache)
+                                .map_err(|_| Error::Unavailable)?;
+                            s.broadcast_preferences();
+                            Ok(())
+                        })?;
+                        let p = cache.policy();
+                        store.set_thumbnail_ttl(p.thumbnail_ttl);
+                        store.set_limit(p.max_bytes)
+                    }
+                    Action::ClearThumbnails {} => store.clear_thumbnails(),
+                    Action::ClearNamed {} => store.clear_all_named(),
+                    Action::ClearCache {} => store.clear(),
+                    Action::Expire {} => store.expire(),
+                    Action::Compact {} => store.compact().map(|_| 0),
+                    _ => return Err(Error::InvalidArguments),
+                }
+                .map_err(|_| Error::FileFailed)?;
+                Ok(Reply::Done)
+            }),
+        }
+    })
+    .await
+    .map_err(|_| Error::Unavailable)?
 }
 
 fn portable(snapshot: &booru_storage::PreferenceSnapshot) -> Result<String> {
@@ -267,6 +331,8 @@ fn portable(snapshot: &booru_storage::PreferenceSnapshot) -> Result<String> {
         serde_json::from_slice(&snapshot.export().map_err(|_| Error::Unavailable)?)
             .map_err(|_| Error::Unavailable)?;
     data["version"] = json!(2);
+    data["suggestions"] = json!(p.suggestions);
+    data["download_quality"] = json!(super::dto::quality(p.downloads.quality()));
     data["personalization"] = json!(p.personalization);
     data["interface_scale"] = json!(p.interface_scale);
     data["color_transitions"] = json!(p.color_transitions);

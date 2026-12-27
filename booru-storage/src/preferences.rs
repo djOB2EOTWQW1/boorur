@@ -231,6 +231,8 @@ impl DownloadPreferences {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GuiPreferences {
+    #[serde(skip_serializing_if = "is_enabled")]
+    pub suggestions: bool,
     #[serde(
         skip_serializing_if = "CacheSettings::is_default",
         deserialize_with = "settings_object"
@@ -282,10 +284,14 @@ pub struct GuiPreferences {
     ratings: BTreeMap<String, Vec<StoredRating>>,
 }
 
+fn is_enabled(value: &bool) -> bool {
+    *value
+}
 impl Default for GuiPreferences {
     fn default() -> Self {
         Self {
             cache: Default::default(),
+            suggestions: true,
             personalization: Default::default(),
             language: Language::English,
             default_site: SiteId::new("yande.re").unwrap(),

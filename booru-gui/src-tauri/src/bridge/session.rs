@@ -48,7 +48,7 @@ pub fn online(previews: Previews) -> Result<Session> {
 
 #[cfg(not(feature = "bridge-offline"))]
 pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session> {
-    let cache = storage::cache(paths)?;
+    let (cache, preferences) = storage::cache(paths)?;
     let store = Arc::new(DiskDownloadStore::from_paths(paths));
     let facade = AppFacade::new(
         Arc::new(HttpThumbnailSource::new().map_err(|_| Error::Unavailable)?),
@@ -56,19 +56,26 @@ pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session
         Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
         store,
     );
-    Session::new(facade, cache, paths, None, previews, |site| match site {
-        booru_api::gelbooru::SITE => {
-            let credentials =
-                booru_storage::SiteCredentials::load(&booru_core::SiteId::new(site).unwrap())?;
-            Ok(Arc::new(booru_api::gelbooru::GelbooruProvider::new(
-                &credentials.account,
-                &credentials.api_key,
-            )?))
-        }
-        "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
-        "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
-        _ => Err(Error::UnknownSite),
-    })
+    Session::new(
+        facade,
+        (cache, preferences),
+        paths,
+        None,
+        previews,
+        |site| match site {
+            booru_api::gelbooru::SITE => {
+                let credentials =
+                    booru_storage::SiteCredentials::load(&booru_core::SiteId::new(site).unwrap())?;
+                Ok(Arc::new(booru_api::gelbooru::GelbooruProvider::new(
+                    &credentials.account,
+                    &credentials.api_key,
+                )?))
+            }
+            "danbooru" => Ok(Arc::new(DanbooruProvider::new()?)),
+            "yande.re" => Ok(Arc::new(YandereProvider::new()?)),
+            _ => Err(Error::UnknownSite),
+        },
+    )
 }
 
 // Replacing a subscription closes its old channel producer, including on reload.
@@ -180,14 +187,14 @@ pub struct Session {
 impl Session {
     pub fn new(
         facade: AppFacade,
-        cache: booru_storage::DiskThumbnailCache,
+        stores: (booru_storage::DiskThumbnailCache, PreferenceStore),
         paths: &AppPaths,
         offline_folder: Option<PathBuf>,
         previews: Previews,
         provider: fn(&str) -> Result<Arc<dyn Provider>>,
     ) -> Result<Self> {
         let jobs = facade.downloads();
-        let preferences = PreferenceStore::open(paths).map_err(|_| Error::Unavailable)?;
+        let (cache, preferences) = stores;
         preferences::site_id(preferences.snapshot().preferences.default_site.as_str())?;
         let ratings = booru_storage::AppConfig::load(paths)
             .map_err(|_| Error::Unavailable)?
@@ -1149,6 +1156,9 @@ impl Session {
                 let events = self.events.clone().ok_or(Error::Stale)?;
                 let context = self.tab.context.to_string();
                 self.tab.suggestions = None;
+                if !self.preferences.snapshot().preferences.suggestions {
+                    return Ok(Reply::Done);
+                }
                 let site = self.site()?;
                 site.set_input(&prefix, limit);
                 self.tab.suggestions = Some(subscribe(site.suggestions(), events, move |state| {

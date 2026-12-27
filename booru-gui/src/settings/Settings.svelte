@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Storage from './storage/Storage.svelte';
+  import { otherText as more, logText } from '../text/maintenance';
   import Logs from './logs/Logs.svelte';
   import Layout from './Layout.svelte';
   import Themes from './themes/Themes.svelte';
@@ -95,6 +97,7 @@
   let custom = $derived(preferences && current(preferences));
   let wheel = $derived(custom ? wheelMode(custom.profiles[custom.active]!.bindings) : false);
   let section = $state<Section>('general');
+  let favoriteRevision = $state(0);
   let site = $state<Site>('yande.re');
   let query = $state('');
   let error = $state('');
@@ -226,6 +229,7 @@
   }
 
   function chooseSection(next: Section) {
+    document.querySelector('main')?.scrollTo(0, 0);
     if (next !== section) {
       userId = '';
       key = '';
@@ -281,7 +285,7 @@
             <button
               type="button"
               class:current={shown === item}
-              class:divider={index === 2}
+              class:divider={index === 2 || item === 'storage' || item === 'logs'}
               aria-current={shown === item ? 'page' : undefined}
               onclick={() => chooseSection(item)}
             >
@@ -300,6 +304,11 @@
                     height="13"
                     rx="2"
                   /><path d="M8 21h8m-4-4v4M3 9h18" />
+                {:else if item === 'search'}<circle cx="10" cy="10" r="6" /><path d="m15 15 6 6" />
+                {:else if item === 'storage'}<path d="M3 16 6 4h12l3 12v4H3zM3 15h18M6 17h3" />
+                {:else if item === 'about'}<circle cx="12" cy="12" r="9" /><path
+                    d="M12 11v6M12 7v2"
+                  />
                 {:else if item === 'logs'}<path
                     d="M4 3h16v18H4zM7 8h10M7 12h10M7 16h6"
                   />{:else if item === 'blacklist'}<path
@@ -330,7 +339,51 @@
       {#if shown}
         <h1>{sectionText[shown]}</h1>
         <fieldset class="page" disabled={busy}>
-          {#if shown === 'logs'}<Logs service={api.service} />{:else if shown === 'general'}
+          {#if shown === 'storage'}<Storage service={api.service} />
+          {:else if shown === 'search'}
+            <label class="row">
+              {more.suggestions}<input
+                type="checkbox"
+                checked={preferences.suggestions !== false}
+                onchange={(e) => edit({ kind: 'suggestions', enabled: e.currentTarget.checked })}
+              />
+            </label>
+            <h2>{more.favorites}</h2>
+            <select aria-label={text.defaultSite} bind:value={site}>
+              {#each Object.entries(sites) as [id, name]}<option value={id}>{name}</option>{/each}
+            </select>
+            {#key favoriteRevision}{#await api.service({ kind: 'favorites', site })}<p>
+                  {text.loading}
+                </p>{:then result}
+                {#each result.tags as tag}<div class="row">
+                    <span>{tag}</span><button
+                      onclick={() => {
+                        if (confirm(more.confirm))
+                          void perform(async () => {
+                            await api!.service({ kind: 'remove_favorite', site, tag });
+                            favoriteRevision++;
+                          });
+                      }}
+                    >
+                      {more.remove}
+                    </button>
+                  </div>{:else}<p>{more.none}</p>{/each}
+              {:catch}<p role="alert">{logText.failed}</p>{/await}{/key}
+          {:else if shown === 'about'}
+            {#await api.service({ kind: 'version' }) then info}<h2>
+                boorur {info.version}
+              </h2>{:catch}<p role="alert">{logText.failed}</p>{/await}
+            <div class="site-options">
+              <button onclick={() => perform(() => api!.service({ kind: 'github' }))}>
+                {more.github}
+              </button>
+              <button onclick={() => perform(() => api!.service({ kind: 'issue' }))}>
+                {more.issue}
+              </button>
+              <button onclick={() => chooseSection('logs')}>{logText.logs}</button>
+            </div>
+            <p>{more.manual}</p>
+          {:else if shown === 'logs'}<Logs service={api.service} />{:else if shown === 'general'}
             <div class="row"><span>{text.language}</span><span>{text.english}</span></div>
             <label class="row">
               <span>{text.defaultSite}</span>
@@ -409,6 +462,13 @@
             {@render themeSelect(preferences)}
             {@render scaleSelect(preferences)}
             {@render folderRow(preferences)}
+            <div class="row">
+              <small>{more.help}</small><button
+                onclick={() => perform(() => api!.service({ kind: 'export_settings' }))}
+              >
+                {more.export}
+              </button>
+            </div>
           {:else if shown === 'keybindings' && custom}<Keybindings
               value={custom}
               save={personalize}
@@ -713,6 +773,7 @@
               </button>
             {/if}
           {:else}
+            <p>{more.private}</p>
             <label class="row">
               <span>{text.history}</span><select value={preferences.history} onchange={setHistory}>
                 {#each Object.entries(historyNames) as [id, name] (id)}<option value={id}>

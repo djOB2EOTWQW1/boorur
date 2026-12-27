@@ -1,4 +1,10 @@
-import { logText } from '../text/maintenance';
+import {
+  logText,
+  otherText as other,
+  storageText,
+  usageNames,
+  cacheActions,
+} from '../text/maintenance';
 import { ui } from '../text/personalization';
 import { t } from '../text/catalog';
 import type { HistoryPolicy, Preferences } from '../bridge/types';
@@ -20,7 +26,25 @@ export function acceptPreferences(current: Preferences | undefined, incoming: Pr
 }
 
 const searchLabels: Record<Section, readonly string[]> = {
+  search: [other.suggestions, other.favorites, other.remove, ...Object.values(sites)],
+  storage: [
+    storageText.limit,
+    storageText.ttl,
+    storageText.usage,
+    storageText.open,
+    storageText.move,
+    storageText.clean,
+    storageText.backup,
+    storageText.restore,
+    storageText.apply,
+    storageText.images,
+    ...Object.values(usageNames),
+    ...Object.values(cacheActions),
+  ],
+  about: [other.github, other.issue, other.manual, 'Version'],
   general: [
+    other.export,
+
     text.language,
     text.english,
     text.defaultSite,
@@ -104,16 +128,24 @@ const searchLabels: Record<Section, readonly string[]> = {
   ],
   bookmarks: [t('bmAuto'), t('bmAutoHint')],
   keybindings: [t('keybindings'), ui.mouse],
-  privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
+  privacy: [other.private, text.history, ...Object.values(historyNames), text.clearHistory],
   logs: Object.values(logText),
 };
 
 export function findSettings(query: string) {
   const words = query.toLowerCase().trim().split(/\s+/);
-  return sections.filter((section) => {
+  const direct = sections.filter((section) => {
     const searchable = [sectionText[section], ...searchLabels[section]].join(' ').toLowerCase();
     return words.every((word) => searchable.includes(word));
   });
+  if (direct.length) return direct;
+  const help: Partial<Record<Section, string>> = {
+    general: other.help,
+    storage: Object.values(storageText).join(' '),
+  };
+  return sections.filter((section) =>
+    words.every((word) => help[section]?.toLowerCase().includes(word)),
+  );
 }
 
 const days: Record<HistoryPolicy, number> = {

@@ -146,6 +146,7 @@ export type Personalization = {
   layout: Record<string, string[]>;
 };
 export type Preferences = {
+  suggestions?: boolean;
   personalization?: Personalization;
   revision: string;
   reset_site?: boolean;
@@ -186,6 +187,7 @@ export type Preferences = {
 };
 export type FolderChoice = { token: string; path: string };
 export type PreferenceEdit =
+  | { kind: 'suggestions'; enabled: boolean }
   | { kind: 'personalize'; value: Personalization }
   | { kind: 'reset_personalization' }
   | { kind: 'resets'; site: boolean; restart: boolean; search: boolean }

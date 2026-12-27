@@ -29,7 +29,7 @@ it('identifies history changes that reduce retention', () => {
 });
 it('makes download quality and path components discoverable', () => {
   expect(findSettings('Sample filename')).toEqual(['downloads']);
-  expect(findSettings('Download folder')).toEqual(['general', 'downloads']);
+  expect(findSettings('Download folder')).toEqual(['general', 'downloads', 'storage']);
 });
 it('locates automatic original downloads in Bookmarks', () => {
   expect(findSettings('adding a bookmark')).toEqual(['bookmarks']);
@@ -39,4 +39,15 @@ it('locates viewer quality and wheel controls', () => {
 });
 it('locates the diagnostics tab and its metrics', () => {
   expect(findSettings('diagnostics RAM')).toEqual(['logs']);
+});
+it('locates maintenance, privacy, search and project controls', () => {
+  for (const [query, target] of [
+    ['backup', 'storage'],
+    ['cache limit', 'storage'],
+    ['private tabs', 'privacy'],
+    ['suggestions', 'search'],
+    ['GitHub', 'about'],
+    ['export settings', 'general'],
+  ])
+    expect(findSettings(query!)).toContain(target);
 });

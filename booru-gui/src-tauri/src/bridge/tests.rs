@@ -2102,3 +2102,26 @@ async fn retry_only_visible_thumbnail_and_service_failure() {
     c.call(retry).await.unwrap();
     c.event(failure).await;
 }
+#[tokio::test]
+async fn portable_settings_keep_styles_and_exclude_personal_data() {
+    let c = Client::new();
+    let profile = c
+        .bridge
+        .with_client(&c.scope(), |s| s.portable_settings())
+        .unwrap();
+    let data: Value = serde_json::from_str(&profile).unwrap();
+    assert!(data.get("personalization").is_some());
+    assert_eq!(data["suggestions"], true);
+    for key in [
+        "ratings",
+        "account",
+        "history",
+        "default_site",
+        "directory",
+        "favorites",
+        "rules",
+        "welcome_completed",
+    ] {
+        assert!(data.get(key).is_none());
+    }
+}
