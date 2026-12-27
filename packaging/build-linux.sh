@@ -2,8 +2,8 @@
 set -euo pipefail
 
 case "${1:-}" in
-  deb|pacman) bundle=$1 ;;
-  *) printf 'Usage: %s deb|pacman\n' "$0" >&2; exit 2 ;;
+  deb|pacman|appimage) bundle=$1 ;;
+  *) printf 'Usage: %s deb|pacman|appimage\n' "$0" >&2; exit 2 ;;
 esac
 
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
@@ -26,10 +26,21 @@ export XDG_CACHE_HOME="$target/xdg-cache"
 export npm_config_cache="$target/npm-cache"
 cd -- "$repo/booru-gui"
 version=$(node -p 'require("./package.json").version')
-npm run tauri build -- --ci --no-sign --no-binary-patching \
+bundle_options=()
+if [[ $bundle == appimage ]]; then
+  export APPIMAGE_EXTRACT_AND_RUN=1
+else
+  bundle_options+=(--no-binary-patching)
+fi
+npm run tauri build -- --ci --no-sign "${bundle_options[@]}" \
   --config src-tauri/release-linux.json --bundles "$bundle" -- --locked
 
 case "$bundle" in
+  appimage)
+    package="boorur_${version}_amd64.AppImage"
+    install -m755 "$target/release/bundle/appimage/$package" "$work/$package"
+    files=("$package")
+    ;;
   deb)
     package="boorur_${version}_amd64.deb"
     cp -- "$target/release/bundle/deb/$package" "$work/"
