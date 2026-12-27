@@ -14,12 +14,12 @@ case "${1:-}" in
 
     if command -v pacman >/dev/null; then
       "${as_root[@]}" pacman -Syu --noconfirm --needed curl ca-certificates git base-devel \
-        pkgconf gtk3 webkit2gtk-4.1 librsvg openssl libayatana-appindicator xz
+        pkgconf gtk3 webkit2gtk-4.1 librsvg openssl libayatana-appindicator webp-pixbuf-loader xz
     else
       "${as_root[@]}" apt-get update
       "${as_root[@]}" apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl git pkg-config xz-utils libssl-dev \
-        libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
+        libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev webp-pixbuf-loader
     fi
 
     if ! command -v rustup >/dev/null; then
