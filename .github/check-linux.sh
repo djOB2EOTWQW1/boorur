@@ -48,6 +48,12 @@ case "${1:-}" in
     npm --prefix booru-gui ci
     ;;
   check)
+    if command -v pacman >/dev/null; then
+      # In a container pacman cannot isolate its loader-cache hook from the network.
+      # Run the hook here after the workflow has disconnected the container.
+      gdk-pixbuf-query-loaders --update-cache
+    fi
+
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --offline --locked -- -D warnings
     cargo test --workspace --offline --locked
