@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { activate } from '../actions/registry';
+  import { current } from '../settings/keybindings/profile';
   import { onMount } from 'svelte';
   import { BridgeFailure, connect, type Client, type ClientUpdate } from '../bridge/client';
   import type { PreferenceEdit, Preferences } from '../bridge/types';
@@ -35,6 +37,8 @@
 
   function accept(incoming: Preferences) {
     snapshot = acceptPreferences(snapshot, incoming);
+    const v = current(snapshot);
+    activate(v.profiles[v.active]!.bindings);
   }
 
   function listen(handler: (event: ClientUpdate) => void) {

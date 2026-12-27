@@ -1,4 +1,38 @@
 <script lang="ts">
+  import { ui } from '../text/personalization';
+  import { current, swapWheel, wheelMode } from './keybindings/profile';
+  import Keybindings from './keybindings/Keybindings.svelte';
+  import type { Personalization } from '../bridge/types';
+  function personalize(value: Personalization) {
+    void edit({ kind: 'personalize', value });
+  }
+  function exchange(theme: boolean, out: boolean) {
+    const v = structuredClone(custom!);
+    const revision = preferences!.revision;
+    void perform(async () => {
+      const payload = theme ? v.themes[v.selected!] : v.profiles[v.active];
+      const { text } = await api!.transfer(
+        theme,
+        out ? JSON.stringify({ kind: theme ? 'theme' : 'profile', version: 1, payload }) : null,
+      );
+      if (!text || out) return;
+      const data = JSON.parse(text).payload;
+      const items = theme ? v.themes : v.profiles;
+      const base = data.name.slice(0, 16);
+      let i = 1;
+      while (items.some((item) => item.name === data.name)) data.name = base + ' ' + ++i;
+      if (theme) v.selected = v.themes.push(data) - 1;
+      else v.active = v.profiles.push(data) - 1;
+      await save(revision, { kind: 'personalize', value: v });
+    });
+  }
+  function swap(checked: boolean) {
+    const v = structuredClone(custom!);
+    const p = v.profiles[v.active]!;
+    if (wheelMode(p.bindings) === null && !confirm(ui.replace)) return;
+    p.bindings = swapWheel(p.bindings, checked);
+    personalize(v);
+  }
   import DownloadScheme from './DownloadScheme.svelte';
   import Editor from '../blacklist/Editor.svelte';
   import { t } from '../text/catalog';
@@ -50,6 +84,9 @@
 
   let api = $state.raw<Awaited<ReturnType<typeof connectSettings>>>();
   let preferences = $state.raw<Preferences>();
+
+  let custom = $derived(preferences && current(preferences));
+  let wheel = $derived(custom ? wheelMode(custom.profiles[custom.active]!.bindings) : false);
   let section = $state<Section>('general');
   let site = $state<Site>('yande.re');
   let query = $state('');
@@ -258,7 +295,9 @@
                 {:else if item === 'blacklist'}<path
                     d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6"
                   />
-                {:else if item === 'viewer'}<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
+                {:else if item === 'keybindings'}<path
+                    d="M2 5h20v14H2zM5 9h14M5 12h14M8 15h8"
+                  />{:else if item === 'viewer'}<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
                 {:else if item === 'bookmarks'}<path d="M5 3h14v18l-7-5-7 5Z" />
                 {:else if item === 'downloads'}<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
                 {:else if item === 'sites'}<circle cx="12" cy="12" r="9" /><path
@@ -360,7 +399,14 @@
             {@render themeSelect(preferences)}
             {@render scaleSelect(preferences)}
             {@render folderRow(preferences)}
-          {:else if shown === 'viewer'}
+          {:else if shown === 'keybindings' && custom}<Keybindings
+              value={custom}
+              save={personalize}
+              exchange={(out) => exchange(false, out)}
+              reset={() => {
+                if (confirm(ui.confirm)) void edit({ kind: 'reset_personalization' });
+              }}
+            />{:else if shown === 'viewer'}
             <label class="row">
               <span>{t('viewerQuality')}<small>{t('viewerHint')}</small></span>
               <select
@@ -379,13 +425,18 @@
             </label>
             {#each ['pin', 'swap'] as key}
               <label class="row">
-                <span>{t(key === 'pin' ? 'viewerPin' : 'viewerSwap')}</span>
+                <span>
+                  {t(key === 'pin' ? 'viewerPin' : 'viewerSwap')}{key === 'swap' && wheel === null
+                    ? ' · ' + ui.custom
+                    : ''}
+                </span>
                 <input
                   type="checkbox"
-                  checked={key === 'pin' ? preferences.viewer.pin : preferences.viewer.swap}
+                  checked={key === 'pin' ? preferences.viewer.pin : wheel === true}
                   onchange={(e) => {
                     const checked = e.currentTarget.checked;
                     e.currentTarget.checked = !checked;
+                    if (key === 'swap') return swap(checked);
                     void edit({
                       kind: 'viewer',
                       viewer: { ...preferences!.viewer, [key]: checked },

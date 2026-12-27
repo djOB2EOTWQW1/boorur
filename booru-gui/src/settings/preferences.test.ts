@@ -14,7 +14,7 @@ it('searches settings across sections by all query words', () => {
   expect(findSettings('interface scale')).toEqual(['general', 'appearance']);
   expect(findSettings('gelbooru account')).toEqual(['sites']);
   expect(findSettings('search history')).toEqual(['privacy']);
-  expect(findSettings('keybindings')).toEqual([]);
+  expect(findSettings('keybindings')).toEqual(['keybindings']);
   expect(findSettings('API key')).toContain('sites');
   expect(findSettings('Verify and save')).toEqual(['sites']);
   expect(findSettings('Use inherited ratings')).toEqual(['sites']);

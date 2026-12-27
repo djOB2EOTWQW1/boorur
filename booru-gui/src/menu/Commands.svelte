@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveKey } from '../actions/keyboard';
   import { t } from '../text/catalog';
   import { sites } from '../text/search';
   import { labels } from '../text/downloads';
@@ -42,7 +43,7 @@
     if (!root.contains(e.target as Node)) dismiss();
   }}
   onkeydown={(e) => {
-    if (e.key === 'Escape' && (popup || section)) {
+    if (resolveKey(e, false, 'menu') === 'menu.dismiss' && (popup || section)) {
       e.preventDefault();
       dismiss();
     }

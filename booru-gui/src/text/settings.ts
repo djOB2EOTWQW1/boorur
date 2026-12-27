@@ -9,6 +9,7 @@ export const sectionText = {
   downloads: t('downloads.downloads'),
   bookmarks: t('settings.startup.bookmarks'),
   viewer: t('viewerTitle'),
+  keybindings: t('keybindings'),
   privacy: t('settings.section.privacy'),
 } as const;
 

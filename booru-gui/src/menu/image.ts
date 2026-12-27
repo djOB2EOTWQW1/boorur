@@ -1,4 +1,4 @@
-import { actions, bindingLabel, type ActionId } from '../actions/registry';
+import { actions, effective, bindingLabel, type ActionId } from '../actions/registry';
 import type { SearchPost } from '../bridge/types';
 import { t } from '../text/catalog';
 
@@ -14,8 +14,11 @@ function hint(id: ActionId) {
   const action = actions.find((a) => a.id === id);
   return action
     ? bindingLabel({
-        ...action,
-        bindings: action.bindings.filter((k) => k !== 'DoubleClick'),
+        id: '',
+        label: action.label,
+        context: action.context,
+
+        bindings: effective(action).filter((k) => k !== 'DoubleClick'),
       }).replace(/\b[a-z]\b/g, (x) => x.toUpperCase())
     : '';
 }
@@ -52,7 +55,7 @@ export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
   item(0, 'viewer', t('openViewer'), '', viewable, 'feed.view');
   item(0, 'window', t('newViewer'), '', viewable);
   item(1, 'download', t('downloads.download'), '', !unavailable, 'post.download');
-  item(1, 'save', t('downloads.saveAs'), '', !unavailable);
+  item(1, 'save', t('downloads.saveAs'), '', !unavailable, 'post.saveAs');
   item(1, 'bookmark', t('bmChoose'), t('bmAdd'), true, 'post.bookmark');
   item(1, 'folder', t('bmNew') + '…', t('bmAdd'));
   item(1, 'rules', t('bmRules'), t('bmAdd'));
@@ -77,7 +80,7 @@ export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
   item(2, 'why', t('ruleWhy'), t('blacklist'), !!post.returned);
   item(2, 'addRule', t('ruleAdd') + '…', t('blacklist'));
   item(2, 'editRules', t('editRules'), t('blacklist'));
-  item(3, 'browser', t('downloads.browser'));
+  item(3, 'browser', t('downloads.browser'), '', true, 'post.openPage');
   item(3, 'information', t('postInformation'));
   return rows;
 }

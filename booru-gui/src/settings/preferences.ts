@@ -1,3 +1,4 @@
+import { ui } from '../text/personalization';
 import { t } from '../text/catalog';
 import type { HistoryPolicy, Preferences } from '../bridge/types';
 import {
@@ -95,6 +96,7 @@ const searchLabels: Record<Section, readonly string[]> = {
     t('viewerPin'),
   ],
   bookmarks: [t('bmAuto'), t('bmAutoHint')],
+  keybindings: [t('keybindings'), ui.mouse],
   privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
 };
 

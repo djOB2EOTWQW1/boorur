@@ -3,6 +3,9 @@ type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  panImage: 'Pan image',
+  showImageMenu: 'Image menu',
+  keybindings: 'Keybindings',
   openPreview: 'Open preview',
   newViewer: 'Open in new window',
   imageCopy: 'Copy',

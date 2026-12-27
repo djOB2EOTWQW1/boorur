@@ -1,3 +1,4 @@
+import catalog from '../../../booru-storage/src/preferences/actions.json';
 import { t, type MessageKey } from '../text/catalog';
 
 export type Context =
@@ -16,80 +17,91 @@ function action<T extends string>(
   id: T,
   label: MessageKey,
   context: Context,
-  bindings: readonly string[],
+
   options: Pick<Action, 'allowInInput' | 'repeat'> = {},
 ) {
-  return { id, label, context, bindings, ...options };
+  return {
+    id,
+    label,
+    context,
+    bindings: catalog[id as keyof typeof catalog][1] as string[],
+    ...options,
+  };
 }
 
-export const fullscreen = action('window.toggleFullscreen', 'toggleFullscreen', 'global', ['F11'], {
+export const fullscreen = action('window.toggleFullscreen', 'toggleFullscreen', 'global', {
   allowInInput: true,
 });
 
-export const settings = action('window.openSettings', 'settings.title', 'global', []);
+export const settings = action('window.openSettings', 'settings.title', 'global');
 
 export const actions = [
   fullscreen,
+  action('viewer.details', 'errorDetails', 'viewer'),
+  action('viewer.retry', 'search.retry', 'viewer'),
+  action('viewer.pan', 'panImage', 'viewer'),
+  action('viewer.menu', 'showImageMenu', 'viewer'),
+  action('feed.menu', 'showImageMenu', 'feed'),
   settings,
-  action('tab.new', 'newTab', 'global', ['Ctrl+t'], { allowInInput: true }),
-  action('tab.ordinary', 'ordinaryTab', 'global', [], { allowInInput: true }),
-  action('tab.private', 'privateTab', 'global', ['Ctrl+Shift+n'], { allowInInput: true }),
-  action('tab.duplicate', 'duplicateTab', 'global', [], { allowInInput: true }),
-  action('tab.close', 'closeTab', 'global', ['Ctrl+w'], { allowInInput: true }),
-  action('tab.reopen', 'reopenTab', 'global', ['Ctrl+Shift+t'], { allowInInput: true }),
-  action('tab.next', 'nextTab', 'global', ['Ctrl+Tab'], { allowInInput: true }),
-  action('tab.unload', 'unloadTab', 'global', [], { allowInInput: true }),
-  action('tab.others', 'others', 'global', [], { allowInInput: true }),
-  action('menu.toggle', 'toggleMenu', 'global', ['Alt']),
-  action('menu.dismiss', 'dismissMenu', 'menu', ['Escape']),
-  action('tags.next', 'next', 'tags', ['ArrowDown'], { allowInInput: true, repeat: true }),
-  action('tags.previous', 'previous', 'tags', ['ArrowUp'], { allowInInput: true, repeat: true }),
-  action('tags.accept', 'accept', 'tags', ['Tab'], { allowInInput: true }),
-  action('tags.dismiss', 'dismiss', 'tags', ['Escape'], { allowInInput: true }),
-  action('tags.submit', 'submit', 'tags', ['Enter'], { allowInInput: true }),
-  action('tags.openBackground', 'openTagBackground', 'tags', ['Ctrl+Click']),
-  action('tags.openNow', 'openTag', 'tags', ['Ctrl+Shift+Click']),
-  action('tags.favorite', 'favoriteTags', 'tags', ['RightClick']),
-  action('tags.include', 'includeTag', 'tags', ['Click']),
-  action('tags.exclude', 'excludeTag', 'tags', ['Shift+Click']),
-  action('post.bookmark', 'bmAdd', 'feed', ['b']),
-  action('post.download', 'downloads.download', 'feed', ['Ctrl+s']),
-  action('post.saveAs', 'downloads.saveAs', 'feed', []),
-  action('post.openPage', 'downloads.browser', 'feed', []),
-  action('feed.view', 'openViewer', 'feed', ['DoubleClick', 'Enter']),
-  action('panel.dismiss', 'closePanel', 'panel', ['Escape'], { allowInInput: true }),
-  action('panel.widen', 'widenPanel', 'divider', ['ArrowLeft'], { repeat: true }),
-  action('panel.narrow', 'narrowPanel', 'divider', ['ArrowRight'], { repeat: true }),
-  action('panel.reset', 'resetPanel', 'divider', ['DoubleClick', 'Enter', ' ']),
-  action('feed.select', 'selectPost', 'feed', ['Click']),
-  action('feed.previous', 'previousPost', 'feed', ['ArrowLeft'], { repeat: true }),
-  action('feed.next', 'nextPost', 'feed', ['ArrowRight'], { repeat: true }),
-  action('feed.scaleUp', 'enlargeCards', 'feed', ['+', 'Ctrl+WheelUp'], { repeat: true }),
-  action('feed.scaleDown', 'shrinkCards', 'feed', ['-', '−', 'Ctrl+WheelDown'], { repeat: true }),
-  action('viewer.original', 'loadOriginal', 'viewer', ['o']),
-  action('viewer.pin', 'viewerPin', 'viewer', ['p']),
-  action('viewer.fit', 'viewerFit', 'viewer', ['f']),
-  action('viewer.width', 'viewerWidth', 'viewer', ['w']),
-  action('viewer.actual', 'viewerActual', 'viewer', ['1']),
-  action('viewer.exit', 'viewerExit', 'viewer', ['Escape']),
-  action('viewer.download', 'downloads.download', 'viewer', ['Ctrl+s']),
-  action('viewer.bookmark', 'bmAdd', 'viewer', ['b']),
-  action('viewer.previous', 'previousPost', 'viewer', ['ArrowLeft', 'Ctrl+WheelUp'], {
+  action('tab.new', 'newTab', 'global', { allowInInput: true }),
+  action('tab.ordinary', 'ordinaryTab', 'global', { allowInInput: true }),
+  action('tab.private', 'privateTab', 'global', { allowInInput: true }),
+  action('tab.duplicate', 'duplicateTab', 'global', { allowInInput: true }),
+  action('tab.close', 'closeTab', 'global', { allowInInput: true }),
+  action('tab.reopen', 'reopenTab', 'global', { allowInInput: true }),
+  action('tab.next', 'nextTab', 'global', { allowInInput: true }),
+  action('tab.unload', 'unloadTab', 'global', { allowInInput: true }),
+  action('tab.others', 'others', 'global', { allowInInput: true }),
+  action('menu.toggle', 'toggleMenu', 'global'),
+  action('menu.dismiss', 'dismissMenu', 'menu'),
+  action('tags.next', 'next', 'tags', { allowInInput: true, repeat: true }),
+  action('tags.previous', 'previous', 'tags', { allowInInput: true, repeat: true }),
+  action('tags.accept', 'accept', 'tags', { allowInInput: true }),
+  action('tags.dismiss', 'dismiss', 'tags', { allowInInput: true }),
+  action('tags.submit', 'submit', 'tags', { allowInInput: true }),
+  action('tags.openBackground', 'openTagBackground', 'tags'),
+  action('tags.openNow', 'openTag', 'tags'),
+  action('tags.favorite', 'favoriteTags', 'tags'),
+  action('tags.include', 'includeTag', 'tags'),
+  action('tags.exclude', 'excludeTag', 'tags'),
+  action('post.bookmark', 'bmAdd', 'feed'),
+  action('post.download', 'downloads.download', 'feed'),
+  action('post.saveAs', 'downloads.saveAs', 'feed'),
+  action('post.openPage', 'downloads.browser', 'feed'),
+  action('feed.view', 'openViewer', 'feed'),
+  action('panel.dismiss', 'closePanel', 'panel', { allowInInput: true }),
+  action('panel.widen', 'widenPanel', 'divider', { repeat: true }),
+  action('panel.narrow', 'narrowPanel', 'divider', { repeat: true }),
+  action('panel.reset', 'resetPanel', 'divider'),
+  action('feed.select', 'selectPost', 'feed'),
+  action('feed.previous', 'previousPost', 'feed', { repeat: true }),
+  action('feed.next', 'nextPost', 'feed', { repeat: true }),
+  action('feed.scaleUp', 'enlargeCards', 'feed', { repeat: true }),
+  action('feed.scaleDown', 'shrinkCards', 'feed', { repeat: true }),
+  action('viewer.original', 'loadOriginal', 'viewer'),
+  action('viewer.pin', 'viewerPin', 'viewer'),
+  action('viewer.fit', 'viewerFit', 'viewer'),
+  action('viewer.width', 'viewerWidth', 'viewer'),
+  action('viewer.actual', 'viewerActual', 'viewer'),
+  action('viewer.exit', 'viewerExit', 'viewer'),
+  action('viewer.download', 'downloads.download', 'viewer'),
+  action('viewer.bookmark', 'bmAdd', 'viewer'),
+  action('viewer.previous', 'previousPost', 'viewer', {
     repeat: true,
   }),
-  action('viewer.next', 'nextPost', 'viewer', ['ArrowRight', 'Ctrl+WheelDown'], { repeat: true }),
-  action('viewer.zoomIn', 'zoomIn', 'viewer', ['WheelUp']),
-  action('viewer.zoomOut', 'zoomOut', 'viewer', ['WheelDown']),
-  action('video.pause', 'videoPause', 'video', [' '], { repeat: false }),
-  action('video.back', 'videoBack', 'video', ['Shift+ArrowLeft'], { repeat: true }),
-  action('video.forward', 'videoForward', 'video', ['Shift+ArrowRight'], { repeat: true }),
-  action('video.louder', 'videoLouder', 'video', ['ArrowUp'], { repeat: true }),
-  action('video.quieter', 'videoQuieter', 'video', ['ArrowDown'], { repeat: true }),
-  action('video.mute', 'videoMute', 'video', ['m'], { repeat: false }),
-  action('video.slower', 'videoSlower', 'video', ['['], { repeat: true }),
-  action('video.faster', 'videoFaster', 'video', [']'], { repeat: true }),
-  action('video.reset', 'videoReset', 'video', ['Backspace'], { repeat: false }),
-  action('video.toggleControls', 'toggleVideoControls', 'video', ['Tab']),
+  action('viewer.next', 'nextPost', 'viewer', { repeat: true }),
+  action('viewer.zoomIn', 'zoomIn', 'viewer'),
+  action('viewer.zoomOut', 'zoomOut', 'viewer'),
+  action('video.pause', 'videoPause', 'video', { repeat: false }),
+  action('video.back', 'videoBack', 'video', { repeat: true }),
+  action('video.forward', 'videoForward', 'video', { repeat: true }),
+  action('video.louder', 'videoLouder', 'video', { repeat: true }),
+  action('video.quieter', 'videoQuieter', 'video', { repeat: true }),
+  action('video.mute', 'videoMute', 'video', { repeat: false }),
+  action('video.slower', 'videoSlower', 'video', { repeat: true }),
+  action('video.faster', 'videoFaster', 'video', { repeat: true }),
+  action('video.reset', 'videoReset', 'video', { repeat: false }),
+  action('video.toggleControls', 'toggleVideoControls', 'video'),
 ] as const;
 
 export type ActionId = (typeof actions)[number]['id'];
@@ -113,7 +125,16 @@ export function indexBindings<T extends Action>(entries: readonly T[]) {
   return contexts;
 }
 
-const bindings = indexBindings(actions);
+let bindings = indexBindings(actions);
+let custom: Record<string, string[]> = {};
+export function activate(map: Record<string, string[]>) {
+  const index = indexBindings(actions.map((a) => ({ ...a, bindings: map[a.id] ?? a.bindings })));
+  custom = map;
+  bindings = index;
+}
+export function effective(a: Action) {
+  return custom[a.id] ?? a.bindings;
+}
 
 export function lookup(binding: string, context: Context, global = false) {
   return (
@@ -137,7 +158,9 @@ export function chord(event: Modifiers, key: string, shift = event.shiftKey) {
 }
 
 export function bindingLabel(action: Action) {
-  return action.bindings.map((binding) => (binding === ' ' ? 'Space' : binding)).join(' / ');
+  return effective(action)
+    .map((binding) => (binding === ' ' ? 'Space' : binding))
+    .join(' / ');
 }
 
 export const actionLabel = (action: Action) => t(action.label);

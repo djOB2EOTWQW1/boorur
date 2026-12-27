@@ -267,7 +267,9 @@
           aria-pressed={post.selection === focus}
           oncontextmenu={(e) => {
             e.preventDefault();
-            why(e, post.selection);
+            const action = resolvePointer(e, 'feed');
+            if (action === 'feed.menu' || e.button === 0) why(e, post.selection);
+            if (action === 'feed.select') choose(item.index);
           }}
           onkeydown={(e) => {
             if (resolveKey(e, false, 'feed') === 'feed.view') {
@@ -277,6 +279,7 @@
           }}
           onclick={(event) => {
             const action = resolvePointer(event, 'feed');
+            if (action === 'feed.menu') why(event, post.selection);
             if (action === 'feed.view') openViewer(post.selection);
             if (event.detail === 0 || action === 'feed.select') choose(item.index);
           }}

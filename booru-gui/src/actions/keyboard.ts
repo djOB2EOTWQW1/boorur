@@ -10,6 +10,8 @@ export function resolveKey(
 ): ActionId | undefined {
   if (event.defaultPrevented || event.isComposing || event.key === 'Alt' || event.key === 'Process')
     return;
+  if (editing && !event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1)
+    return;
   const key = /^[A-Z]$/.test(event.key) ? event.key.toLowerCase() : event.key;
   const action = lookup(chord(event, key, key === '+' ? false : event.shiftKey), context, true);
   if (!action || (editing && !action.allowInInput) || (event.repeat && !action.repeat)) return;

@@ -161,7 +161,9 @@
           if (selected?.selection === id) settingsIssue = describe(e);
         });
     } else if (action === 'tags.include' || action === 'tags.exclude')
-      input = [input.trim(), (e.shiftKey ? '-' : '') + tag].filter(Boolean).join(' ');
+      input = [input.trim(), (action === 'tags.exclude' ? '-' : '') + tag]
+        .filter(Boolean)
+        .join(' ');
   }
   let chain = Promise.resolve();
   function command(op: Operation, key?: string, query: string[] = [], background = false) {
@@ -376,6 +378,11 @@
     }
     if (!library && !downloads && !menu && !popup && selected) {
       const action = resolveKey(event, isEditing(event.target), 'feed');
+      if (action === 'post.saveAs' || action === 'post.openPage' || action === 'feed.menu') {
+        event.preventDefault();
+        blacklist.invoke(selected, action);
+        return;
+      }
       if (action === 'post.download') {
         event.preventDefault();
         blacklist.download(selected);
@@ -410,6 +417,16 @@
       return;
     }
     const action = resolveKey(event, isEditing(event.target));
+    if (action === 'window.openSettings') {
+      event.preventDefault();
+      void openSettings();
+      return;
+    }
+    if (action === 'menu.toggle' && !downloads) {
+      event.preventDefault();
+      void toggleMenu();
+      return;
+    }
     if (action?.startsWith('tab.') && !downloads) {
       event.preventDefault();
       command(action.slice(4) as Operation);
@@ -428,9 +445,15 @@
 
   async function keyup(event: KeyboardEvent) {
     if (event.key === 'Control') void chain.then(() => navigation.end());
-    if (alt.keyup(event, false, library || !!adding || downloads || quit?.open) !== 'menu.toggle')
+    if (
+      alt.keyup(event, isEditing(event.target), library || !!adding || downloads || quit?.open) !==
+      'menu.toggle'
+    )
       return;
     event.preventDefault();
+    await toggleMenu();
+  }
+  async function toggleMenu() {
     if (menu) {
       menu = false;
       previousFocus?.focus();

@@ -183,6 +183,10 @@
       if (view.posts.some((p) => p.selection === key)) report(describe(e));
     }
   }
+  export function invoke(item: SearchPost, action: string) {
+    if (action === 'feed.menu') void show(item.selection, innerWidth / 2, innerHeight / 2);
+    else void act(item, action === 'post.saveAs' ? 'save' : 'browser');
+  }
   export function download(item: SearchPost) {
     void act(item, 'download');
   }
