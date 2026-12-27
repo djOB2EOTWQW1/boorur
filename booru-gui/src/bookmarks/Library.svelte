@@ -12,7 +12,7 @@
     rules,
   }: { api: Client; query: string; revision: string; rules: boolean } = $props();
   let page = $state.raw<LibraryPage>();
-  let view = $state('all'),
+  let view = $state('unsorted'),
     recent = $state(true),
     error = $state(''),
     busy = $state(false);
@@ -43,7 +43,7 @@
   type Item = { key: string; label: string; folder?: string; post?: LocalPost };
   const covers = $derived(
     tree
-      .filter((f) => !query.trim() && f.parent === (view === 'all' ? null : view))
+      .filter((f) => !query.trim() && f.parent === (view === 'unsorted' ? null : view))
       .map((f) => ({ key: 'cover:' + f.id, label: f.name + ' · ' + f.count, folder: f.id })),
   );
   const items = $derived<Item[]>([
@@ -198,7 +198,7 @@
     try {
       await api.bookmarks({ op: 'bookmark_edit', revision: page.revision, edit: action });
       rememberView(action.kind === 'order' ? action.key : active?.key);
-      if (action.kind === 'delete_folder') view = current?.parent ?? 'all';
+      if (action.kind === 'delete_folder') view = current?.parent ?? 'unsorted';
       dialog.close();
       refresh++;
     } catch (e) {
@@ -226,7 +226,7 @@
       void edit(transfer(source.id, view, destination));
       return;
     }
-    if (destination === 'unsorted' || source.id === destination) return;
+    if (destination === 'all' || source.id === destination) return;
     const dest = tree.find((f) => f.id === destination);
     if (dest && tree.find((f) => f.id === source.id)?.parent === dest.parent && !e.shiftKey) {
       moveFolder(
@@ -250,14 +250,14 @@
 <div class="library">
   {#if page}
     <aside bind:this={sidebar}>
-      {#each ['all', 'unsorted'] as key}
+      {#each ['unsorted', 'all'] as key}
         <button
           class:active={view === key}
           onclick={() => (view = key)}
           ondragover={(e) => e.preventDefault()}
           ondrop={(e) => drop(e, key)}
         >
-          <span>{t(key === 'all' ? 'bmAll' : 'bmEmpty')}</span><small>
+          <span>{t(key === 'all' ? 'bmAll' : 'bmLibraryRoot')}</span><small>
             {key === 'all' ? page.all : page.unsorted}
           </small>
         </button>
@@ -306,7 +306,7 @@
     </aside>
     <section>
       <header>
-        <h2>{current?.name ?? t(view === 'all' ? 'bmAll' : 'bmEmpty')}</h2>
+        <h2>{current?.name ?? t(view === 'all' ? 'bmAll' : 'bmLibraryRoot')}</h2>
         {#if current}<button aria-label={t('bmFolders')} onclick={() => open('manage')}>
             •••
           </button>{/if}
@@ -401,6 +401,16 @@
         <button onclick={() => open('rename')}>{t('bmRename')}</button>
         <button onclick={() => open('create')}>{t('bmNew')}</button>
         <button onclick={() => open('rules')}>{t('bmRules')}</button>
+        <label>
+          <input
+            type="checkbox"
+            checked={page.automatic.includes(current.id)}
+            disabled={busy}
+            onchange={(e) =>
+              edit({ kind: 'auto_add', id: current!.id, enabled: e.currentTarget.checked })}
+          />
+          {t('bmAutoAdd')}
+        </label>
         <button onclick={() => edit({ kind: 'cover', id: view, key: null })}>
           {t('bmClearCover')}
         </button>

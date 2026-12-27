@@ -1,71 +1,115 @@
-//! Classify the actual response before choosing the larger video budget.
-use booru_core::{OriginalBody, ViewerError, ViewerImage};
-use std::io::Write;
-pub enum Media<W> {
-    Video(W),
+//! Classify the response by signature before giving it to a decoder.
+use booru_core::{MediaKind, OriginalBody, Post, ViewerError, ViewerImage};
+use reqwest::Url;
+
+const VIDEO_LIMIT: usize = 64 << 20;
+const IMAGE_LIMIT: usize = 16 << 20;
+
+/// An extension is a playback hint. Confirmed metadata stays independent of it.
+pub fn kind(post: &Post) -> Option<MediaKind> {
+    post.media.kind.or_else(|| {
+        let url = Url::parse(post.download_url().ok()?).ok()?;
+        let (_, ext) = url.path().rsplit('/').next()?.rsplit_once('.')?;
+        match ext.to_ascii_lowercase().as_str() {
+            "mp4" | "webm" => Some(MediaKind::Video),
+            "gif" => Some(MediaKind::Animation),
+            _ => None,
+        }
+    })
+}
+
+pub enum Media {
+    Video(Video),
     Image(ViewerImage),
 }
-pub async fn read<W: Write>(
-    mut body: Box<dyn OriginalBody>,
-    mut sink: W,
-) -> Result<Media<W>, ViewerError> {
+
+pub struct Video {
+    bytes: Vec<u8>,
+    body: Box<dyn OriginalBody>,
+    expected: Option<u64>,
+}
+
+impl Video {
+    pub fn content_length(&self) -> Option<u64> {
+        self.expected
+    }
+
+    pub async fn receive(
+        self,
+        mut push: impl FnMut(&[u8]) -> Result<(), ViewerError>,
+    ) -> Result<(), ViewerError> {
+        let Self {
+            bytes,
+            mut body,
+            expected,
+        } = self;
+        let mut total = bytes.len();
+        push(&bytes)?;
+        while let Some(part) = body.next_chunk().await? {
+            total = checked_len(total, part.len(), VIDEO_LIMIT, expected)?;
+            push(&part)?;
+        }
+        check_complete(total, expected)
+    }
+}
+
+fn checked_len(
+    total: usize,
+    chunk: usize,
+    limit: usize,
+    expected: Option<u64>,
+) -> Result<usize, ViewerError> {
+    if chunk > limit - total {
+        return Err(ViewerError::TooLarge);
+    }
+    let next = total + chunk;
+    if expected.is_some_and(|n| n < next as u64) {
+        return Err(ViewerError::Invalid);
+    }
+    Ok(next)
+}
+
+fn check_complete(total: usize, expected: Option<u64>) -> Result<(), ViewerError> {
+    if expected.is_some_and(|n| n != total as u64) {
+        Err(ViewerError::Invalid)
+    } else {
+        Ok(())
+    }
+}
+
+pub async fn read(mut body: Box<dyn OriginalBody>) -> Result<Media, ViewerError> {
     let expected = body.content_length();
     let mime = body.content_type().map(str::to_owned);
     let mut bytes = Vec::new();
-    let mut total = 0;
-    let mut limit = 64 << 20;
-    let mut video = None;
-    if expected.is_some_and(|n| n > limit as u64) {
+    if expected.is_some_and(|n| n > VIDEO_LIMIT as u64) {
         return Err(ViewerError::TooLarge);
     }
-    while let Some(part) = body.next_chunk().await? {
-        if part.len() > limit - total {
-            return Err(ViewerError::TooLarge);
-        }
-        total += part.len();
-        if video.is_none() {
-            let take = (12 - bytes.len()).min(part.len());
-            bytes.extend_from_slice(&part[..take]);
-            if bytes.len() < 12 {
-                continue;
-            }
-            let movie = bytes.starts_with(b"\x1aE\xdf\xa3")
-                || (&bytes[4..8] == b"ftyp"
-                    && matches!(
-                        &bytes[8..],
-                        b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"iso6"
-                    ));
-            if !movie {
-                if !(bytes.starts_with(b"\xff\xd8")
-                    || bytes.starts_with(b"\x89PNG")
-                    || bytes.starts_with(b"GIF8")
-                    || &bytes[8..] == b"WEBP")
-                {
-                    return Err(ViewerError::Invalid);
-                }
-                limit = 16 << 20;
-                if total > limit {
-                    return Err(ViewerError::TooLarge);
-                }
-                bytes.extend_from_slice(&part[take..]);
-            } else {
-                sink.write_all(&bytes)
-                    .and_then(|_| sink.write_all(&part[take..]))
-                    .map_err(|_| ViewerError::Invalid)?;
-            }
-            video = Some(movie);
-        } else if video == Some(true) {
-            sink.write_all(&part).map_err(|_| ViewerError::Invalid)?
-        } else {
-            bytes.extend_from_slice(&part)
-        }
+    while bytes.len() < 12 {
+        let part = body.next_chunk().await?.ok_or(ViewerError::Invalid)?;
+        checked_len(bytes.len(), part.len(), VIDEO_LIMIT, expected)?;
+        bytes.extend_from_slice(&part);
     }
-    if expected.is_some_and(|n| n != total as u64) {
+    if bytes.starts_with(b"\x1aE\xdf\xa3") || &bytes[4..8] == b"ftyp" {
+        return Ok(Media::Video(Video {
+            bytes,
+            body,
+            expected,
+        }));
+    }
+    if bytes.len() > IMAGE_LIMIT || expected.is_some_and(|n| n > IMAGE_LIMIT as u64) {
+        return Err(ViewerError::TooLarge);
+    }
+    if !(bytes.starts_with(b"\xff\xd8")
+        || bytes.starts_with(b"\x89PNG")
+        || bytes.starts_with(b"GIF8")
+        || &bytes[8..12] == b"WEBP")
+    {
         return Err(ViewerError::Invalid);
     }
-    match video {
-        Some(true) => Ok(Media::Video(sink)),
-        Some(false) => Ok(Media::Image(ViewerImage { bytes, mime })),
-        None => Err(ViewerError::Invalid),
+    while let Some(part) = body.next_chunk().await? {
+        checked_len(bytes.len(), part.len(), IMAGE_LIMIT, expected)?;
+        bytes.extend_from_slice(&part);
     }
+    check_complete(bytes.len(), expected)?;
+    Ok(Media::Image(ViewerImage { bytes, mime }))
 }

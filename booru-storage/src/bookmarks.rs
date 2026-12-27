@@ -112,6 +112,27 @@ impl MetadataStore {
         )?)
     }
 
+    pub fn bookmark_auto_add_folders(&self) -> Result<Vec<BookmarkFolderId>, BookmarkError> {
+        let mut query = self
+            .connection
+            .prepare("SELECT id FROM bookmark_folders WHERE auto_add = 1 ORDER BY id")?;
+        query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|row| BookmarkFolderId::parse(&row?).map_err(|_| BookmarkError::InvalidData))
+            .collect()
+    }
+
+    pub fn set_bookmark_auto_add(
+        &self,
+        id: BookmarkFolderId,
+        enabled: bool,
+    ) -> Result<(), BookmarkError> {
+        changed(self.connection.execute(
+            "UPDATE bookmark_folders SET auto_add=?2 WHERE id=?1",
+            (id.to_string(), enabled),
+        )?)
+    }
+
     pub fn bookmark_folders(&self) -> Result<Vec<BookmarkFolder>, BookmarkError> {
         all_folders(&self.connection)
     }

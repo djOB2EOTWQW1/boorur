@@ -712,12 +712,13 @@ impl Session {
             FilteredSearchError::Provider(e) => Error::from(e),
             _ => Error::Stale,
         })?;
-        use crate::diagnostics::{Activity, note};
-        note(if page.skipped.is_empty() {
-            Activity::Search
-        } else {
-            Activity::Skipped
-        });
+        let source = match self.tab.site.as_ref().map(booru_core::SiteId::as_str) {
+            Some("gelbooru") => "gelbooru",
+            Some("danbooru") => "danbooru",
+            Some("yande.re") => "yande.re",
+            _ => "provider",
+        };
+        crate::diagnostics::search_page(source, page.newly_visible, page.skipped.len());
         self.tab.next = page.has_next.then_some(revision);
         self.windows.send_settings(Event::RuleCounts);
         Ok(Reply::Page {
@@ -737,7 +738,6 @@ impl Session {
         focus: Option<String>,
         retain_hidden: bool,
     ) -> Result<()> {
-        crate::diagnostics::note(crate::diagnostics::Activity::Viewport);
         if focus.as_ref().is_some_and(|s| !selections.contains(s)) {
             return Err(Error::UnknownSelection);
         }
@@ -798,9 +798,16 @@ impl Session {
                 self.tab.sample = Some(Subscription(tokio::spawn(async move {
                     // A missing URL, fetch failure or rejected image ends the loading state too.
                     let uri = match request {
-                        Some(request) => request.await.and_then(|r| r.ok()).and_then(|bytes| {
-                            registry.lock().unwrap().sample(version, bytes.into())
-                        }),
+                        Some(request) => match request.await {
+                            Some(Ok(bytes)) => {
+                                registry.lock().unwrap().sample(version, bytes.into())
+                            }
+                            Some(Err(error)) => {
+                                crate::diagnostics::record(error.diagnostic());
+                                None
+                            }
+                            None => None,
+                        },
                         None => None,
                     };
                     let _ = channel.send(Event::Sample {

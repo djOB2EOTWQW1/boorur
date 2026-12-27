@@ -1,8 +1,8 @@
 //! Bindings for the subset of libmpv 2 used by the software renderer.
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
-use std::fs::File;
-use std::os::fd::AsRawFd;
 use std::ptr::{NonNull, null_mut};
+#[cfg(test)]
+use std::{fs::File, os::fd::AsRawFd};
 
 type Handle = c_void;
 type Render = c_void;
@@ -82,6 +82,12 @@ macro_rules! api {
  }
 }
 api! {
+    mpv_stream_cb_add_ro: unsafe extern "C" fn(
+        handle: *mut Handle,
+        protocol: *const c_char,
+        context: *mut c_void,
+        open: unsafe extern "C" fn(*mut c_void, *mut c_char, *mut super::stream::Callbacks) -> c_int,
+    ) -> c_int,
     mpv_create: unsafe extern "C" fn() -> *mut Handle,
     mpv_initialize: unsafe extern "C" fn(handle: *mut Handle) -> c_int,
     mpv_terminate_destroy: unsafe extern "C" fn(handle: *mut Handle),
@@ -132,7 +138,9 @@ fn check(code: c_int) -> Result<(), String> {
 pub struct Player {
     handle: NonNull<Handle>,
     render: Option<NonNull<Render>>,
+    #[cfg(test)]
     source: Option<File>,
+    stream: Option<super::Stream>,
 }
 
 impl Player {
@@ -144,7 +152,9 @@ impl Player {
         let player = Self {
             handle,
             render: None,
+            #[cfg(test)]
             source: None,
+            stream: None,
         };
         for (name, value) in [
             (c"config", c"no"),
@@ -217,6 +227,7 @@ impl Player {
         self.render.ok_or("no render context".into()).map(|_| ())
     }
 
+    #[cfg(test)]
     pub fn open(&mut self, input: File) -> Result<(), String> {
         // Holding this descriptor keeps the source stable for all libmpv reads.
         // The alias is used inside this process only and never sent to WebKit.
@@ -225,6 +236,21 @@ impl Player {
         self.command(&[c"loadfile", &alias, c"replace"])?;
         self.source = Some(input);
         Ok(())
+    }
+
+    pub fn open_stream(&mut self, input: super::Stream) -> Result<(), String> {
+        use super::stream;
+        // SAFETY: retain the context until after mpv_terminate_destroy.
+        check(unsafe {
+            (api().mpv_stream_cb_add_ro)(
+                self.handle.as_ptr(),
+                c"booru-stream".as_ptr(),
+                input.context(),
+                stream::open,
+            )
+        })?;
+        self.stream = Some(input);
+        self.command(&[c"loadfile", stream::URI, c"replace"])
     }
 
     pub fn command(&self, args: &[&CStr]) -> Result<(), String> {
@@ -331,6 +357,9 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        if let Some(stream) = &self.stream {
+            stream.stop();
+        }
         if let Some(render) = self.render {
             unsafe { (api().mpv_render_context_free)(render.as_ptr()) };
         }

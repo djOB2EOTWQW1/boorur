@@ -8,6 +8,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_post_metadata.sql"),
     include_str!("../migrations/003_bookmarks.sql"),
     include_str!("../migrations/004_bookmark_order.sql"),
+    include_str!("../migrations/005_bookmark_auto_add.sql"),
 ];
 
 #[derive(Debug, Error)]

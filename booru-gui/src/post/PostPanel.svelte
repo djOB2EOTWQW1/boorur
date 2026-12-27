@@ -92,7 +92,7 @@
       {t('pin')}
     </button>
     {#if post}
-      {#if post.has_original && post.media?.kind !== 'image' && !display.image_collapsed}
+      {#if post.has_original && post.playback_kind && !display.image_collapsed}
         <button onclick={() => play(post!.selection)}>{t('playMedia')}</button>
       {/if}
       <button

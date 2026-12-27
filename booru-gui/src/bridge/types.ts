@@ -55,6 +55,7 @@ export type DisplayOptions = {
   info_collapsed: boolean;
 };
 export type SearchPost = {
+  playback_kind?: 'video' | 'animation' | null;
   returned?: boolean;
   selection: string;
   post: PostId;
@@ -307,6 +308,7 @@ export type LibraryTree = {
   all: number;
   unsorted: number;
   folders: Folder[];
+  automatic: string[];
   rules: FolderRule[];
 };
 export type BookmarkDraft = LibraryTree & { members: string[]; suggested: string[] };
@@ -317,6 +319,7 @@ export type BookmarkEdit =
   | { kind: 'rename'; id: string; name: string }
   | { kind: 'move_folder'; id: string; parent: string | null; index: number }
   | { kind: 'delete_folder'; id: string }
+  | { kind: 'auto_add'; id: string; enabled: boolean }
   | ({ kind: 'rule'; enabled: boolean } & FolderRule)
   | { kind: 'cover'; id: string; key: string | null }
   | { kind: 'delete'; key: string }

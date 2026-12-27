@@ -22,12 +22,15 @@
           new Date(e.time_ms).toLocaleTimeString(),
           e.level,
           e.source,
-          e.operation,
+          e.operation !== e.source && e.operation,
           e.reason,
+          e.count,
           e.status && 'HTTP ' + e.status,
           e.retry_seconds !== null ? e.retry_seconds + ' s' : '',
         ]
-          .filter(Boolean)
+          .filter(
+            (value) => value !== false && value !== undefined && value !== null && value !== '',
+          )
           .join(' · '),
       )
       .filter((s) => s.toLowerCase().includes(query.toLowerCase()))

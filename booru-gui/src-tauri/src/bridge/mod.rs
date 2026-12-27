@@ -195,7 +195,26 @@ impl Bridge {
             | Command::BookmarkList { .. }
             | Command::BookmarkVisible { .. }
             | Command::BookmarkEdit { .. }
-            | Command::BookmarkRelease) => self.bookmarks(client, cmd, None).await,
+            | Command::BookmarkRelease) => {
+                let operation = match &cmd {
+                    Command::BookmarkPrepare { .. } => "prepare",
+                    Command::BookmarkSave { .. } => "save",
+                    Command::BookmarkList { .. } => "list",
+                    Command::BookmarkVisible { .. } => "preview",
+                    Command::BookmarkEdit { .. } => "edit",
+                    _ => "release",
+                };
+                let result = self.bookmarks(client, cmd, None).await;
+                if matches!(result, Err(Error::FileFailed)) {
+                    crate::diagnostics::event(
+                        "ERROR",
+                        "bookmarks",
+                        operation,
+                        "database_write_or_read_failed",
+                    );
+                }
+                result
+            }
             Command::Sweep => {
                 let used = if self.with_client(client, |s| Ok(s.measure()))? {
                     tokio::task::spawn_blocking(crate::memory::pss)

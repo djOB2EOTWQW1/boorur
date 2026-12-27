@@ -5,7 +5,7 @@
   import { selected as skin } from '../settings/themes/theme';
   import { onMount, tick } from 'svelte';
   import { BridgeFailure, type Client, type ClientUpdate } from '../bridge/client';
-  import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
+  import type { BookmarkDraft, Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
   import { actionLabel, settings } from '../actions/registry';
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
   import Library from '../bookmarks/Library.svelte';
@@ -13,13 +13,37 @@
   let library = $state(false),
     libraryQuery = $state(''),
     rules = $state(false);
-  let adding = $state.raw<{ post: SearchPost; create: boolean }>();
+  let adding = $state.raw<{ post: SearchPost; create: boolean; draft: BookmarkDraft }>();
+  let preparing = false;
   let back: HTMLElement | null = null;
   let deferred = $state<Site>();
-  function bookmark(post: SearchPost, create = false) {
-    if (library || downloads || adding) return;
+  async function bookmark(post: SearchPost, create = false) {
+    if (library || downloads || adding || preparing) return;
+    preparing = true;
+    const context = currentTab;
     back = document.activeElement as HTMLElement;
-    adding = { post, create };
+    settingsIssue = '';
+    try {
+      const draft = await api.bookmarks({ op: 'bookmark_prepare', selection: post.selection });
+      if (disposed || context !== currentTab || library || downloads) return;
+      const matches = draft.suggested.filter((id) => draft.automatic.includes(id));
+      if (create || !matches.length) {
+        adding = { post, create, draft };
+        return;
+      }
+      const saved = await api.bookmarks({
+        op: 'bookmark_save',
+        selection: post.selection,
+        revision: draft.revision,
+        folders: [...new Set([...draft.members, ...matches])],
+        drafts: [],
+      });
+      if (saved.download_failed) settingsIssue = t('bmFailed');
+    } catch (e) {
+      if (!disposed && context === currentTab) settingsIssue = describe(e);
+    } finally {
+      preparing = false;
+    }
   }
   function dismissAdd(message = '') {
     adding = undefined;
@@ -750,7 +774,23 @@
                 <circle cx="11.8" cy="11.3" r="3" />
               </svg>
             </button>
-            <span>{sites[site]}</span>
+            <select
+              class="provider"
+              aria-label={t('search.provider')}
+              value={site}
+              disabled={busy || !!adding}
+              onchange={(e) => {
+                const target = e.currentTarget.value as Site;
+                deferred = undefined;
+                if (library) toggleLibrary();
+                if (downloads) showQueue(false);
+                void configure(target, true);
+              }}
+            >
+              {#each Object.entries(sites) as [id, label]}
+                <option value={id}>{label}</option>
+              {/each}
+            </select>
           </div>
           {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
         {:else if part === 'hidden'}
@@ -904,7 +944,13 @@
     {/if}
   </div>
 </main>
-{#if adding}<Add {api} post={adding.post} create={adding.create} close={dismissAdd} />{/if}
+{#if adding}<Add
+    {api}
+    post={adding.post}
+    create={adding.create}
+    initial={adding.draft}
+    close={dismissAdd}
+  />{/if}
 {#if downloads && api}
   <Downloads
     {api}
@@ -1026,7 +1072,7 @@
     padding: var(--space-2);
     color: var(--error);
   }
-  .site > span {
+  .site > .provider {
     color: var(--muted);
   }
   .search :global(input[type='text']),

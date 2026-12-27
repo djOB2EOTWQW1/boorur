@@ -40,6 +40,8 @@ fn nested_membership_survives_restart_and_folder_deletion() {
     let child = store
         .create_bookmark_folder(Some(parent), "日本語")
         .unwrap();
+    assert!(store.bookmark_auto_add_folders().unwrap().is_empty());
+    store.set_bookmark_auto_add(child, true).unwrap();
     let post = post("a", Rating::Safe);
     assert!(store.move_bookmark_folder(parent, Some(child), 0).is_err());
     assert!(
@@ -55,6 +57,13 @@ fn nested_membership_survives_restart_and_folder_deletion() {
     drop(cache);
     drop(store);
     let mut store = MetadataStore::open(&paths).unwrap();
+    assert_eq!(store.bookmark_auto_add_folders().unwrap(), [child]);
+    assert!(
+        store
+            .bookmark_list(BookmarkView::Unsorted, defaults)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         store
             .bookmark_cover(child, defaults)
@@ -80,6 +89,7 @@ fn nested_membership_survives_restart_and_folder_deletion() {
         1
     );
     store.delete_bookmark_folder(child).unwrap();
+    assert!(store.bookmark_auto_add_folders().unwrap().is_empty());
     let unsorted = store
         .bookmark_list(BookmarkView::Unsorted, defaults)
         .unwrap();

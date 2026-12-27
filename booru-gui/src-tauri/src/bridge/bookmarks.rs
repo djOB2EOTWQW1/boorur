@@ -23,6 +23,10 @@ pub(in crate::bridge) enum Edit {
     DeleteFolder {
         id: String,
     },
+    AutoAdd {
+        id: String,
+        enabled: bool,
+    },
     Rule {
         id: String,
         site: Option<String>,
@@ -107,6 +111,7 @@ fn edit(db: &mut Store, p: &PreferenceSnapshot, action: Edit) -> Result<()> {
             db.move_bookmark_folder(folder(&id)?, optional(parent)?, index)?
         }
         Edit::DeleteFolder { id } => db.delete_bookmark_folder(folder(&id)?)?,
+        Edit::AutoAdd { id, enabled } => db.set_bookmark_auto_add(folder(&id)?, enabled)?,
         Edit::Rule {
             id,
             site,
@@ -147,7 +152,12 @@ fn tree(db: &Store, p: &PreferenceSnapshot) -> Result<Value> {
     let (all, unsorted, counts) = db.bookmark_counts(|s| ratings(p, s))?;
     let folders=db.bookmark_folders()?.into_iter().map(|f|json!({"id":f.id.to_string(),"parent":f.parent.map(|id|id.to_string()),"name":f.name,"count":counts.get(&f.id).copied().unwrap_or(0)})).collect::<Vec<_>>();
     let rules=db.bookmark_rules()?.into_iter().map(|r|json!({"id":r.folder.to_string(),"tag":r.tag.as_str(),"site":r.site.map(|s|s.to_string())})).collect::<Vec<_>>();
-    Ok(json!({"all":all,"unsorted":unsorted,"folders":folders,"rules":rules}))
+    let automatic = db
+        .bookmark_auto_add_folders()?
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    Ok(json!({"all":all,"unsorted":unsorted,"folders":folders,"rules":rules,"automatic":automatic}))
 }
 fn list(
     db: &Store,

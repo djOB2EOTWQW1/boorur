@@ -6,6 +6,7 @@ export type Entry = {
   reason: string;
   status: number | null;
   retry_seconds: number | null;
+  count?: number;
 };
 export type Inventory = {
   rows: { class: string; path: string | null; bytes: string | null }[];

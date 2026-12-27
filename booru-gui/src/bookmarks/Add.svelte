@@ -9,9 +9,15 @@
     api,
     post,
     create,
+    initial,
     close,
-  }: { api: Client; post: SearchPost; create: boolean; close: (message?: string) => void } =
-    $props();
+  }: {
+    api: Client;
+    post: SearchPost;
+    create: boolean;
+    initial: BookmarkDraft;
+    close: (message?: string) => void;
+  } = $props();
   let dialog: HTMLDialogElement;
   let draft = $state.raw<BookmarkDraft>();
   let selected = $state<string[]>([]);
@@ -45,7 +51,8 @@
   onMount(() => {
     creating = create;
     dialog.showModal();
-    void load();
+    draft = initial;
+    selected = initialFolders(initial);
     return () => dialog.close();
   });
   async function save() {

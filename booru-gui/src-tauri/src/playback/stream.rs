@@ -1,0 +1,195 @@
+//! Bounded, seekable in-memory buffer fed by the existing anonymous HTTP transport.
+use booru_api::playback::Video;
+use std::{
+    ffi::{CStr, c_char, c_int, c_void},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+
+pub(super) const URI: &CStr = c"booru-stream://original";
+const FAILED: i64 = -1;
+const UNSUPPORTED: i64 = -18;
+
+#[derive(Default)]
+struct Buffer {
+    bytes: Vec<u8>,
+    finished: bool,
+    failed: bool,
+}
+
+pub(super) struct Shared {
+    buffer: Mutex<Buffer>,
+    changed: Condvar,
+    size: Option<u64>,
+    stopped: AtomicBool,
+}
+
+pub struct Stream {
+    shared: Arc<Shared>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Stream {
+    pub fn new(video: Video) -> Self {
+        let shared = Arc::new(Shared {
+            buffer: Mutex::default(),
+            changed: Condvar::new(),
+            size: video.content_length(),
+            stopped: AtomicBool::new(false),
+        });
+        let writer = shared.clone();
+        let task = tokio::spawn(async move {
+            let result = video
+                .receive(|part| {
+                    writer.buffer.lock().unwrap().bytes.extend_from_slice(part);
+                    writer.changed.notify_all();
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = &result {
+                match error {
+                    booru_core::ViewerError::Source(e) => {
+                        crate::diagnostics::record(e.diagnostic());
+                    }
+                    booru_core::ViewerError::TooLarge => {
+                        crate::diagnostics::event("ERROR", "video", "stream", "too_large");
+                    }
+                    booru_core::ViewerError::Invalid => {
+                        crate::diagnostics::event("ERROR", "video", "stream", "invalid_data");
+                    }
+                }
+            }
+            let mut buffer = writer.buffer.lock().unwrap();
+            buffer.finished = true;
+            buffer.failed = result.is_err();
+            writer.changed.notify_all();
+        });
+        Self { shared, task }
+    }
+
+    pub(super) fn context(&self) -> *mut c_void {
+        Arc::as_ptr(&self.shared).cast_mut().cast()
+    }
+
+    pub(super) fn stop(&self) {
+        // Synchronize with the wait predicate so cancellation cannot miss a wake-up.
+        let _buffer = self.shared.buffer.lock().unwrap();
+        self.shared.stopped.store(true, Ordering::Release);
+        self.shared.changed.notify_all();
+        self.task.abort();
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Reader {
+    shared: Arc<Shared>,
+    offset: AtomicUsize,
+}
+
+#[repr(C)]
+pub(super) struct Callbacks {
+    cookie: *mut c_void,
+    read: unsafe extern "C" fn(*mut c_void, *mut c_char, u64) -> i64,
+    seek: unsafe extern "C" fn(*mut c_void, i64) -> i64,
+    size: unsafe extern "C" fn(*mut c_void) -> i64,
+    close: unsafe extern "C" fn(*mut c_void),
+    cancel: unsafe extern "C" fn(*mut c_void),
+}
+
+pub(super) unsafe extern "C" fn open(
+    context: *mut c_void,
+    uri: *mut c_char,
+    callbacks: *mut Callbacks,
+) -> c_int {
+    // SAFETY: libmpv passes a valid URI and output struct. Player retains the
+    // context Arc until after mpv_terminate_destroy has joined the callbacks.
+    unsafe {
+        if CStr::from_ptr(uri) != URI {
+            return -13; // MPV_ERROR_LOADING_FAILED
+        }
+        let shared = context.cast::<Shared>();
+        Arc::increment_strong_count(shared);
+        let reader = Box::new(Reader {
+            shared: Arc::from_raw(shared),
+            offset: AtomicUsize::new(0),
+        });
+        callbacks.write(Callbacks {
+            cookie: Box::into_raw(reader).cast(),
+            read,
+            seek,
+            size,
+            close,
+            cancel,
+        });
+    }
+    0
+}
+
+unsafe extern "C" fn read(cookie: *mut c_void, dest: *mut c_char, len: u64) -> i64 {
+    // SAFETY: the cookie stays valid until libmpv has closed the stream.
+    let reader = unsafe { &*cookie.cast::<Reader>() };
+    let shared = &reader.shared;
+    let offset = reader.offset.load(Ordering::Relaxed);
+    let available = |b: &mut Buffer| {
+        offset >= b.bytes.len() && !b.finished && !shared.stopped.load(Ordering::Acquire)
+    };
+    let b = shared
+        .changed
+        .wait_while(shared.buffer.lock().unwrap(), available)
+        .unwrap();
+    if b.failed || shared.stopped.load(Ordering::Acquire) {
+        return FAILED;
+    }
+    let count = b.bytes.len().saturating_sub(offset).min(len as usize);
+    if count > 0 {
+        // SAFETY: mpv provides len writable bytes, separate from the buffer.
+        unsafe { std::ptr::copy_nonoverlapping(b.bytes.as_ptr().add(offset), dest.cast(), count) };
+        reader.offset.store(offset + count, Ordering::Relaxed);
+    }
+    count as i64
+}
+
+unsafe extern "C" fn seek(cookie: *mut c_void, offset: i64) -> i64 {
+    let reader = unsafe { &*cookie.cast::<Reader>() };
+    let Ok(position) = usize::try_from(offset) else {
+        return FAILED;
+    };
+    let shared = &reader.shared;
+    let b = shared.buffer.lock().unwrap();
+    let end = shared.size.unwrap_or(b.bytes.len() as u64);
+    if b.failed || shared.stopped.load(Ordering::Acquire) || position as u64 > end {
+        return FAILED;
+    }
+    reader.offset.store(position, Ordering::Relaxed);
+    offset
+}
+
+unsafe extern "C" fn size(cookie: *mut c_void) -> i64 {
+    let reader = unsafe { &*cookie.cast::<Reader>() };
+    let shared = &reader.shared;
+    let b = shared.buffer.lock().unwrap();
+    shared
+        .size
+        .or_else(|| b.finished.then_some(b.bytes.len() as u64))
+        .map_or(UNSUPPORTED, |size| size as i64)
+}
+
+unsafe extern "C" fn cancel(cookie: *mut c_void) {
+    // Cancel runs on another thread. Only access the synchronized Shared field.
+    let shared = unsafe { &(*cookie.cast::<Reader>()).shared };
+    let _buffer = shared.buffer.lock().unwrap();
+    shared.stopped.store(true, Ordering::Release);
+    shared.changed.notify_all();
+}
+
+unsafe extern "C" fn close(cookie: *mut c_void) {
+    // SAFETY: close runs once, after all calls for this cookie have finished.
+    drop(unsafe { Box::from_raw(cookie.cast::<Reader>()) });
+}

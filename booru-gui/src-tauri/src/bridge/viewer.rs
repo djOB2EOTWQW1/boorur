@@ -1,13 +1,12 @@
 use super::super::Bridge;
-use crate::playback::{self, Input};
-use crate::viewer_surface::Bounds;
-use booru_api::playback::Media;
-type Source = Media<std::fs::File>;
 use super::{
     Session, Subscription,
     dto::{Error, Event, Reply, Result},
 };
+use crate::playback::{self, Input};
+use crate::viewer_surface::Bounds;
 use crate::viewer_surface::{self as surface, Menu};
+use booru_api::playback::Media;
 use booru_core::{ViewerError, ViewerImage, ViewerRequest, ViewerStep};
 use std::sync::{
     Arc,
@@ -177,7 +176,7 @@ impl Session {
         &self,
         key: &str,
         step: ViewerStep,
-    ) -> Result<impl Future<Output = Option<std::result::Result<Source, ViewerError>>> + Send + use<>>
+    ) -> Result<impl Future<Output = Option<std::result::Result<Media, ViewerError>>> + Send + use<>>
     {
         let selected = self.downloadable(key)?;
         let request = self
@@ -186,8 +185,7 @@ impl Session {
                 if step != ViewerStep::Original {
                     return step.read(body).await.map(Media::Image);
                 }
-                let file = playback::memory().map_err(|_| ViewerError::Invalid)?;
-                booru_api::playback::read(body, file).await
+                booru_api::playback::read(body).await
             })
             .map_err(|_| Error::Stale)?;
         let cached = if step == ViewerStep::Original {
@@ -210,10 +208,16 @@ impl Session {
     }
 }
 
-fn failure(error: ViewerError) -> String {
+pub(crate) fn failure(error: &ViewerError) -> String {
     match error {
-        ViewerError::TooLarge => "too_large".into(),
-        ViewerError::Invalid => "invalid_data".into(),
+        ViewerError::TooLarge => {
+            crate::diagnostics::event("ERROR", "viewer", "load", "too_large");
+            "too_large".into()
+        }
+        ViewerError::Invalid => {
+            crate::diagnostics::event("ERROR", "viewer", "load", "invalid_data");
+            "invalid_data".into()
+        }
         ViewerError::Source(e) => {
             let d = e.diagnostic();
             crate::diagnostics::record(d);
@@ -271,7 +275,7 @@ pub(in crate::bridge) async fn open(
                 return Err(Error::AccessDenied);
             }
             let post = s.downloadable(&key)?.post();
-            let auto = automatic(post.media.kind, playback, index);
+            let auto = automatic(booru_api::playback::kind(post), playback, index);
             if bounds.is_some() && !auto && !original {
                 return Err(Error::AccessDenied);
             }
@@ -391,13 +395,14 @@ pub(in crate::bridge) async fn open(
                 let Ok(request) = request else { break };
                 let Some(image) = request.await else { break };
                 let result = match image {
-                    Ok(Media::Video(file)) if !playback.external || explicit => {
+                    Ok(Media::Video(video)) if !playback.external => {
+                        let stream = playback::Stream::new(video);
                         let current = active.clone();
                         gtk::glib::idle_add_once(move || {
                             surface::play(
                                 &current,
                                 step,
-                                Input::Movie(file),
+                                Input::Movie(stream),
                                 playback,
                                 private,
                                 !explicit && !auto && !playback.video[index],
@@ -407,7 +412,42 @@ pub(in crate::bridge) async fn open(
                         failed = None;
                         continue;
                     }
-                    Ok(Media::Video(_)) => Err("external_explicit_only".into()),
+                    Ok(Media::Video(video)) if explicit && !private => {
+                        use std::io::Write;
+                        let file = match playback::memory() {
+                            Ok(mut file) => video
+                                .receive(|part| {
+                                    file.write_all(part).map_err(|_| ViewerError::Invalid)
+                                })
+                                .await
+                                .map(|()| file),
+                            Err(_) => Err(ViewerError::Invalid),
+                        };
+                        match file {
+                            Ok(file) => {
+                                let current = active.clone();
+                                gtk::glib::idle_add_once(move || {
+                                    surface::play(
+                                        &current,
+                                        step,
+                                        Input::External(file),
+                                        playback,
+                                        private,
+                                        false,
+                                    )
+                                });
+                                ready = true;
+                                failed = None;
+                                continue;
+                            }
+                            Err(e) => Err(failure(&e)),
+                        }
+                    }
+                    Ok(Media::Video(_)) => Err(if private && explicit {
+                        "external_private".into()
+                    } else {
+                        "external_explicit_only".into()
+                    }),
                     Ok(Media::Image(image))
                         if playback::animation::candidate(&image.bytes)
                             && surface::animated(&image.bytes) =>
@@ -441,9 +481,17 @@ pub(in crate::bridge) async fn open(
                         .await
                         .ok()
                         .flatten()
-                        .ok_or_else(|| "decode".to_owned())
+                        .ok_or_else(|| {
+                            let rendition = match step {
+                                ViewerStep::Original => "original",
+                                ViewerStep::Sample => "sample",
+                                ViewerStep::Preview => "preview",
+                            };
+                            crate::diagnostics::event("ERROR", "viewer", rendition, "image_decode");
+                            "decode".to_owned()
+                        })
                     }
-                    Err(e) => Err(failure(e)),
+                    Err(e) => Err(failure(&e)),
                 };
                 if result.is_ok() {
                     ready = true;
@@ -495,7 +543,7 @@ pub(in crate::bridge) async fn open(
 
 #[test]
 fn viewer_failure_keeps_safe_diagnostics() {
-    let error = failure(ViewerError::Source(booru_core::OriginalError::HttpStatus(
+    let error = failure(&ViewerError::Source(booru_core::OriginalError::HttpStatus(
         429,
     )));
     assert!(error.contains("rate_limited") && error.contains("429"));

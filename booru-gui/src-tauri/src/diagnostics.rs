@@ -15,6 +15,8 @@ pub struct Entry {
     reason: &'static str,
     status: Option<u16>,
     retry_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    count: Option<usize>,
 }
 #[derive(Default)]
 struct Journal {
@@ -53,37 +55,54 @@ pub fn describe(d: booru_core::Diagnostic, at: Option<SystemTime>) -> Entry {
         reason: d.code(),
         status: d.status,
         retry_seconds: d.retry_after.map(|d| d.as_secs()),
+        count: None,
     }
 }
 pub enum Activity {
-    Video,
-    Viewer,
     Startup,
-    Search,
-    Skipped,
-    Viewport,
     Maintenance,
     Failure,
 }
 pub fn note(activity: Activity) {
-    let (level, source, reason) = match activity {
-        Activity::Video => ("ERROR", "video", "playback_failed"),
-        Activity::Viewer => ("ERROR", "viewer", "display_failed"),
-        Activity::Startup => ("INFO", "application", "ready"),
-        Activity::Search => ("DEBUG", "provider", "page_loaded"),
-        Activity::Skipped => ("WARN", "provider", "skipped_records"),
-        Activity::Viewport => ("TRACE", "media", "viewport_changed"),
-        Activity::Maintenance => ("INFO", "storage", "maintenance"),
-        Activity::Failure => ("ERROR", "storage", "operation_failed"),
-    };
+    match activity {
+        Activity::Startup => event("INFO", "application", "startup", "ready"),
+        Activity::Maintenance => event("INFO", "storage", "maintenance", "started"),
+        Activity::Failure => event("ERROR", "storage", "maintenance", "operation_failed"),
+    }
+}
+
+pub fn event(
+    level: &'static str,
+    source: &'static str,
+    operation: &'static str,
+    reason: &'static str,
+) {
+    push(level, source, operation, reason, None);
+}
+
+pub fn search_page(source: &'static str, count: usize, skipped: usize) {
+    push("DEBUG", source, "search", "page_loaded", Some(count));
+    if skipped > 0 {
+        push("WARN", source, "search", "skipped_records", Some(skipped));
+    }
+}
+
+fn push(
+    level: &'static str,
+    source: &'static str,
+    operation: &'static str,
+    reason: &'static str,
+    count: Option<usize>,
+) {
     LOG.lock().unwrap().push(Entry {
         time_ms: now(),
         level,
         source,
         reason,
-        operation: source.into(),
+        operation: operation.into(),
         status: None,
         retry_seconds: None,
+        count,
     });
 }
 pub fn clear() {

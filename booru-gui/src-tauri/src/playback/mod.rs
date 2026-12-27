@@ -84,3 +84,67 @@ fn animation_limits_and_poster() {
 pub mod animation;
 mod worker;
 pub use worker::{Controls, Input, Transport, Update};
+
+mod stream;
+pub use stream::Stream;
+
+#[tokio::test]
+#[ignore = "uses an explicitly supplied synthetic clip"]
+async fn playback_stream_starts_before_eof() {
+    struct Prefix {
+        bytes: Option<Vec<u8>>,
+        total: u64,
+    }
+    #[async_trait::async_trait]
+    impl booru_core::OriginalBody for Prefix {
+        fn content_length(&self) -> Option<u64> {
+            Some(self.total)
+        }
+
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, booru_core::OriginalError> {
+            if let Some(prefix) = self.bytes.take() {
+                return Ok(Some(prefix));
+            }
+            // Leave the network tail unavailable while the decoder opens the stream.
+            std::future::pending().await
+        }
+    }
+
+    let path = std::env::var("BOORU_TEST_CLIP").unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    let source = Prefix {
+        bytes: Some(bytes[..bytes.len() * 3 / 4].to_vec()),
+        total: bytes.len() as u64,
+    };
+    let booru_api::playback::Media::Video(video) =
+        booru_api::playback::read(Box::new(source)).await.unwrap()
+    else {
+        panic!("expected a video");
+    };
+    let stream = Stream::new(video);
+    tokio::task::spawn_blocking(move || {
+        let mut player = mpv::Player::new(Default::default()).unwrap();
+        player.init_render().unwrap();
+        player.open_stream(stream).unwrap();
+        player.switch(c"pause", false).unwrap();
+        let mut clocks = mpv::Clocks::default();
+        let mut pixels = vec![0; 320 * 180 * 4];
+        let start = std::time::Instant::now();
+        loop {
+            player.poll(&mut clocks).unwrap();
+            if player.dirty() {
+                player.draw_sw(320, 180, 1280, &mut pixels).unwrap();
+                if clocks.position.is_some() && pixels.iter().any(|&v| v > 32) {
+                    break;
+                }
+            }
+            assert!(
+                start.elapsed().as_secs() < 5,
+                "no frame before the network tail"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    })
+    .await
+    .unwrap();
+}

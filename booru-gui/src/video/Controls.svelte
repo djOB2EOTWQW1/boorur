@@ -71,7 +71,7 @@
         !item ||
         !item.has_original ||
         dismissed === item.selection ||
-        (!automatic(item.media?.kind, p, feed) && manual !== item.selection)
+        (!automatic(item.playback_kind ?? item.media?.kind, p, feed) && manual !== item.selection)
       )
         continue;
       const r = el.getBoundingClientRect();

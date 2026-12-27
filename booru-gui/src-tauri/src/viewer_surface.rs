@@ -492,12 +492,7 @@ pub fn update(
                         l.details
                     )
                 };
-                use crate::diagnostics::{Activity, note};
-                note(if c.decoder_failed.is_some() {
-                    Activity::Video
-                } else {
-                    Activity::Viewer
-                });
+
                 let stamp = gtk::glib::DateTime::now_local()
                     .and_then(|d| d.format("%F %T"))
                     .map(|d| d.to_string())

@@ -13,7 +13,8 @@ use std::{
 };
 
 pub enum Input {
-    Movie(File),
+    Movie(super::Stream),
+    External(File),
     Animation(Vec<u8>),
 }
 pub enum Update {
@@ -74,7 +75,7 @@ impl Transport {
         private: bool,
         paused: bool,
     ) -> Self {
-        let external = p.external && matches!(input, Input::Movie(_));
+        let external = matches!(input, Input::External(_));
         let (send, updates) = mpsc::sync_channel(1);
         let (tx, rx) = mpsc::sync_channel(2);
         std::thread::spawn(move || {
@@ -95,7 +96,7 @@ impl Transport {
             eprintln!("BRIDGE_TEST worker start");
             let result = match input {
                 Input::Animation(b) => run.animate(&b),
-                Input::Movie(f) if external => run.external(f, private, p),
+                Input::External(f) => run.external(f, private, p),
                 Input::Movie(f) => run.movie(f, p),
             };
             run.model.apply(Event::Revoke);
@@ -103,7 +104,11 @@ impl Transport {
             eprintln!("BRIDGE_TEST worker stop {:?}", result);
             let _ = run.send.send(match result {
                 Ok(()) => Update::Finished,
-                Err(e) => Update::Error(e),
+                Err("closed" | "revoked") => Update::Finished,
+                Err(e) => {
+                    crate::diagnostics::event("ERROR", "video", "playback", e);
+                    Update::Error(e)
+                }
             });
         });
         Self {
@@ -185,10 +190,12 @@ impl Run {
         }
         Ok(())
     }
-    fn movie(&mut self, f: File, prefs: PlaybackPreferences) -> Result<()> {
+    fn movie(&mut self, f: super::Stream, prefs: PlaybackPreferences) -> Result<()> {
         let mut p = mpv::Player::new(prefs).map_err(|_| "mpv_unavailable")?;
         p.init_render().map_err(|_| "mpv_render")?;
-        p.open(f).map_err(|_| "mpv_load")?;
+        p.open_stream(f).map_err(|_| "mpv_load")?;
+        crate::diagnostics::event("DEBUG", "video", "playback", "stream_opened");
+        let mut ready = false;
         let mut clocks = mpv::Clocks::default();
         let mut last = None;
         let mut tick = Instant::now();
@@ -220,11 +227,15 @@ impl Run {
                 last = Some(Controls { seek: None, ..c });
             }
             p.poll(&mut clocks).map_err(|_| "mpv_decode")?;
+            if !ready && clocks.position.is_some() {
+                ready = true;
+                crate::diagnostics::event("INFO", "video", "playback", "ready");
+            }
             if clocks.ended && !ended && !c.repeat {
                 self.send.send(Update::End).map_err(|_| "closed")?;
             }
             ended = clocks.ended;
-            if clocks.position.is_none() && start.elapsed().as_secs() > 10 {
+            if clocks.position.is_none() && start.elapsed().as_secs() > 30 {
                 return Err("mpv_timeout");
             }
             if p.dirty() || resize {

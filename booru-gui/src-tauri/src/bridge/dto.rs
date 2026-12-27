@@ -598,6 +598,7 @@ pub struct Post {
     post: Id,
     tags: Vec<TagInfo>,
     media: Media,
+    playback_kind: Option<&'static str>,
     rating: &'static str,
     has_preview: bool,
     has_original: bool,
@@ -619,6 +620,11 @@ impl Post {
                 })
                 .collect(),
             media: (&p.media).into(),
+            playback_kind: match booru_api::playback::kind(p) {
+                Some(booru_core::MediaKind::Video) => Some("video"),
+                Some(booru_core::MediaKind::Animation) => Some("animation"),
+                _ => None,
+            },
             rating: name(p.rating),
             has_preview: p.preview_url().is_some(),
             has_sample: p.sample_url().is_some(),
