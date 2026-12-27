@@ -519,7 +519,11 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
         })
         .unwrap();
     let paths = AppPaths::new(root.join("config"), root.join("data"), root.join("cache"));
-    let sites = [("yande.re", Rating::Safe), ("danbooru", Rating::General)];
+    let sites = [
+        ("yande.re", Rating::Safe),
+        ("danbooru", Rating::General),
+        ("gelbooru", Rating::General),
+    ];
     for (site, _) in sites {
         let open = c.call(json!({"op":"open","site":site})).await.unwrap();
         let context = &open["context"];
@@ -545,7 +549,7 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
     let done = c
         .event(|e| {
             e["jobs"].as_array().is_some_and(|jobs| {
-                jobs.len() == 2 && jobs.iter().all(|j| j["state"]["status"] == "succeeded")
+                jobs.len() == sites.len() && jobs.iter().all(|j| j["state"]["status"] == "succeeded")
             })
         })
         .await;
