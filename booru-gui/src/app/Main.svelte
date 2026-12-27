@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { selected } from '../settings/themes/theme';
   import { activate } from '../actions/registry';
   import { current } from '../settings/keybindings/profile';
   import { onMount } from 'svelte';
@@ -28,6 +29,7 @@
       preview ??
         appearance ??
         (snapshot && {
+          skin: selected(snapshot),
           theme: snapshot.theme,
           scale: snapshot.interface_scale / 100,
           motion: snapshot.color_transitions,

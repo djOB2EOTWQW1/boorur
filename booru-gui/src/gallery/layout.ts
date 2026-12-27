@@ -2,7 +2,13 @@ export const gap = 6;
 
 export const galleryCapacity = (focused: boolean) => (focused ? 126 : 128);
 
-export function geometry(container: number, viewportHeight = 0, capacity = 128, scale = 1) {
+export function geometry(
+  container: number,
+  viewportHeight = 0,
+  capacity = 128,
+  scale = 1,
+  gap = 6,
+) {
   // Reserve one partially visible card per lane. On large displays prefer
   // wider columns so even 16:9 thumbnails normally fill their entire slot.
   let columns = Math.min(
@@ -15,6 +21,7 @@ export function geometry(container: number, viewportHeight = 0, capacity = 128, 
   const floor = minHeight();
   const width = Math.max(1, (container - (columns - 1) * gap) / columns);
   return {
+    gap,
     columns,
     floor,
     width,
@@ -65,7 +72,7 @@ export function rowCells(
   return ratios.map((ratio, i) => {
     const width = ratio * unit;
     const item = { index: first + i, left, width, size };
-    left += width + gap;
+    left += width + g.gap;
     return item;
   });
 }

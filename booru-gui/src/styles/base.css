@@ -41,10 +41,16 @@ body {
   color: var(--tag-general);
 }
 
+[data-tag-category='meta'] {
+  color: var(--tag-meta);
+}
+[data-tag-category='other'] {
+  color: var(--tag-other);
+}
 @supports selector(::-webkit-scrollbar) {
   ::-webkit-scrollbar {
-    width: 12px;
-    height: 12px;
+    width: var(--scroll-width, 12px);
+    height: var(--scroll-width, 12px);
   }
 
   ::-webkit-scrollbar-thumb {

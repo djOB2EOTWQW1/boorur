@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Themes from './themes/Themes.svelte';
+  import { base as baseSkin } from './themes/theme';
+  import { selected } from '../settings/themes/theme';
   import { ui } from '../text/personalization';
   import { current, swapWheel, wheelMode } from './keybindings/profile';
   import Keybindings from './keybindings/Keybindings.svelte';
@@ -10,7 +13,9 @@
     const v = structuredClone(custom!);
     const revision = preferences!.revision;
     void perform(async () => {
-      const payload = theme ? v.themes[v.selected!] : v.profiles[v.active];
+      const payload = theme
+        ? (selected(preferences) ?? baseSkin(preferences!.theme))
+        : v.profiles[v.active];
       const { text } = await api!.transfer(
         theme,
         out ? JSON.stringify({ kind: theme ? 'theme' : 'profile', version: 1, payload }) : null,
@@ -107,6 +112,7 @@
       document.documentElement,
       preview ??
         (preferences && {
+          skin: selected(preferences),
           theme: preferences.theme,
           scale: preferences.interface_scale / 100,
           motion: preferences.color_transitions,
@@ -553,9 +559,9 @@
               {#each Object.entries(themeNames) as [theme, name] (theme)}
                 <button
                   class="theme"
-                  class:chosen={preferences.theme === theme}
+                  class:chosen={!selected(preferences) && preferences.theme === theme}
                   class:graphite={theme === 'B1'}
-                  aria-pressed={preferences.theme === theme}
+                  aria-pressed={!selected(preferences) && preferences.theme === theme}
                   onclick={() => edit({ kind: 'theme', theme: theme as Theme })}
                 >
                   <span class="sample" aria-hidden="true">
@@ -590,6 +596,12 @@
                 {text.reset}
               </button>
             </div>
+            {#if custom}{#key selected(preferences)?.name ?? preferences.theme}<Themes
+                  value={custom}
+                  theme={preferences.theme}
+                  save={personalize}
+                  exchange={(out) => exchange(true, out)}
+                />{/key}{/if}
           {:else if shown === 'blacklist'}
             <div class="row">
               <label>
@@ -746,9 +758,12 @@
   <label class="row">
     <span>{text.theme}</span>
     <select
-      value={snapshot.theme}
+      value={selected(snapshot) ? 'custom' : snapshot.theme}
       onchange={(e) => edit({ kind: 'theme', theme: resetChoice(e, snapshot.theme) as Theme })}
     >
+      {#if selected(snapshot)}<option disabled value="custom">
+          {selected(snapshot)?.name}
+        </option>{/if}
       {#each Object.entries(themeNames) as [id, name] (id)}<option value={id}>{name}</option>{/each}
     </select>
   </label>

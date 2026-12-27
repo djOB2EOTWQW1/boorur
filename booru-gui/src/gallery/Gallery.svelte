@@ -12,7 +12,6 @@
     anchorAt,
     scrollAnchor,
     geometry,
-    gap,
     nearEnd,
     position,
     visible,
@@ -35,6 +34,7 @@
     why,
     paused,
     initialPosition,
+    gap = 6,
     preferred,
     display = $bindable(),
   }: {
@@ -50,6 +50,7 @@
     choose: (index: number) => void;
     paused: boolean;
     initialPosition?: { anchor: string | null; offset: number };
+    gap?: number;
     preferred: number;
     display: import('../bridge/types').DisplayOptions;
   } = $props();
@@ -59,14 +60,14 @@
     top = $state(0);
   const capacity = $derived(galleryCapacity(!!focus));
   let cardScale = $derived((display.card_size ?? 100) / 100);
-  let layout = $derived(geometry(width, height, capacity, cardScale));
+  let layout = $derived(geometry(width, height, capacity, cardScale, gap));
   const dimensions = new Map<number, [number, number]>();
   const grid = createVirtualizer<HTMLDivElement, HTMLElement>({
     count: 0,
     getScrollElement: () => container,
     estimateSize: () => 200,
     overscan: 5,
-    gap,
+    gap: 6,
     laneAssignmentMode: 'measured',
   });
   let mode = $derived(display.layout);
@@ -124,6 +125,7 @@
     const n = view.posts.length;
     const rows = mode;
     gridNow.setOptions({
+      gap: g.gap,
       count: rows ? Math.ceil(n / g.columns) : n,
       lanes: rows ? 1 : g.columns,
       estimateSize: (index) =>

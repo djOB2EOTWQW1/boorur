@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { selected as skin } from '../settings/themes/theme';
   import { onMount, tick } from 'svelte';
   import { BridgeFailure, type Client, type ClientUpdate } from '../bridge/client';
   import type { Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
@@ -808,6 +809,7 @@
       {:else if hasSearch && feed}
         {#key view.generation}
           <Gallery
+            gap={skin(preferences)?.gap}
             bind:this={gallery}
             openViewer={(key) => blacklist.open(key)}
             why={(e, key) => blacklist.context(e, key)}
