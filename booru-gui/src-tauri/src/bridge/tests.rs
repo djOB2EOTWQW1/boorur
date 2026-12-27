@@ -549,7 +549,8 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
     let done = c
         .event(|e| {
             e["jobs"].as_array().is_some_and(|jobs| {
-                jobs.len() == sites.len() && jobs.iter().all(|j| j["state"]["status"] == "succeeded")
+                jobs.len() == sites.len()
+                    && jobs.iter().all(|j| j["state"]["status"] == "succeeded")
             })
         })
         .await;
