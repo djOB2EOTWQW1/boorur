@@ -384,6 +384,7 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
       | 'rules'
       | 'rule_target'
       | 'edit_rules'
+      | 'transfer_style'
       | 'import_rules'
       | 'export_rules'
       | 'view'
@@ -426,6 +427,8 @@ export async function connectSettings(onEvent: (event: WindowEvent) => void) {
     rules: () => call({ op: 'rules' }),
     ruleTarget: () => call({ op: 'rule_target' }),
     editRules: (revision: string, edit: RuleEdit) => call({ op: 'edit_rules', revision, edit }),
+    transfer: (theme: boolean, document: string | null) =>
+      call({ op: 'transfer_style', theme, document }),
     importRules: () => call({ op: 'import_rules' }),
     exportRules: (scope: Scope, revision: string) => call({ op: 'export_rules', scope, revision }),
     preferences: async () => (await call({ op: 'preferences' })).preferences,

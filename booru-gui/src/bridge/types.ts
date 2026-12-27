@@ -125,7 +125,26 @@ export type SitePolicy = {
   inherits: boolean;
   supported: readonly Rating[];
 };
+export type Profile = { name: string; bindings: Record<string, string[]> };
+export type Skin = {
+  name: string;
+  colors: string[];
+  size: number;
+  system: boolean;
+  density: number;
+  gap: number;
+  scroll: number;
+};
+export type Personalization = {
+  version: number;
+  profiles: Profile[];
+  active: number;
+  themes: Skin[];
+  selected: number | null;
+  layout: Record<string, string[]>;
+};
 export type Preferences = {
+  personalization?: Personalization;
   revision: string;
   reset_site?: boolean;
   reset_restart?: boolean;
@@ -165,6 +184,8 @@ export type Preferences = {
 };
 export type FolderChoice = { token: string; path: string };
 export type PreferenceEdit =
+  | { kind: 'personalize'; value: Personalization }
+  | { kind: 'reset_personalization' }
   | { kind: 'resets'; site: boolean; restart: boolean; search: boolean }
   | { kind: 'default_site'; site: Site }
   | { kind: 'unload'; minutes: number | null; mib: number | null }
@@ -314,6 +335,7 @@ type Operations = {
     { revision: string; edit: RuleEdit },
     Rules | { line: number; column: number; reason: string } | { checked: true },
   ];
+  transfer_style: [{ theme: boolean; document: string | null }, { text: string | null }];
   import_rules: [{}, { text: string | null }];
   export_rules: [{ scope: Scope; revision: string }, null | { text: null }];
   why: [{ selection: string }, { reasons: RuleRow[] }];

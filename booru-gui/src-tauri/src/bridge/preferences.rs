@@ -23,6 +23,7 @@ pub(in crate::bridge) struct SitePolicy {
 #[derive(Debug, Serialize)]
 pub(in crate::bridge) struct Preferences {
     revision: String,
+    personalization: booru_storage::personalization::Personalization,
     language: Language,
     default_site: String,
     startup: Startup,
@@ -102,6 +103,10 @@ pub(in crate::bridge) enum PreferenceEdit {
         folders: Vec<String>,
         filename: String,
     },
+    Personalize {
+        value: Box<booru_storage::personalization::Personalization>,
+    },
+    ResetPersonalization,
     ResetAppearance,
     Welcome {
         site: String,
@@ -169,6 +174,7 @@ impl Session {
         let p = &snapshot.preferences;
         Preferences {
             revision: snapshot.revision.to_string(),
+            personalization: p.personalization.clone(),
             language: p.language,
             default_site: p.default_site.as_str().into(),
             startup: p.startup,
@@ -319,7 +325,22 @@ impl Session {
             PreferenceEdit::Playback { playback } => next.playback = playback,
             PreferenceEdit::BookmarkOriginal { enabled } => next.bookmark_original = enabled,
             PreferenceEdit::Startup { mode } => next.startup = mode,
-            PreferenceEdit::Theme { theme } => next.theme = theme,
+            PreferenceEdit::Theme { theme } => {
+                next.theme = theme;
+                next.personalization.selected = None;
+            }
+            PreferenceEdit::Personalize { value } => {
+                value.validate().map_err(|_| Error::InvalidArguments)?;
+                next.personalization = *value;
+                next.viewer.swap = false;
+            }
+            PreferenceEdit::ResetPersonalization => {
+                next.personalization = Default::default();
+                next.viewer.swap = false;
+                next.theme = Theme::A1;
+                next.interface_scale = InterfaceScale::Normal;
+                next.color_transitions = true;
+            }
             PreferenceEdit::InterfaceScale { scale } => next.interface_scale = scale,
             PreferenceEdit::Resets {
                 search,
@@ -375,6 +396,7 @@ impl Session {
             }
             PreferenceEdit::ResetAppearance => {
                 let defaults = GuiPreferences::default();
+                next.personalization.selected = None;
                 next.theme = defaults.theme;
                 next.interface_scale = defaults.interface_scale;
                 next.color_transitions = defaults.color_transitions;

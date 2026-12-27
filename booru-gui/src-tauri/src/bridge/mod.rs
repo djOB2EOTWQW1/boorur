@@ -289,6 +289,41 @@ async fn bridge_call(
             Command::SaveGelbooru { user_id, api_key } => {
                 return state.save_gelbooru(&client, user_id, api_key).await;
             }
+            Command::TransferStyle { theme, document } => {
+                state.with_settings(&client, |_| Ok(()))?;
+                let export = document.map(|s| portable(&s, theme)).transpose()?;
+                let (send, recv) = tokio::sync::oneshot::channel();
+                let file = window
+                    .dialog()
+                    .file()
+                    .set_parent(&window)
+                    .add_filter("JSON", &["json"]);
+                let done = move |p| {
+                    let _ = send.send(p);
+                };
+                if export.is_some() {
+                    file.set_file_name(if theme { "theme.json" } else { "profile.json" })
+                        .save_file(done)
+                } else {
+                    file.pick_file(done)
+                }
+                let Some(path) = recv.await.map_err(|_| Error::Unavailable)? else {
+                    return Ok(Reply::Imported { text: None });
+                };
+                let path = path.into_path().map_err(|_| Error::InvalidArguments)?;
+                state.with_settings(&client, |_| Ok(()))?;
+                let text = tokio::task::spawn_blocking(move || {
+                    if let Some(data) = export {
+                        write_exchange(&path, &data, "json")?;
+                        Ok(None)
+                    } else {
+                        portable(&read_exchange(&path, 1024 * 1024)?, theme).map(Some)
+                    }
+                })
+                .await
+                .map_err(|_| Error::Unavailable)??;
+                return state.with_settings(&client, |_| Ok(Reply::Imported { text }));
+            }
             Command::ImportRules | Command::ExportRules { .. } => {
                 let export = matches!(command, Command::ExportRules { .. });
                 state.with_settings(&client, |_| Ok(()))?;
@@ -545,22 +580,28 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
 }
 
 fn read_rules(path: &std::path::Path) -> Result<String> {
+    read_exchange(path, 8 * 1024 * 1024)
+}
+fn read_exchange(path: &std::path::Path, limit: usize) -> Result<String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|_| Error::Unavailable)?;
     let mut text = String::new();
-    file.take(8 * 1024 * 1024 + 1)
+    file.take(limit as u64 + 1)
         .read_to_string(&mut text)
         .map_err(|_| Error::InvalidArguments)?;
-    if text.len() > 8 * 1024 * 1024 {
+    if text.len() > limit {
         return Err(Error::InvalidArguments);
     }
     Ok(text.trim_start_matches('\u{feff}').to_owned())
 }
 fn write_rules(path: &std::path::Path, text: &str) -> Result<()> {
+    write_exchange(path, text, "txt")
+}
+fn write_exchange(path: &std::path::Path, text: &str, extension: &str) -> Result<()> {
     use std::io::Write;
     if !path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
     {
         return Err(Error::InvalidArguments);
     }
@@ -570,4 +611,30 @@ fn write_rules(path: &std::path::Path, text: &str) -> Result<()> {
         .map_err(|_| Error::Unavailable)?;
     file.persist(path).map_err(|_| Error::Unavailable)?;
     Ok(())
+}
+
+fn portable(text: &str, theme: bool) -> Result<String> {
+    use booru_storage::personalization::{Profile, Skin};
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum Document {
+        Profile { version: u8, payload: Profile },
+        Theme { version: u8, payload: Skin },
+    }
+    if text.len() > 1024 * 1024 {
+        return Err(Error::InvalidArguments);
+    }
+    let doc = serde_json::from_str(text).map_err(|_| Error::InvalidArguments)?;
+    match &doc {
+        Document::Profile {
+            version: 1,
+            payload,
+        } if !theme && payload.valid() => (),
+        Document::Theme {
+            version: 1,
+            payload,
+        } if theme && payload.valid() => (),
+        _ => return Err(Error::InvalidArguments),
+    }
+    serde_json::to_string_pretty(&doc).map_err(|_| Error::InvalidArguments)
 }

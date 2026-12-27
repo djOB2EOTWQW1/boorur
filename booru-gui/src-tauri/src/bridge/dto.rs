@@ -78,6 +78,10 @@ pub enum Command {
         revision: String,
         edit: super::session::rules::Edit,
     },
+    TransferStyle {
+        theme: bool,
+        document: Option<String>,
+    },
     ImportRules,
     ExportRules {
         scope: String,

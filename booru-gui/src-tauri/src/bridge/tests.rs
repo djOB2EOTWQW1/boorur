@@ -1990,3 +1990,18 @@ async fn playback_transfer_only_keeps_same_post_decoder() {
         })
         .unwrap();
 }
+
+#[test]
+fn portable_profile_validation() {
+    let ok = r#"{"kind":"profile","version":1,"payload":{"name":"keys","bindings":{}}}"#;
+    assert!(super::portable(ok, false).is_ok());
+    assert!(super::portable(ok, true).is_err());
+    for bad in [
+        ok.replace(":1", ":2"),
+        ok.replace("{}", r#"{"unknown":[]}"#),
+        ok.replace("{}", r#"{"feed.next":["F11"]}"#),
+        ok.replace("{}", r#"{},"secret":"no""#),
+    ] {
+        assert!(super::portable(&bad, false).is_err());
+    }
+}

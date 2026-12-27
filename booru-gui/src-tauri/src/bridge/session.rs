@@ -1020,6 +1020,7 @@ impl Session {
             Command::Rules
             | Command::RuleTarget
             | Command::EditRules { .. }
+            | Command::TransferStyle { .. }
             | Command::ImportRules
             | Command::ExportRules { .. }
             | Command::LocateRule { .. } => Err(Error::AccessDenied),
