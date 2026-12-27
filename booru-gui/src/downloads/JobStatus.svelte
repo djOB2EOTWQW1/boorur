@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Details from '../search/Details.svelte';
   import type { Client } from '../bridge/client';
   import type { Job } from '../bridge/types';
   import { bridgeErrors } from '../text/bridge';
@@ -98,19 +99,12 @@
       {#if !compact && statusInfo.error.code === 'directory_required'}<button onclick={settings}>
           {t('settings.title')}
         </button>{/if}
-      <details>
-        <summary>{t('details')}</summary>
-        {#if info}
-          {info.source} · {info.code}
-          {#if info.http}
-            · HTTP {info.http}{/if}
-          {#if info.time}
-            · {new Date(info.time * 1000).toLocaleString()}{/if}
-          {#if info.retry_after_ms}
-            · {t('downloads.delay', { seconds: Math.ceil(info.retry_after_ms / 1000) })}{/if}
-        {:else}{statusInfo.error.code}{/if}
-        · {labels.attempt(job.attempt)}
-      </details>
+      <Details
+        error={statusInfo.error}
+        time={info?.time ? info.time * 1000 : undefined}
+        source={info?.source ?? 'file'}
+        extra={' · ' + labels.attempt(job.attempt)}
+      />
     </div>{/if}
   {#if job.saved_file && !compact}<div class="path">{job.saved_file.path}</div>{/if}
   {#if error}<div class="failed" role="alert">{error}</div>{/if}

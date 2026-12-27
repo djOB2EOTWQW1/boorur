@@ -7,8 +7,14 @@
     post,
     message,
     measure,
-  }: { api: Client; post: SearchPost; message?: string; measure: (w: number, h: number) => void } =
-    $props();
+    failed,
+  }: {
+    failed?: () => void;
+    api: Client;
+    post: SearchPost;
+    message?: string;
+    measure: (w: number, h: number) => void;
+  } = $props();
   let broken = $state(false);
   function bind(node: HTMLImageElement) {
     const unbind = api.bindPreview(node, post.selection);
@@ -31,7 +37,10 @@
         measure(image.naturalWidth, image.naturalHeight);
     }}
     onerror={(event) => {
-      if (event.currentTarget.hasAttribute('src')) broken = true;
+      if (event.currentTarget.hasAttribute('src')) {
+        broken = true;
+        failed?.();
+      }
     }}
   />
 {/if}

@@ -220,6 +220,9 @@ impl TabSession {
         self.site.thumbnails()
     }
 
+    pub fn retry_thumbnail(&mut self, selection: &VisiblePost) -> bool {
+        self.foreground && self.site.retry_thumbnail(selection)
+    }
     pub fn set_filtered_visible(&mut self, posts: &[VisiblePost]) -> Result<(), HiddenSelection> {
         if !self.foreground && !posts.is_empty() {
             return Err(HiddenSelection);

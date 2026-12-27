@@ -169,3 +169,13 @@ it('revokes cached posts if synchronizing a filter fails without repeating the s
   expect(x.state.token).toBeUndefined();
   expect(x.api.search).toHaveBeenCalledOnce();
 });
+it('limits copied diagnostic text to safe fields', async () => {
+  const { safeText } = await import('./details');
+  const text = safeText(
+    { code: 'metadata_failed', saved_file: { path: '/marker', bytes_written: '1' } },
+    100,
+    'metadata',
+  );
+  expect(text).toContain('metadata_failed');
+  expect(text).not.toContain('marker');
+});

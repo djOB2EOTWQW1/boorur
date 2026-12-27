@@ -2068,3 +2068,37 @@ fn report_excludes_nested_errors_and_is_frozen() {
     write_exchange(&path, &report, "json").unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), report);
 }
+#[tokio::test]
+async fn retry_only_visible_thumbnail_and_service_failure() {
+    let mut c = Client::new();
+    let context = c.open().await;
+    let search = |tag: &str, revision| json!({"op":"search","context":context,"revision":revision,"tags":[tag],"page":1,"size":50});
+    let error = c.call(search("service503", 1)).await.unwrap_err();
+    assert_eq!(
+        serde_json::to_value(error).unwrap()["details"]["status"],
+        503
+    );
+    assert!(matches!(
+        c.call(search("networkdown", 2)).await,
+        Err(Error::RateLimited { .. })
+    ));
+    c = Client::new();
+    let context = c.open().await;
+    let page = c.call(json!({"op":"search","context":context,"revision":1,"tags":["networkdown"],"page":1,"size":50})).await.unwrap();
+    let key = &page["posts"][0]["selection"];
+    let retry = json!({"op":"retry_thumbnail","selection":key});
+    assert!(matches!(
+        c.call(retry.clone()).await,
+        Err(Error::UnknownSelection)
+    ));
+    c.call(json!({"op":"visible","selections":[key],"revision":1}))
+        .await
+        .unwrap();
+    let failure = |e: &Value| {
+        e["kind"] == "thumbnails"
+            && e["cards"][0]["state"]["error"]["details"]["reason"] == "network_unavailable"
+    };
+    c.event(failure).await;
+    c.call(retry).await.unwrap();
+    c.event(failure).await;
+}

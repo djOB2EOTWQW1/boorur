@@ -132,6 +132,12 @@ impl Provider for GalleryProvider {
             return self.fixture.search(query, page).await;
         }
         let tag = query.tags.first().map(Tag::as_str).unwrap_or("");
+        if tag == "service503" {
+            return Err(ProviderError::Http {
+                status: 503,
+                retry_after: Some(Duration::from_secs(3)),
+            });
+        }
         if tag == "inflight" {
             tokio::time::sleep(Duration::from_millis(650)).await;
         }
@@ -139,7 +145,7 @@ impl Provider for GalleryProvider {
         let pages = match tag {
             "" => 200,
             "overlap" => 2,
-            "playback" => 1,
+            "networkdown" | "playback" => 1,
             "sky" | "skyline" | "blue_sky" | "clouds" | "retry" | "gap" => 3,
             _ => 0,
         };
@@ -229,7 +235,11 @@ impl Provider for GalleryProvider {
                     .map(|s| Tag::new(s).unwrap())
                     .collect(),
                     rating,
-                    (number % 41 != 0).then(|| format!("fixture://gallery/{number}")),
+                    if tag == "networkdown" {
+                        Some("fixture://offline".into())
+                    } else {
+                        (number % 41 != 0).then(|| format!("fixture://gallery/{number}"))
+                    },
                     (number % 10 != 6).then(|| format!("fixture://file/{number}")),
                 )
                 .with_sample((number % 10 != 5).then(|| format!("fixture://large/{number}"))),
@@ -270,6 +280,9 @@ impl ThumbnailSource for Media {
             return Ok(large(number).to_vec());
         }
         match url {
+            "fixture://offline" => Err(ThumbnailError::Transport(
+                booru_core::TransportKind::NetworkUnavailable,
+            )),
             "fixture://preview/1" => Ok(include_bytes!("../bench/images/a.jpg").to_vec()),
             "fixture://preview/18446744073709551615" => Ok(PNG.to_vec()),
             _ => {

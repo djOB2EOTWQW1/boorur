@@ -133,10 +133,12 @@ export function cardFailures(cards: Card[]) {
     cards.filter((c) => c.state.status === 'failed' && c.state.error.code === 'transport').length >
     1;
   const messages = new Map<string, string>();
+  const failures = new Map<string, import('../bridge/types').BridgeError>();
   for (const card of cards) {
     if (card.state.status !== 'failed') continue;
     const code = card.state.error.code;
+    failures.set(card.selection, card.state.error);
     if (!network || code !== 'transport') messages.set(card.selection, bridgeErrors[code]);
   }
-  return { network, messages };
+  return { network, messages, failures };
 }

@@ -119,6 +119,7 @@ impl Running {
 }
 
 struct Queue {
+    fresh: HashSet<PostId>,
     view: watch::Sender<Vec<ThumbnailCard>>,
     running: HashMap<PostId, Running>,
     closed: bool,
@@ -165,6 +166,7 @@ impl ThumbnailSession {
                 limit,
                 budget,
                 queue: Mutex::new(Queue {
+                    fresh: HashSet::new(),
                     view: watch::Sender::new(Vec::new()),
                     running: HashMap::new(),
                     closed: false,
@@ -218,6 +220,28 @@ impl ThumbnailSession {
 
     /// Replace the viewport in display order. The first occurrence of each post wins.
     /// Call from a Tokio runtime. Leaving and re-entering retries failed cards.
+    pub(crate) fn retry(&mut self, id: &PostId) -> bool {
+        let mut queue = self.loader.queue.lock().unwrap();
+        let changed = queue.view.send_if_modified(|cards| {
+            let Some(card) = cards.iter_mut().find(|c| &c.post == id) else {
+                return false;
+            };
+            if !matches!(
+                card.state,
+                ThumbnailState::Failed(_) | ThumbnailState::Ready(_)
+            ) {
+                return false;
+            }
+            card.state = ThumbnailState::Queued;
+            card.cache_errors.clear();
+            true
+        });
+        if changed {
+            queue.fresh.insert(id.clone());
+            self.loader.changed.notify_one();
+        }
+        changed
+    }
     pub fn set_visible(&mut self, posts: &[Post]) {
         self.set_visible_posts(posts.iter());
     }
@@ -268,6 +292,7 @@ impl ThumbnailSession {
                 old.cancel();
             }
         }
+        queue.fresh.retain(|id| seen.contains(id));
         queue.view.send_replace(cards);
         drop(queue);
         if self.dispatcher.is_none() {
@@ -302,7 +327,12 @@ impl Loader {
                 }
                 // Aborted transfers still count until join_next confirms they have stopped.
                 let free = self.limit.get() - tasks.len();
-                let Queue { running, view, .. } = &mut *queue;
+                let Queue {
+                    running,
+                    view,
+                    fresh,
+                    ..
+                } = &mut *queue;
                 view.send_if_modified(|cards| {
                     let before = tasks.len();
                     for card in cards
@@ -318,7 +348,8 @@ impl Loader {
                                 .expect("queued card has a preview"),
                             current: Arc::new(AtomicBool::new(true)),
                         };
-                        let task = tasks.spawn(self.clone().run(request.clone()));
+                        let task = tasks
+                            .spawn(self.clone().run(request.clone(), fresh.remove(&card.post)));
                         running.insert(card.post.clone(), Running { request, task });
                         card.state = ThumbnailState::Loading;
                     }
@@ -332,7 +363,7 @@ impl Loader {
         }
     }
 
-    async fn run(self: Arc<Self>, request: ThumbnailRequest) {
+    async fn run(self: Arc<Self>, request: ThumbnailRequest, fresh: bool) {
         let slot = match &self.budget {
             Some(budget) => Some(budget.acquire().await.expect("preview budget stays open")),
             None => None,
@@ -341,7 +372,7 @@ impl Loader {
             return;
         }
         let mut errors = Vec::new();
-        let state = self.load(&request, &mut errors).await;
+        let state = self.load(&request, &mut errors, fresh).await;
         drop(slot);
         if let Some(state) = state {
             let mut queue = self.queue.lock().unwrap();
@@ -361,13 +392,16 @@ impl Loader {
         &self,
         request: &ThumbnailRequest,
         errors: &mut Vec<ThumbnailCacheError>,
+        fresh: bool,
     ) -> Option<ThumbnailState> {
-        match self.cache.get(request).await {
-            Ok(Some(bytes)) if (1..=MAX_THUMBNAIL_BYTES).contains(&bytes.len()) => {
-                return Some(ThumbnailState::Ready(bytes.into()));
+        if !fresh {
+            match self.cache.get(request).await {
+                Ok(Some(bytes)) if (1..=MAX_THUMBNAIL_BYTES).contains(&bytes.len()) => {
+                    return Some(ThumbnailState::Ready(bytes.into()));
+                }
+                Err(error) => errors.push(error),
+                _ => {}
             }
-            Err(error) => errors.push(error),
-            _ => {}
         }
         if !request.is_current() {
             return None;

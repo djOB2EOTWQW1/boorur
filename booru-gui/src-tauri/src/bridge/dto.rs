@@ -11,6 +11,9 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    RetryThumbnail {
+        selection: String,
+    },
     Service {
         action: super::session::storage::Action,
     },

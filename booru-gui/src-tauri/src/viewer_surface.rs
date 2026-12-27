@@ -492,7 +492,22 @@ pub fn update(
                         l.details
                     )
                 };
-                c.details = reason;
+                use crate::diagnostics::{Activity, note};
+                note(if c.decoder_failed.is_some() {
+                    Activity::Video
+                } else {
+                    Activity::Viewer
+                });
+                let stamp = gtk::glib::DateTime::now_local()
+                    .and_then(|d| d.format("%F %T"))
+                    .map(|d| d.to_string())
+                    .unwrap_or_default();
+                let source = if c.decoder_failed.is_some() {
+                    "video"
+                } else {
+                    "viewer"
+                };
+                c.details = format!("{source} · {reason} · {stamp}");
             }
         }
         s.area.queue_draw();
@@ -698,7 +713,7 @@ pub fn show(
             let _ = cr.show_text(&c.status);
             if c.expanded {
                 cr.move_to(14., 48.);
-                let _ = cr.show_text(&c.details);
+                let _ = cr.show_text(&format!("{} · Ctrl+C", c.details));
             }
         }
         Propagation::Stop
@@ -817,6 +832,11 @@ pub fn show(
     area.connect_key_press_event(move |area, e| {
         let mut c = model.borrow_mut();
         let key = native_key(e);
+        if c.expanded && key == "Ctrl+c" && !c.details.is_empty() {
+            gtk::Clipboard::for_display(&area.display(), &gdk::SELECTION_CLIPBOARD)
+                .set_text(&c.details);
+            return Propagation::Stop;
+        }
         let Canvas { player, style, .. } = &mut *c;
         let repeat = !held.borrow_mut().insert(e.hardware_keycode());
         if repeat

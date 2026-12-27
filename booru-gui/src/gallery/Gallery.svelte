@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
-  import { t } from '../text/catalog';
+  import Details from '../search/Details.svelte';
   import { BridgeFailure } from '../bridge/client';
   import type { Client } from '../bridge/client';
   import type { Feed, Snapshot } from '../search/feed';
@@ -26,6 +26,7 @@
     feed,
     view,
     messages,
+    failures,
     empty,
     focus,
     hiddenSelection,
@@ -41,6 +42,7 @@
     api: Client;
     feed: Feed;
     view: Snapshot;
+    failures: Map<string, import('../bridge/types').BridgeError>;
     messages: Map<string, string>;
     empty: string;
     focus?: string;
@@ -214,6 +216,16 @@
     }
   });
   let last = '';
+  import { SvelteMap } from 'svelte/reactivity';
+  const broken = new SvelteMap<string, number>();
+  async function retry(id: string) {
+    try {
+      await api.retryThumbnail(id);
+      broken.delete(id);
+    } catch (e) {
+      visibilityError = describe(e);
+    }
+  }
   let visibilityError = $state('');
   function update(keys: string[], selected?: string) {
     const key = (selected ?? (hiddenSelection ? 'hidden' : '')) + '|' + keys.join(',');
@@ -229,7 +241,10 @@
     const selected = paused ? undefined : focus;
     const keys = paused ? [] : showing.map((i) => view.posts[i.index]!.selection);
     if (selected && !keys.includes(selected)) keys.push(selected);
-    untrack(() => update(keys, selected));
+    untrack(() => {
+      for (const id of broken.keys()) if (!keys.includes(id)) broken.delete(id);
+      update(keys, selected);
+    });
   });
   $effect(() => {
     if (!paused && view.phase === 'ready' && total > 0 && nearEnd(top, height, total))
@@ -289,10 +304,25 @@
           <Preview
             {api}
             {post}
+            failed={() => broken.set(post.selection, Date.now())}
             message={messages.get(post.selection)}
             measure={(w, h) => measured(item.index, w, h)}
           />
         </button>
+        {#if messages.has(post.selection) || broken.has(post.selection)}
+          <div class="problem">
+            <span>{messages.get(post.selection) ?? text.broken}</span>
+            <button onclick={() => retry(post.selection)}>{text.retry}</button>
+            {#if broken.has(post.selection)}<Details
+                error={{ code: 'thumbnail_failed' }}
+                time={broken.get(post.selection)}
+                source="decode"
+              />{:else if failures.has(post.selection)}<Details
+                error={failures.get(post.selection)!}
+                source="media"
+              />{/if}
+          </div>
+        {/if}
       </article>
     {/each}
   </div>
@@ -302,11 +332,7 @@
     {:else if view.phase === 'failed'}
       <span>{describe(view.error)}</span>
       {#if view.error instanceof BridgeFailure && view.failureTime}
-        <details>
-          <summary>{t('errorDetails')}</summary>{t('submit')} · {view.error.detail.code} · {new Date(
-            view.failureTime,
-          ).toLocaleTimeString()}
-        </details>
+        <Details error={view.error.detail} time={view.failureTime} source="provider" />
       {/if}<button onclick={() => feed.resume()}>{text.retry}</button>
     {:else if view.phase === 'paused'}
       <span>{text.noNew}</span><button onclick={() => feed.resume()}>{text.more}</button>
@@ -322,6 +348,19 @@
     overflow-anchor: none;
     scrollbar-gutter: stable;
     min-width: 0;
+  }
+  .problem {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    overflow: auto;
+    background: var(--surface);
+    text-align: center;
+    font-size: var(--text-sm);
   }
   .space {
     position: relative;

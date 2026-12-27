@@ -81,6 +81,8 @@
       selected = result.posts.find((p) => p.post.number === result.selected);
       position = { anchor: result.anchor, offset: result.offset };
       messages = new Map();
+      failures = new Map();
+      network = false;
       feed?.refilter(result.posts, !!result.after, result.hidden, result.shown, result.token);
     } catch (e) {
       if (ticket === filterSerial && !disposed) {
@@ -96,6 +98,7 @@
   import { t } from '../text/catalog';
   import type { Entry, Resumed } from '../bridge/types';
 
+  import Details from './Details.svelte';
   import { bridgeErrors } from '../text/bridge';
   import { describe, sites, text } from '../text/search';
   import { cardFailures, Feed, initial, type Snapshot } from './feed';
@@ -492,6 +495,8 @@
   let feed = $state.raw<Feed>();
   let view = $state.raw<Snapshot>(initial);
   let messages = $state.raw(new Map<string, string>());
+  let failures = $state.raw(new Map<string, import('../bridge/types').BridgeError>());
+  let common = $derived([...failures].filter(([, e]) => e.code === 'transport'));
   let network = $state(false);
   let cacheWarning = $state(false);
   let site = $state<Site>('yande.re');
@@ -523,6 +528,8 @@
     tags = query;
     entries = entries.map((x) => (x.key === currentTab ? { ...x, site, tags: query } : x));
     messages = new Map();
+    failures = new Map();
+    network = false;
     cacheWarning = false;
     void api.visible([]).catch(() => {});
     void feed?.start(tags, recordHistory);
@@ -637,6 +644,8 @@
         suggestions = undefined;
         network = false;
         messages = new Map();
+        failures = new Map();
+        network = false;
         cacheWarning = false;
         if (event.refresh && opened && !busy && hasSearch) {
           if (library) {
@@ -650,7 +659,7 @@
         }
       } else if (event.kind === 'suggestions') suggestions = event.state;
       else if (event.kind === 'thumbnails') {
-        ({ messages, network } = cardFailures(event.cards));
+        ({ messages, network, failures } = cardFailures(event.cards));
         cacheWarning = event.cards.some((card) => card.cache_errors.length > 0);
       }
     });
@@ -814,7 +823,17 @@
         </svg>
       </button>
     </div>
-    {#if network && view.phase !== 'failed'}<div role="alert">{bridgeErrors.transport}</div>{/if}
+    {#if network && view.phase !== 'failed' && common[0]}<div role="alert">
+        {bridgeErrors.transport}
+        <button
+          onclick={() => {
+            for (const [id] of common) void api.retryThumbnail(id).catch(() => {});
+          }}
+        >
+          {text.retry}
+        </button>
+        <Details error={common[0][1]} source="media" />
+      </div>{/if}
     {#if cacheWarning}<div role="alert">{text.cache}</div>{/if}
   </header>
   {#if library && currentTab}<Library
@@ -851,6 +870,7 @@
             {feed}
             {view}
             {messages}
+            {failures}
             focus={selected?.selection}
             {hiddenSelection}
             {choose}

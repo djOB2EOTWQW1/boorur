@@ -1178,6 +1178,20 @@ impl Session {
                 self.visible(revision, selections, focus, retain_hidden)?;
                 Ok(Reply::Done)
             }
+            Command::RetryThumbnail { selection } => {
+                let post = self
+                    .tab
+                    .selected
+                    .get(&selection)
+                    .cloned()
+                    .ok_or(Error::UnknownSelection)?;
+                if !self.previews.lock().unwrap().contains(&selection)
+                    || !self.site()?.retry_thumbnail(&post)
+                {
+                    return Err(Error::UnknownSelection);
+                }
+                Ok(Reply::Done)
+            }
             Command::Enqueue { selection } => self.enqueue(&selection, None),
             Command::DownloadPreview { selection } => {
                 let post = self.downloadable(&selection)?;

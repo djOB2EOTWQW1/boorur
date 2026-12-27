@@ -4,7 +4,7 @@ export type Ratings = 'default' | readonly Rating[];
 export type PostId = { site: Site; number: string };
 export type SavedFile = { path: string; bytes_written: string };
 
-export type BridgeError =
+export type BridgeError = { details?: import('./service').Entry } & (
   | { code: 'limit_exceeded'; maximum: number }
   | { code: 'rate_limited'; retry_after_ms: number | null }
   | { code: 'metadata_failed'; saved_file: SavedFile }
@@ -39,7 +39,8 @@ export type BridgeError =
         | 'thumbnail_failed'
         | 'unsupported_image'
         | 'preview_capacity';
-    };
+    }
+);
 
 export type Category = 'artist' | 'character' | 'copyright' | 'general' | 'meta' | 'other';
 export type TagInfo = { name: string; category: Category | null };
@@ -319,6 +320,7 @@ export type BookmarkEdit =
   | { kind: 'move'; key: string; from: string; to: string | null }
   | { kind: 'order'; key: string; view: string; target: string };
 type Operations = {
+  retry_thumbnail: [{ selection: string }, null];
   service: [
     { action: import('./service').ServiceAction },
     import('./service').ServiceReply<import('./service').ServiceAction['kind']>,

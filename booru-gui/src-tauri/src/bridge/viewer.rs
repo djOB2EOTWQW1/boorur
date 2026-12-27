@@ -216,6 +216,7 @@ fn failure(error: ViewerError) -> String {
         ViewerError::Invalid => "invalid_data".into(),
         ViewerError::Source(e) => {
             let d = e.diagnostic();
+            crate::diagnostics::record(d);
             let mut text = format!("{} · {}", d.source(), d.code());
             if let Some(status) = d.status {
                 text.push_str(&format!(" · HTTP {status}"));

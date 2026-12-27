@@ -285,6 +285,12 @@ impl SiteSession {
         updated
     }
 
+    pub fn retry_thumbnail(&mut self, selection: &VisiblePost) -> bool {
+        self.filtered
+            .as_ref()
+            .and_then(|state| state.feed.resolve(selection))
+            .is_some_and(|p| self.thumbnails.retry(&p.id))
+    }
     pub fn set_filtered_visible(&mut self, posts: &[VisiblePost]) -> Result<(), HiddenSelection> {
         let state = self.filtered.as_mut().ok_or(HiddenSelection)?;
         if posts

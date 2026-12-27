@@ -75,6 +75,8 @@ mod tests {
 }
 
 pub enum Activity {
+    Video,
+    Viewer,
     Startup,
     Search,
     Skipped,
@@ -84,6 +86,8 @@ pub enum Activity {
 }
 pub fn note(activity: Activity) {
     let (level, source, reason) = match activity {
+        Activity::Video => ("ERROR", "video", "playback_failed"),
+        Activity::Viewer => ("ERROR", "viewer", "display_failed"),
         Activity::Startup => ("INFO", "application", "ready"),
         Activity::Search => ("DEBUG", "provider", "page_loaded"),
         Activity::Skipped => ("WARN", "provider", "skipped_records"),
