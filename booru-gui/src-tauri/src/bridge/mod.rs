@@ -88,6 +88,15 @@ impl Bridge {
         s.enqueue(key, None)
     }
 
+    fn prevent_close(&self) -> bool {
+        // An initialized, empty session is in exclusive maintenance until restart.
+        self.session.get().is_some_and(|s| {
+            s.lock()
+                .unwrap()
+                .as_mut()
+                .is_none_or(Session::prevent_close)
+        })
+    }
     fn shutdown(&self) {
         if let Some(session) = self.session.get() {
             let mut retired = session.lock().unwrap().take();
@@ -554,10 +563,7 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
             let bridge = window.state::<Bridge>();
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    if let Some(session) = bridge.session.get()
-                        && let Some(s) = session.lock().unwrap().as_mut()
-                        && s.prevent_close()
-                    {
+                    if bridge.prevent_close() {
                         api.prevent_close();
                     }
                 }

@@ -89,7 +89,7 @@ impl Drop for Subscription {
 fn subscribe<T: Send + Sync + Clone + 'static>(
     mut rx: watch::Receiver<T>,
     channel: Channel<Event>,
-    map: impl Fn(T) -> Option<Event> + Send + 'static,
+    mut map: impl FnMut(T) -> Option<Event> + Send + 'static,
 ) -> Subscription {
     Subscription(tokio::spawn(async move {
         loop {
@@ -254,7 +254,17 @@ impl Session {
         self.preference_folders.remove(&self.client.to_string());
         self.client += 1;
         self.confirming = false;
-        self.queue = Some(subscribe(self.jobs.clone(), events.clone(), |jobs| {
+        let mut failures = HashMap::new();
+        self.queue = Some(subscribe(self.jobs.clone(), events.clone(), move |jobs| {
+            for job in &jobs {
+                if let booru_core::DownloadState::Failed(error) = &job.state {
+                    if failures.insert(job.id, job.failed_at) != Some(job.failed_at) {
+                        crate::diagnostics::record(error.diagnostic());
+                    }
+                } else {
+                    failures.remove(&job.id);
+                }
+            }
             Some(Event::Queue {
                 jobs: dto::jobs(&jobs),
             })
@@ -1195,11 +1205,12 @@ impl Session {
                     .get(&selection)
                     .cloned()
                     .ok_or(Error::UnknownSelection)?;
-                if !self.previews.lock().unwrap().contains(&selection)
-                    || !self.site()?.retry_thumbnail(&post)
-                {
+                let previews = self.previews.clone();
+                let mut registry = previews.lock().unwrap();
+                if !registry.contains(&selection) || !self.site()?.retry_thumbnail(&post) {
                     return Err(Error::UnknownSelection);
                 }
+                registry.retry(&selection);
                 Ok(Reply::Done)
             }
             Command::Enqueue { selection } => self.enqueue(&selection, None),

@@ -78,6 +78,16 @@ pub(in crate::bridge) fn cache(paths: &AppPaths) -> Result<(DiskThumbnailCache, 
     Ok((DiskThumbnailCache::new(cache), preferences))
 }
 impl super::Session {
+    pub(in crate::bridge) fn maintenance_ready(&self) -> Result<()> {
+        #[cfg(any(test, feature = "bridge-offline"))]
+        if self.offline_root.is_some() {
+            return Err(Error::Unavailable);
+        }
+        if self.jobs.borrow().iter().any(|j| j.state.active()) {
+            return Err(Error::PostActive);
+        }
+        Ok(())
+    }
     pub(in crate::bridge) fn portable_settings(&self) -> Result<String> {
         portable(&self.preferences.snapshot())
     }
@@ -88,7 +98,17 @@ fn exclusive(
     destination: PathBuf,
     source: Option<PathBuf>,
 ) -> Result<()> {
-    let mut maintenance = Maintenance::open(&defaults).map_err(|_| Error::Unavailable)?;
+    // Retired thumbnail workers may still own the shared lease.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut maintenance = loop {
+        match Maintenance::open(&defaults) {
+            Ok(m) => break m,
+            Err(booru_storage::MaintenanceError::Busy) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(40))
+            }
+            Err(_) => return Err(Error::Unavailable),
+        }
+    };
     match action {
         Action::Backup {} => maintenance.backup(&destination),
         Action::Restore {} => {
@@ -106,6 +126,7 @@ async fn restart(
     client: &str,
     action: Action,
 ) -> Result<Reply> {
+    state.with_settings(client, |s| s.maintenance_ready())?;
     if let Action::Move { class } = action {
         class.movable()?;
     }
@@ -143,9 +164,7 @@ async fn restart(
         let mut guard = state.session.get().ok_or(Error::Stale)?.lock().unwrap();
         let s = guard.as_mut().ok_or(Error::Stale)?;
         s.check_settings(client)?;
-        if s.jobs.borrow().iter().any(|j| j.state.active()) {
-            return Err(Error::PostActive);
-        }
+        s.maintenance_ready()?;
         #[cfg(feature = "bridge-offline")]
         let defaults = {
             let dir = s.paths.config_dir().parent().ok_or(Error::Unavailable)?;
@@ -306,8 +325,10 @@ pub(in crate::bridge) async fn run(
                             Ok(())
                         })?;
                         let p = cache.policy();
-                        store.set_thumbnail_ttl(p.thumbnail_ttl);
-                        store.set_limit(p.max_bytes)
+                        return store
+                            .apply_persisted_policy(p)
+                            .map(|_| Reply::Done)
+                            .map_err(|_| Error::CleanupFailed);
                     }
                     Action::ClearThumbnails {} => store.clear_thumbnails(),
                     Action::ClearNamed {} => store.clear_all_named(),
@@ -348,4 +369,25 @@ fn portable(snapshot: &booru_storage::PreferenceSnapshot) -> Result<String> {
     data["download_folders"] = json!(p.downloads.folders());
     data["download_filename"] = json!(p.downloads.filename());
     serde_json::to_string_pretty(&data).map_err(|_| Error::Unavailable)
+}
+#[test]
+fn wait_for_retiring_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let defaults = AppPaths::new(
+        root.path().join("config"),
+        root.path().join("data"),
+        root.path().join("cache"),
+    );
+    let paths = booru_storage::open_profile(&defaults).unwrap();
+    let (cache, _) = cache(&paths).unwrap();
+    drop(paths);
+    let retiring = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(cache)
+    });
+    let backup = root.path().join("backup");
+    let result = exclusive(defaults, Action::Backup {}, backup.clone(), None);
+    retiring.join().unwrap();
+    result.unwrap();
+    assert!(backup.join("manifest.json").is_file());
 }

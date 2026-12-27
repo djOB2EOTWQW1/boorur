@@ -51,3 +51,8 @@ it('locates maintenance, privacy, search and project controls', () => {
   ])
     expect(findSettings(query!)).toContain(target);
 });
+it('locates theme and profile commands', () => {
+  expect(findSettings('Create theme')).toContain('appearance');
+  for (const query of ['New profile', 'Reset profile', 'Add shortcut'])
+    expect(findSettings(query)).toContain('keybindings');
+});

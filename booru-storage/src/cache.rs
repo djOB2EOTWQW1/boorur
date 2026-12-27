@@ -248,6 +248,13 @@ impl CacheStore {
         Ok(removed)
     }
 
+    /// Adopt an already committed policy even when immediate cleanup fails.
+    /// All later writes enforce the persisted limit and lifetime.
+    pub fn apply_persisted_policy(&mut self, policy: CachePolicy) -> Result<usize, StorageError> {
+        self.policy = policy;
+        self.prune()
+    }
+
     /// Apply a TTL to future thumbnail writes. Existing deadlines are retained.
     pub fn set_thumbnail_ttl(&mut self, ttl: Duration) {
         self.policy.thumbnail_ttl = ttl;
@@ -366,4 +373,22 @@ mod tests {
         assert_eq!(store.get(key("older")).unwrap(), Some(vec![b'a']));
         assert_eq!(store.get(key("new")).unwrap(), Some(vec![b'c']));
     }
+}
+
+#[test]
+fn persisted_policy_survives_failed_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(root.path(), root.path(), root.path());
+    let mut store = CacheStore::open(&paths, CachePolicy::default()).unwrap();
+    let policy = CachePolicy {
+        max_bytes: 123,
+        thumbnail_ttl: Duration::from_secs(60),
+    };
+    store
+        .connection
+        .execute_batch("PRAGMA query_only=ON")
+        .unwrap();
+    assert!(store.apply_persisted_policy(policy).is_err());
+    assert_eq!(store.policy.max_bytes, 123);
+    assert_eq!(store.policy.thumbnail_ttl, policy.thumbnail_ttl);
 }

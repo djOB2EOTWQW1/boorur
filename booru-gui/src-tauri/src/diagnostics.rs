@@ -40,15 +40,20 @@ impl Journal {
     }
 }
 pub fn record(d: booru_core::Diagnostic) -> Entry {
-    LOG.lock().unwrap().push(Entry {
-        time_ms: now(),
+    LOG.lock().unwrap().push(describe(d, None))
+}
+pub fn describe(d: booru_core::Diagnostic, at: Option<SystemTime>) -> Entry {
+    Entry {
+        time_ms: at
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or_else(now, |t| t.as_millis() as u64),
         level: "ERROR",
         source: d.source(),
         operation: format!("{:?}", d.operation),
         reason: d.code(),
         status: d.status,
         retry_seconds: d.retry_after.map(|d| d.as_secs()),
-    })
+    }
 }
 pub enum Activity {
     Video,

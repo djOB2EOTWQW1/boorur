@@ -27,6 +27,7 @@ export const bridgeErrors = {
   directory_required: t('bridge.directory_required'),
   invalid_folder: t('bridge.invalid_folder'),
   file_failed: t('bridge.file_failed'),
+  cleanup_failed: t('bridge.cleanup_failed'),
   write_failed: t('bridge.file_failed'),
   metadata_failed: t('bridge.metadata_failed'),
   cancelled: t('bridge.cancelled'),

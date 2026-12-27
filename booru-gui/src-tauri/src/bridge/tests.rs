@@ -1656,6 +1656,11 @@ async fn failed_transfer_has_safe_diagnostic_and_explicit_retry() {
     assert!(state["diagnostic"]["time"].is_number());
     assert!(!state.to_string().contains("sky"));
     assert_eq!(event["jobs"][0]["attempt"], 1);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"][0]["state"],
+        *state
+    );
     c.call(json!({"op":"retry","job_id":"1"})).await.unwrap();
     c.event(|e| e["jobs"][0]["state"]["status"] == "failed")
         .await;
@@ -2124,4 +2129,14 @@ async fn portable_settings_keep_styles_and_exclude_personal_data() {
     ] {
         assert!(data.get(key).is_none());
     }
+}
+#[tokio::test]
+async fn maintenance_refuses_ephemeral_profile_and_guards_restart() {
+    let c = Client::new();
+    assert!(matches!(
+        c.bridge.with_client(&c.scope(), |s| s.maintenance_ready()),
+        Err(Error::Unavailable)
+    ));
+    c.bridge.session.get().unwrap().lock().unwrap().take();
+    assert!(c.bridge.prevent_close());
 }

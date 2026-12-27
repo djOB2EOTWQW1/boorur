@@ -301,13 +301,13 @@
             if (event.detail === 0 || action === 'feed.select') choose(item.index);
           }}
         >
-          <Preview
-            {api}
-            {post}
-            failed={() => broken.set(post.selection, Date.now())}
-            message={messages.get(post.selection)}
-            measure={(w, h) => measured(item.index, w, h)}
-          />
+          {#key broken.get(post.selection)}<Preview
+              {api}
+              {post}
+              failed={() => broken.set(post.selection, Date.now())}
+              message={broken.has(post.selection) ? text.broken : messages.get(post.selection)}
+              measure={(w, h) => measured(item.index, w, h)}
+            />{/key}
         </button>
         {#if messages.has(post.selection) || broken.has(post.selection)}
           <div class="problem">

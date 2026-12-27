@@ -33,6 +33,7 @@ export type BridgeError = { details?: import('./service').Entry } & (
         | 'open_failed'
         | 'file_changed'
         | 'file_failed'
+        | 'cleanup_failed'
         | 'write_failed'
         | 'cancelled'
         | 'download_failed'

@@ -61,6 +61,7 @@ const searchLabels: Record<Section, readonly string[]> = {
     text.browse,
   ],
   appearance: [
+    ui.newTheme,
     ui.layout,
     ui.density,
     ui.scroll,
@@ -127,7 +128,7 @@ const searchLabels: Record<Section, readonly string[]> = {
     t('viewerPin'),
   ],
   bookmarks: [t('bmAuto'), t('bmAutoHint')],
-  keybindings: [t('keybindings'), ui.mouse],
+  keybindings: [t('keybindings'), ui.mouse, ui.newProfile, ui.resetKeys, ui.record],
   privacy: [other.private, text.history, ...Object.values(historyNames), text.clearHistory],
   logs: Object.values(logText),
 };

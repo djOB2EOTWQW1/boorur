@@ -25,14 +25,18 @@ pub struct Registry {
     visible: HashMap<PostId, (String, Option<String>)>,
     entries: HashMap<String, Entry>,
     next_key: u64,
+    failures: HashMap<String, crate::diagnostics::Entry>,
 }
 
 impl Registry {
-    #[cfg(target_os = "linux")]
     pub fn contains(&self, key: &str) -> bool {
         self.visible.values().any(|(s, _)| s == key)
     }
 
+    pub fn retry(&mut self, key: &str) {
+        self.failures.remove(key);
+        self.entries.remove(key);
+    }
     pub fn clear_library(&mut self) {
         self.entries.retain(|k, _| !k.starts_with("book:"));
     }
@@ -68,6 +72,8 @@ impl Registry {
         {
             self.select(None);
         }
+        self.failures
+            .retain(|key, _| self.visible.values().any(|(s, _)| s == key));
         self.entries.retain(|selection, _| {
             selection.starts_with("book:")
                 || selection == SAMPLE
@@ -179,12 +185,20 @@ impl Registry {
                 continue;
             }
             let selection = selection.clone();
+            if !matches!(card.state, ThumbnailState::Failed(_)) {
+                self.failures.remove(&selection);
+            }
             let state = match card.state {
                 ThumbnailState::Queued => CardState::Queued,
                 ThumbnailState::Loading => CardState::Loading,
                 ThumbnailState::MissingPreview => CardState::MissingPreview,
                 ThumbnailState::Failed(e) => {
-                    let details = Box::new(crate::diagnostics::record(e.diagnostic()));
+                    let details = Box::new(
+                        self.failures
+                            .entry(selection.clone())
+                            .or_insert_with(|| crate::diagnostics::record(e.diagnostic()))
+                            .clone(),
+                    );
                     CardState::Failed {
                         error: if matches!(e, booru_core::ThumbnailError::Transport(_)) {
                             Error::Transport { details }
@@ -336,4 +350,27 @@ fn animation_and_poster_share_the_registry_budget() {
     bytes.resize(8 << 20, 0);
     registry.register("1", &bytes.clone().into()).unwrap();
     assert!(registry.register("2", &bytes.into()).is_err());
+}
+#[test]
+fn repeated_snapshots_preserve_failure_time() {
+    let mut store = Registry::default();
+    let post = PostId {
+        site: booru_core::SiteId::new("danbooru").unwrap(),
+        number: 1,
+    };
+    store
+        .visible
+        .insert(post.clone(), ("tile".into(), Some("fixture".into())));
+    let card = ThumbnailCard {
+        post,
+        preview_url: Some("fixture".into()),
+        state: ThumbnailState::Failed(booru_core::ThumbnailError::HttpStatus(503)),
+        cache_errors: vec![],
+    };
+    let first = serde_json::to_value(store.snapshot(0, vec![card.clone()])).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(
+        first,
+        serde_json::to_value(store.snapshot(0, vec![card])).unwrap()
+    );
 }

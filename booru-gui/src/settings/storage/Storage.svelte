@@ -50,6 +50,10 @@
           : e instanceof BridgeFailure && e.detail.code === 'invalid_folder'
             ? t.folder
             : describe(e);
+      if (action?.kind === 'policy') {
+        const updated = await service({ kind: 'inventory' }).catch(() => undefined);
+        if (updated) data = updated;
+      }
     } finally {
       busy = false;
     }

@@ -445,6 +445,7 @@ pub enum Error {
         details: Box<Detail>,
     },
     FileFailed,
+    CleanupFailed,
     WriteFailed {
         details: Box<Detail>,
     },
@@ -493,7 +494,12 @@ impl Error {
 
 impl From<&DownloadError> for Error {
     fn from(error: &DownloadError) -> Self {
-        let details = Box::new(record(error.diagnostic()));
+        Self::download(error, None)
+    }
+}
+impl Error {
+    fn download(error: &DownloadError, at: Option<std::time::SystemTime>) -> Self {
+        let details = Box::new(crate::diagnostics::describe(error.diagnostic(), at));
         match error {
             DownloadError::Unavailable(_) => Self::MissingOriginalUrl,
             DownloadError::Metadata { file, .. } => Self::MetadataFailed {
@@ -763,7 +769,7 @@ pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
                 DownloadState::Failed(e) => {
                     let info = e.diagnostic();
                     State::Failed {
-                        error: e.as_ref().into(),
+                        error: Error::download(e, j.failed_at),
                         diagnostic: FailureDetails {
                             source: info.source(),
                             code: info.code(),
