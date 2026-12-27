@@ -232,6 +232,11 @@ impl DownloadPreferences {
 #[serde(default, deny_unknown_fields)]
 pub struct GuiPreferences {
     #[serde(
+        skip_serializing_if = "CacheSettings::is_default",
+        deserialize_with = "settings_object"
+    )]
+    pub cache: CacheSettings,
+    #[serde(
         deserialize_with = "settings_object",
         skip_serializing_if = "Personalization::is_default"
     )]
@@ -280,6 +285,7 @@ pub struct GuiPreferences {
 impl Default for GuiPreferences {
     fn default() -> Self {
         Self {
+            cache: Default::default(),
             personalization: Default::default(),
             language: Language::English,
             default_site: SiteId::new("yande.re").unwrap(),
@@ -650,5 +656,31 @@ impl Default for PlaybackPreferences {
 impl PlaybackPreferences {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheSettings {
+    pub mib: std::num::NonZeroU16,
+    pub days: std::num::NonZeroU16,
+}
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            mib: 256.try_into().unwrap(),
+            days: 7.try_into().unwrap(),
+        }
+    }
+}
+impl CacheSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn policy(self) -> crate::CachePolicy {
+        crate::CachePolicy {
+            max_bytes: u64::from(self.mib.get()) * 1048576,
+            thumbnail_ttl: std::time::Duration::from_secs(u64::from(self.days.get()) * 86400),
+        }
     }
 }

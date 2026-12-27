@@ -11,6 +11,9 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Service {
+        action: super::session::storage::Action,
+    },
     CopyPost {
         selection: String,
         field: super::clipboard::Field,
@@ -248,6 +251,7 @@ pub struct Entry {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum Reply {
+    Service(serde_json::Value),
     Library(serde_json::Value),
     Rules(Box<super::session::rules::Document>),
     Target {

@@ -214,6 +214,11 @@ impl CacheStore {
             .execute("DELETE FROM cache_entries WHERE kind = 'thumbnail'", [])?)
     }
 
+    pub fn clear_all_named(&mut self) -> Result<usize, StorageError> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM cache_entries WHERE kind = 'named'", [])?)
+    }
     /// Remove entries in a single named cache namespace.
     pub fn clear_named(&mut self, namespace: &str) -> Result<usize, StorageError> {
         Ok(self.connection.execute(

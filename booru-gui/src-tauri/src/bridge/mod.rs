@@ -286,6 +286,9 @@ async fn bridge_call(
     let label = window.label();
     if label == "settings" {
         match command {
+            Command::Service { action } => {
+                return session::storage::run(window, &state, &client, action).await;
+            }
             Command::SaveGelbooru { user_id, api_key } => {
                 return state.save_gelbooru(&client, user_id, api_key).await;
             }

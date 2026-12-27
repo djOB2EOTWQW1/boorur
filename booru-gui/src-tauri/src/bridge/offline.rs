@@ -13,7 +13,7 @@ use booru_core::{
     PostPage, Provider, ProviderError, Rating, RatingSelection, SearchQuery, SiteId, SkipReason,
     SkippedPost, Tag, TagSuggestion, ThumbnailError, ThumbnailSource,
 };
-use booru_storage::{AppPaths, CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache};
+use booru_storage::{AppPaths, DiskDownloadStore};
 
 const PNG: &[u8] = include_bytes!("../../icons/icon.png");
 
@@ -405,17 +405,14 @@ pub fn start(previews: Previews) -> Result<Session> {
         .ok_or(Error::Unavailable)?;
     let paths = AppPaths::new(dir.join("config"), dir.join("data"), dir.join("cache"));
     std::fs::create_dir_all(paths.downloads_dir()).map_err(|_| Error::InvalidFolder)?;
-    let cache = CacheStore::open(&paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
+    let paths = booru_storage::open_profile(&paths).map_err(|_| Error::Unavailable)?;
+    let cache = super::session::storage::cache(&paths)?;
     let media = Arc::new(Media::default());
     let store = Arc::new(DiskDownloadStore::from_paths(&paths));
-    let facade = AppFacade::new(
-        media.clone(),
-        Arc::new(DiskThumbnailCache::new(cache)),
-        media,
-        store,
-    );
+    let facade = AppFacade::new(media.clone(), Arc::new(cache.clone()), media, store);
     let mut session = Session::new(
         facade,
+        cache,
         &paths,
         Some(paths.downloads_dir()),
         previews,

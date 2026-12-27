@@ -33,7 +33,7 @@ use booru_core::{
 };
 use booru_storage::{AppPaths, PreferenceStore, RuleStore};
 #[cfg(not(feature = "bridge-offline"))]
-use booru_storage::{CachePolicy, CacheStore, DiskDownloadStore, DiskThumbnailCache, open_profile};
+use booru_storage::{DiskDownloadStore, open_profile};
 use tauri::ipc::Channel;
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -48,15 +48,15 @@ pub fn online(previews: Previews) -> Result<Session> {
 
 #[cfg(not(feature = "bridge-offline"))]
 pub(super) fn from_paths(previews: Previews, paths: &AppPaths) -> Result<Session> {
-    let cache = CacheStore::open(paths, CachePolicy::default()).map_err(|_| Error::Unavailable)?;
+    let cache = storage::cache(paths)?;
     let store = Arc::new(DiskDownloadStore::from_paths(paths));
     let facade = AppFacade::new(
         Arc::new(HttpThumbnailSource::new().map_err(|_| Error::Unavailable)?),
-        Arc::new(DiskThumbnailCache::new(cache)),
+        Arc::new(cache.clone()),
         Arc::new(HttpOriginalSource::new().map_err(|_| Error::Unavailable)?),
         store,
     );
-    Session::new(facade, paths, None, previews, |site| match site {
+    Session::new(facade, cache, paths, None, previews, |site| match site {
         booru_api::gelbooru::SITE => {
             let credentials =
                 booru_storage::SiteCredentials::load(&booru_core::SiteId::new(site).unwrap())?;
@@ -137,7 +137,10 @@ fn supported(site: &str) -> &'static [Rating] {
     }
 }
 
+#[path = "storage.rs"]
+pub(super) mod storage;
 pub struct Session {
+    cache: booru_storage::DiskThumbnailCache,
     library_revision: u64,
     bookmark_commit: Option<Arc<Mutex<bool>>>,
     layout: tabs::Layout,
@@ -176,6 +179,7 @@ pub struct Session {
 impl Session {
     pub fn new(
         facade: AppFacade,
+        cache: booru_storage::DiskThumbnailCache,
         paths: &AppPaths,
         offline_folder: Option<PathBuf>,
         previews: Previews,
@@ -188,6 +192,7 @@ impl Session {
             .map_err(|_| Error::Unavailable)?
             .ratings;
         let mut session = Self {
+            cache,
             library_revision: 0,
             bookmark_commit: None,
             active: 0,
@@ -1028,7 +1033,8 @@ impl Session {
             Command::EditPreferences { revision, edit } => {
                 self.preference_edit(&self.client.to_string(), true, &revision, edit)
             }
-            Command::PickPreferenceFolder
+            Command::Service { .. }
+            | Command::PickPreferenceFolder
             | Command::ClearHistory
             | Command::OpenSettings
             | Command::SwitchSite { .. } => Err(Error::AccessDenied),

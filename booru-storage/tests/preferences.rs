@@ -683,3 +683,24 @@ fn personalization_preserves_a_route_back_to_settings() {
     }
     assert_eq!(store.snapshot(), enabled);
 }
+#[test]
+fn live_inventory_and_cache_limits() {
+    let (_root, defaults) = sandbox();
+    let paths = booru_storage::open_profile(&defaults).unwrap();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let before = store.snapshot();
+    assert_eq!(
+        before.preferences.cache.policy().max_bytes,
+        256 * 1024 * 1024
+    );
+    store
+        .apply(before.revision, |p| p.cache.days = 3.try_into().unwrap())
+        .unwrap();
+    let p = PreferenceStore::open(&paths)
+        .unwrap()
+        .snapshot()
+        .preferences;
+    assert_eq!(p.cache.policy().thumbnail_ttl.as_secs(), 259200);
+    assert!(booru_storage::inventory(&paths).is_ok());
+    assert!(booru_storage::Maintenance::open(&defaults).is_err());
+}

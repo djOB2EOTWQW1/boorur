@@ -8,11 +8,16 @@ use crate::{CacheKey, CacheStore};
 
 /// Async access to a single open cache. Only the owner of the connection enters
 /// the blocking pool. Dropping a queued operation removes it from the mutex queue.
+#[derive(Clone)]
 pub struct DiskThumbnailCache {
     store: Arc<Mutex<CacheStore>>,
 }
 
 impl DiskThumbnailCache {
+    /// Run only from a blocking worker, outside of the application state lock.
+    pub fn maintain<T>(&self, action: impl FnOnce(&mut CacheStore) -> T) -> T {
+        action(&mut self.store.blocking_lock())
+    }
     pub fn new(store: CacheStore) -> Self {
         Self {
             store: Arc::new(Mutex::new(store)),

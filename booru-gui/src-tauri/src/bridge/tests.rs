@@ -2032,3 +2032,18 @@ fn safe_details() {
             .contains("secret-marker")
     );
 }
+
+#[tokio::test]
+async fn maintenance_roles_and_arguments() {
+    let c = Client::new();
+    for op in ["inventory", "backup", "clear_cache"] {
+        let input = json!({"op":"service","action":{"kind":op}});
+        assert!(matches!(c.call(input).await, Err(Error::AccessDenied)));
+        assert!(
+            serde_json::from_value::<Command>(
+                json!({"op":"service","action":{"kind":op,"path":"/tmp/forbidden"}})
+            )
+            .is_err()
+        );
+    }
+}

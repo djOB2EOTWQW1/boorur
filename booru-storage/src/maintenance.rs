@@ -95,88 +95,8 @@ impl Maintenance {
     }
 
     pub fn inventory(&self) -> Result<Vec<DataUsage>, MaintenanceError> {
-        let paths = self.paths();
-        let metadata = paths.metadata_file();
-        let cache = paths.cache_file();
-        let mut settings_bytes = 0;
-        for path in settings_files(&paths) {
-            settings_bytes = add(settings_bytes, file_bytes(&path)?)?;
-        }
-        let bookmarks = if let Some(db) = read_database(&metadata)? {
-            if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? >= 3 {
-                sum_column(
-                    &db,
-                    "SELECT coalesce(sum(length(bytes)), 0) FROM bookmark_media",
-                )?
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-        let (thumbnails, named) = if let Some(db) = read_database(&cache)? {
-            (
-                sum_column(
-                    &db,
-                    "SELECT coalesce(sum(value_bytes), 0) FROM cache_entries WHERE kind = 'thumbnail'",
-                )?,
-                sum_column(
-                    &db,
-                    "SELECT coalesce(sum(value_bytes), 0) FROM cache_entries WHERE kind = 'named'",
-                )?,
-            )
-        } else {
-            (0, 0)
-        };
-        Ok(vec![
-            usage(
-                DataClass::Metadata,
-                &metadata,
-                Some(database_bytes(&metadata)?),
-                None,
-            ),
-            usage(DataClass::Bookmarks, &metadata, None, Some(bookmarks)),
-            usage(
-                DataClass::Downloads,
-                &paths.downloads_dir(),
-                Some(tree_bytes(&paths.downloads_dir())?),
-                None,
-            ),
-            usage(
-                DataClass::Settings,
-                paths.config_dir(),
-                Some(settings_bytes),
-                None,
-            ),
-            usage(
-                DataClass::History,
-                &paths.history_file(),
-                Some(database_bytes(&paths.history_file())?),
-                None,
-            ),
-            usage(
-                DataClass::TabState,
-                &paths.session_file(),
-                Some(file_bytes(&paths.session_file())?),
-                None,
-            ),
-            usage(
-                DataClass::CacheDatabase,
-                &cache,
-                Some(database_bytes(&cache)?),
-                None,
-            ),
-            usage(DataClass::Thumbnails, &cache, None, Some(thumbnails)),
-            usage(DataClass::NamedCache, &cache, None, Some(named)),
-            DataUsage {
-                class: DataClass::Logs,
-                path: None,
-                file_bytes: None,
-                payload_bytes: None,
-            },
-        ])
+        inventory(&self.paths())
     }
-
     /// Relocate persistent data, the cache database or managed downloads into a
     /// new directory. Keep the previous location available for manual recovery.
     pub fn relocate(
@@ -480,4 +400,87 @@ impl Stage {
         }
         Ok(())
     }
+}
+
+/// Point-in-time estimates for a running client. Never use as a copy manifest.
+pub fn inventory(paths: &AppPaths) -> Result<Vec<DataUsage>, MaintenanceError> {
+    let metadata = paths.metadata_file();
+    let cache = paths.cache_file();
+    let mut settings_bytes = 0;
+    for path in settings_files(paths) {
+        settings_bytes = add(settings_bytes, file_bytes(&path)?)?;
+    }
+    let bookmarks = if let Some(db) = read_database(&metadata)? {
+        if db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? >= 3 {
+            sum_column(
+                &db,
+                "SELECT coalesce(sum(length(bytes)), 0) FROM bookmark_media",
+            )?
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let (thumbnails, named) = if let Some(db) = read_database(&cache)? {
+        (
+            sum_column(
+                &db,
+                "SELECT coalesce(sum(value_bytes), 0) FROM cache_entries WHERE kind = 'thumbnail'",
+            )?,
+            sum_column(
+                &db,
+                "SELECT coalesce(sum(value_bytes), 0) FROM cache_entries WHERE kind = 'named'",
+            )?,
+        )
+    } else {
+        (0, 0)
+    };
+    Ok(vec![
+        usage(
+            DataClass::Metadata,
+            &metadata,
+            Some(database_bytes(&metadata)?),
+            None,
+        ),
+        usage(DataClass::Bookmarks, &metadata, None, Some(bookmarks)),
+        usage(
+            DataClass::Downloads,
+            &paths.downloads_dir(),
+            Some(tree_bytes(&paths.downloads_dir())?),
+            None,
+        ),
+        usage(
+            DataClass::Settings,
+            paths.config_dir(),
+            Some(settings_bytes),
+            None,
+        ),
+        usage(
+            DataClass::History,
+            &paths.history_file(),
+            Some(database_bytes(&paths.history_file())?),
+            None,
+        ),
+        usage(
+            DataClass::TabState,
+            &paths.session_file(),
+            Some(file_bytes(&paths.session_file())?),
+            None,
+        ),
+        usage(
+            DataClass::CacheDatabase,
+            &cache,
+            Some(database_bytes(&cache)?),
+            None,
+        ),
+        usage(DataClass::Thumbnails, &cache, None, Some(thumbnails)),
+        usage(DataClass::NamedCache, &cache, None, Some(named)),
+        DataUsage {
+            class: DataClass::Logs,
+            path: None,
+            file_bytes: None,
+            payload_bytes: None,
+        },
+    ])
 }

@@ -29,9 +29,9 @@ pub use thumbnails::DiskThumbnailCache;
 mod preferences;
 pub use preferences::personalization;
 pub use preferences::{
-    Density, DownloadPreferences, GuiPreferences, HistoryPolicy, InterfaceScale, Language,
-    PlaybackPreferences, PreferenceError, PreferenceSnapshot, PreferenceStore, Startup, Theme,
-    ViewerMode, ViewerPreferences,
+    CacheSettings, Density, DownloadPreferences, GuiPreferences, HistoryPolicy, InterfaceScale,
+    Language, PlaybackPreferences, PreferenceError, PreferenceSnapshot, PreferenceStore, Startup,
+    Theme, ViewerMode, ViewerPreferences,
 };
 
 mod rules;
@@ -45,5 +45,5 @@ mod backup;
 mod maintenance;
 mod profile;
 pub use backup::restore_profile;
-pub use maintenance::{DataClass, DataUsage, Maintenance, MaintenanceError};
+pub use maintenance::{DataClass, DataUsage, Maintenance, MaintenanceError, inventory};
 pub use profile::open_profile;
