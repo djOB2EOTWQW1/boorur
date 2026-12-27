@@ -611,3 +611,37 @@ fn playback_defaults_limits_and_roundtrip() {
             .animation[0]
     );
 }
+
+#[test]
+fn personalization_roundtrip_and_rejection_are_atomic() {
+    let (_root, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let p = &mut store.snapshot().preferences.personalization;
+    assert_eq!(p.version, 1);
+    p.profiles[0].bindings.insert("feed.next".into(), vec![]);
+    store.apply(0, |v| v.personalization = p.clone()).unwrap();
+    let saved = PreferenceStore::open(&paths)
+        .unwrap()
+        .snapshot()
+        .preferences;
+    assert_eq!(&saved.personalization, p);
+    for (id, key) in [
+        ("bad", "k"),
+        ("feed.next", "F11"),
+        ("viewer.exit", "Tab"),
+        ("feed.next", "MiddleClick"),
+        ("feed.next", "Ctrl+Ctrl+x"),
+    ] {
+        assert!(
+            store
+                .apply(1, |v| {
+                    v.personalization.profiles[0]
+                        .bindings
+                        .insert(id.into(), vec![key.into()]);
+                })
+                .is_err()
+        );
+    }
+    assert!(store.apply(1, |v| v.personalization.version = 2).is_err());
+    assert_eq!(store.snapshot().preferences, saved);
+}

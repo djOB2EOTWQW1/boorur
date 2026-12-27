@@ -1,9 +1,11 @@
 //! Versioned GUI settings. Keep the 5.7 configuration as a read-only fallback.
+pub mod personalization;
 use crate::{AppConfig, AppPaths, ConfigError, config::StoredRating};
 use booru_core::{
     DownloadOptions, DownloadPlanError, DownloadQuality, DownloadRoot, DownloadTemplate, Rating,
     RatingSelection, SiteId,
 };
+use personalization::Personalization;
 use serde::de::{Error as _, IntoDeserializer, MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
@@ -229,6 +231,11 @@ impl DownloadPreferences {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GuiPreferences {
+    #[serde(
+        deserialize_with = "settings_object",
+        skip_serializing_if = "Personalization::is_default"
+    )]
+    pub personalization: Personalization,
     #[serde(deserialize_with = "enum_string")]
     pub language: Language,
     #[serde(with = "site_key")]
@@ -273,6 +280,7 @@ pub struct GuiPreferences {
 impl Default for GuiPreferences {
     fn default() -> Self {
         Self {
+            personalization: Default::default(),
             language: Language::English,
             default_site: SiteId::new("yande.re").unwrap(),
             startup: Startup::FreshFeed,
@@ -450,7 +458,9 @@ fn read_gui(paths: &AppPaths) -> Result<GuiPreferences, PreferenceError> {
     if version != VERSION {
         return Err(PreferenceError::UnsupportedVersion(version));
     }
-    Ok(serde_json::from_slice::<Document>(&bytes)?.preferences)
+    let p = serde_json::from_slice::<Document>(&bytes)?.preferences;
+    p.personalization.validate()?;
+    Ok(p)
 }
 
 /// Share one store across windows. Revisions identify snapshots within this
@@ -520,6 +530,7 @@ impl PreferenceStore {
             .checked_add(1)
             .ok_or(PreferenceError::RevisionExhausted)?;
         edit(&mut next.preferences);
+        next.preferences.personalization.validate()?;
         let document = Document {
             version: VERSION,
             preferences: next.preferences.clone(),

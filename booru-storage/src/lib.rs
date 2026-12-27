@@ -27,6 +27,7 @@ mod thumbnails;
 pub use thumbnails::DiskThumbnailCache;
 
 mod preferences;
+pub use preferences::personalization;
 pub use preferences::{
     Density, DownloadPreferences, GuiPreferences, HistoryPolicy, InterfaceScale, Language,
     PlaybackPreferences, PreferenceError, PreferenceSnapshot, PreferenceStore, Startup, Theme,
