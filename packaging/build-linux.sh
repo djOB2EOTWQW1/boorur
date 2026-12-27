@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-}" in
+  deb|pacman) bundle=$1 ;;
+  *) printf 'Usage: %s deb|pacman\n' "$0" >&2; exit 2 ;;
+esac
+
+if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+  printf 'This script builds Linux x86_64 packages.\n' >&2
+  exit 2
+fi
+
+repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+target="$repo/target"
+output="$target/linux-packages/$bundle"
+mkdir -p -- "$output"
+exec 9>"$target/.build-linux.lock"
+flock 9
+work=$(mktemp -d -- "$output/.build.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+
+export CARGO_TARGET_DIR="$target"
+export TMPDIR="$work"
+export XDG_CACHE_HOME="$target/xdg-cache"
+export npm_config_cache="$target/npm-cache"
+cd -- "$repo/booru-gui"
+version=$(node -p 'require("./package.json").version')
+npm run tauri build -- --ci --no-sign --no-binary-patching \
+  --config src-tauri/release-linux.json --bundles "$bundle" -- --locked
+
+case "$bundle" in
+  deb)
+    package="boorur_${version}_amd64.deb"
+    cp -- "$target/release/bundle/deb/$package" "$work/"
+    archive="boorur_${version}_linux_x86_64"
+    install -Dm755 "$target/release/boorur" "$work/$archive/boorur"
+    install -Dm644 "$repo/LICENSE" "$work/$archive/LICENSE"
+    install -Dm644 "$repo/packaging/tarball-readme.txt" "$work/$archive/README.txt"
+    cp -R -- "$repo/booru-gui/public/licenses" "$work/$archive/licenses"
+    (cd -- "$work" && tar -czf "$archive.tar.gz" "$archive")
+    files=("$package" "$archive.tar.gz")
+    ;;
+  pacman)
+    cp -- "$target/release/bundle/pacman/PKGBUILD" "$work/"
+    source_archive="boorur_${version}_x86_64.tar.gz"
+    cp --reflink=auto -- "$target/release/bundle/pacman/$source_archive" "$work/"
+    (
+      cd -- "$work"
+      PKGDEST=$work SRCDEST=$work BUILDDIR=$work makepkg --clean --noconfirm
+      makepkg --printsrcinfo > .SRCINFO
+    )
+    files=("boorur-$version-1-x86_64.pkg.tar.zst" PKGBUILD .SRCINFO "$source_archive")
+    ;;
+esac
+
+(cd -- "$work" && sha256sum -- "${files[@]}" > SHA256SUMS)
+for file in "${files[@]}" SHA256SUMS; do
+  mv -f -- "$work/$file" "$output/$file"
+done
+printf 'Packages: %s\n' "$output"

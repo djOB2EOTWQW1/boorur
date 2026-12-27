@@ -1,0 +1,52 @@
+{
+  "mainBinaryName": "boorur",
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/icon.png"
+    ],
+    "category": "Graphics and Design",
+    "shortDescription": "Browse booru sites and download posts",
+    "homepage": "https://github.com/djOB2EOTWQW1/boorur",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../../LICENSE",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libc6 (>= 2.39)",
+          "libgstreamer1.0-0"
+        ],
+        "recommends": [
+          "libmpv2",
+          "mpv"
+        ],
+        "section": "graphics",
+        "files": {
+          "/usr/share/doc/boorur/GoogleSansFlex-OFL.txt": "../public/licenses/GoogleSansFlex-OFL.txt",
+          "/usr/share/doc/boorur/GoogleSansFlex-TRADEMARKS.txt": "../public/licenses/GoogleSansFlex-TRADEMARKS.txt",
+          "/usr/share/doc/boorur/copyright": "../../LICENSE"
+        }
+      },
+      "pacman": {
+        "pkgname": "boorur",
+        "depends": [
+          "cairo",
+          "dbus",
+          "gdk-pixbuf2",
+          "glib2",
+          "glibc",
+          "gstreamer",
+          "libgcc",
+          "libsoup3"
+        ],
+        "optdepends": [
+          "mpv: embedded and external video playback"
+        ],
+        "files": {
+          "/usr/share/licenses/boorur/GoogleSansFlex-OFL.txt": "../public/licenses/GoogleSansFlex-OFL.txt",
+          "/usr/share/licenses/boorur/GoogleSansFlex-TRADEMARKS.txt": "../public/licenses/GoogleSansFlex-TRADEMARKS.txt"
+        }
+      }
+    }
+  }
+}
