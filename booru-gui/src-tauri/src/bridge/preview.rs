@@ -183,14 +183,16 @@ impl Registry {
                 ThumbnailState::Queued => CardState::Queued,
                 ThumbnailState::Loading => CardState::Loading,
                 ThumbnailState::MissingPreview => CardState::MissingPreview,
-                ThumbnailState::Failed(booru_core::ThumbnailError::Transport(_)) => {
+                ThumbnailState::Failed(e) => {
+                    let details = crate::diagnostics::record(e.diagnostic());
                     CardState::Failed {
-                        error: Error::Transport,
+                        error: if matches!(e, booru_core::ThumbnailError::Transport(_)) {
+                            Error::Transport { details }
+                        } else {
+                            Error::ThumbnailFailed { details }
+                        },
                     }
                 }
-                ThumbnailState::Failed(_) => CardState::Failed {
-                    error: Error::ThumbnailFailed,
-                },
                 ThumbnailState::Ready(bytes) => match self.register(&selection, &bytes) {
                     Ok(key) => CardState::Ready {
                         uri: format!("booru-preview://localhost/{key}"),

@@ -1,5 +1,6 @@
 //! Wire values contain no provider URLs. Decimal strings preserve u64 values in JS.
 use super::session::preferences::{PreferenceEdit, Preferences};
+use crate::diagnostics::{Entry as Detail, record};
 use booru_core::{
     AutocompleteState, DownloadError, DownloadJob, DownloadState, PostId, ProviderError, Rating,
     RatingSelection, RetryError, SavedFile, SkipReason, SkippedPost, visibility::VisiblePost,
@@ -418,23 +419,42 @@ pub enum Error {
     UnknownJob,
     InvalidJobState,
     PostActive,
-    LimitExceeded { maximum: u32 },
-    RateLimited { retry_after_ms: Option<u64> },
+    LimitExceeded {
+        maximum: u32,
+    },
+    RateLimited {
+        details: Detail,
+        retry_after_ms: Option<u64>,
+    },
     AccessDenied,
-    Transport,
-    ProviderFailed,
+    Transport {
+        details: Detail,
+    },
+    ProviderFailed {
+        details: Detail,
+    },
     MissingOriginalUrl,
-    OriginalFailed,
+    OriginalFailed {
+        details: Detail,
+    },
     FileFailed,
+    WriteFailed {
+        details: Detail,
+    },
     InvalidFolder,
     DirectoryRequired,
     InvalidTemplate,
     OpenFailed,
     FileChanged,
-    MetadataFailed { saved_file: File },
+    MetadataFailed {
+        details: Detail,
+        saved_file: File,
+    },
     Cancelled,
     DownloadFailed,
-    ThumbnailFailed,
+    ThumbnailFailed {
+        details: Detail,
+    },
     UnsupportedImage,
     PreviewCapacity,
 }
@@ -442,31 +462,40 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 impl From<ProviderError> for Error {
     fn from(error: ProviderError) -> Self {
+        Self::provider(error, booru_core::Operation::Search)
+    }
+}
+impl Error {
+    fn provider(error: ProviderError, op: booru_core::Operation) -> Self {
+        let details = record(error.diagnostic(op));
         match error {
             ProviderError::LimitExceeded { maximum, .. } => Self::LimitExceeded {
                 maximum: maximum.get(),
             },
             ProviderError::RateLimited { retry_after } => Self::RateLimited {
+                details,
                 retry_after_ms: retry_after
                     .map(|d| d.as_millis().min(9_007_199_254_740_991) as u64),
             },
             ProviderError::AccessDenied { .. } => Self::AccessDenied,
-            ProviderError::Transport(_) => Self::Transport,
-            _ => Self::ProviderFailed,
+            ProviderError::Transport(_) => Self::Transport { details },
+            _ => Self::ProviderFailed { details },
         }
     }
 }
 
 impl From<&DownloadError> for Error {
     fn from(error: &DownloadError) -> Self {
+        let details = record(error.diagnostic());
         match error {
             DownloadError::Unavailable(_) => Self::MissingOriginalUrl,
             DownloadError::Metadata { file, .. } => Self::MetadataFailed {
+                details,
                 saved_file: file.into(),
             },
             DownloadError::Plan(e) => (*e).into(),
-            DownloadError::File(_) => Self::FileFailed,
-            DownloadError::Original(_) => Self::OriginalFailed,
+            DownloadError::File(_) => Self::WriteFailed { details },
+            DownloadError::Original(_) => Self::OriginalFailed { details },
             DownloadError::Cancelled => Self::Cancelled,
             _ => Self::DownloadFailed,
         }
@@ -619,7 +648,9 @@ impl From<AutocompleteState> for Suggestions {
     fn from(value: AutocompleteState) -> Self {
         match value {
             AutocompleteState::Pending => Self::Pending,
-            AutocompleteState::Ready(Err(e)) => Self::Failed { error: e.into() },
+            AutocompleteState::Ready(Err(e)) => Self::Failed {
+                error: Error::provider(e, booru_core::Operation::Suggest),
+            },
             AutocompleteState::Ready(Ok(items)) => Self::Ready {
                 items: items
                     .into_iter()

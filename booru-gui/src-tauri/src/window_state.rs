@@ -224,9 +224,9 @@ pub fn record(window: &Window, event: &WindowEvent) {
         capture(window);
         let geometry = *session.geometry.lock().unwrap();
         if let Some(paths) = &session.paths
-            && let Err(error) = geometry.save(paths)
+            && geometry.save(paths).is_err()
         {
-            eprintln!("window-state: {error}");
+            eprintln!("window-state: save failed");
         }
     } else {
         // On Wayland a resize to the maximized dimensions can precede GTK's

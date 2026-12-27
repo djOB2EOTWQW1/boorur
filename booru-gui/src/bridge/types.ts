@@ -33,6 +33,7 @@ export type BridgeError =
         | 'open_failed'
         | 'file_changed'
         | 'file_failed'
+        | 'write_failed'
         | 'cancelled'
         | 'download_failed'
         | 'thumbnail_failed'

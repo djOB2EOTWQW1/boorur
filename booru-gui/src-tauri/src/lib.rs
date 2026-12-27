@@ -34,6 +34,8 @@ pub fn run() -> tauri::Result<()> {
         .run(tauri::generate_context!())
 }
 
+#[cfg(not(any(feature = "gui-bench", feature = "packaging-spike")))]
+mod diagnostics;
 #[cfg(all(
     target_os = "linux",
     not(any(feature = "gui-bench", feature = "packaging-spike"))

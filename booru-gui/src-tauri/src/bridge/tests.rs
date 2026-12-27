@@ -167,7 +167,7 @@ async fn stale_search_success_and_failure_cannot_replace_the_latest_page() {
     drop(pending);
     assert!(matches!(
         c.bridge
-            .with_client(&c.scope(), |s| s.finish(ctx, 3, Err(Error::Transport))),
+            .with_client(&c.scope(), |s| s.finish(ctx, 3, Err(Error::Unavailable))),
         Err(Error::Stale)
     ));
     assert_eq!(c.status(&uri), 404);
@@ -317,8 +317,12 @@ fn metadata_failure_exposes_the_publication_without_internal_diagnostics() {
         },
         source: "backend detail".into(),
     };
+    let mut value = serde_json::to_value(Error::from(&error)).unwrap();
+    let details = value.as_object_mut().unwrap().remove("details").unwrap();
+    assert_eq!(details["source"], "metadata");
+    assert!(!details.to_string().contains("backend detail"));
     assert_eq!(
-        serde_json::to_value(Error::from(&error)).unwrap(),
+        value,
         json!({
             "code":"metadata_failed","saved_file":{"path":"test.png","bytes_written":u64::MAX.to_string()}
         })
@@ -423,7 +427,10 @@ async fn failed_continuation_can_retry_the_same_page() {
     .await
     .unwrap();
     let next = |revision| json!({"op":"load_more","after":1,"revision":revision,"context":context});
-    assert!(matches!(c.call(next(2)).await, Err(Error::Transport)));
+    assert!(matches!(
+        c.call(next(2)).await,
+        Err(Error::Transport { .. })
+    ));
     let result = c.call(next(3)).await.unwrap();
     assert_eq!(result["posts"][0]["post"]["number"], "51");
 }
@@ -2005,4 +2012,23 @@ fn portable_profile_validation() {
     ] {
         assert!(super::portable(&bad, false).is_err());
     }
+}
+
+#[test]
+fn safe_details() {
+    let error = Error::from(booru_core::ProviderError::Http {
+        status: 503,
+        retry_after: Some(std::time::Duration::from_secs(8)),
+    });
+    let value = serde_json::to_value(error).unwrap();
+    assert_eq!(value["details"]["status"], 503);
+    assert_eq!(value["details"]["retry_seconds"], 8);
+    let error = Error::from(booru_core::ProviderError::RequestFailed(
+        "secret-marker".into(),
+    ));
+    assert!(
+        !serde_json::to_string(&error)
+            .unwrap()
+            .contains("secret-marker")
+    );
 }
