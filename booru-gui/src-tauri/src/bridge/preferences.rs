@@ -23,7 +23,7 @@ pub(in crate::bridge) struct SitePolicy {
 #[derive(Debug, Serialize)]
 pub(in crate::bridge) struct Preferences {
     revision: String,
-    personalization: booru_storage::personalization::Personalization,
+    personalization: Box<booru_storage::personalization::Personalization>,
     language: Language,
     default_site: String,
     startup: Startup,
@@ -174,7 +174,7 @@ impl Session {
         let p = &snapshot.preferences;
         Preferences {
             revision: snapshot.revision.to_string(),
-            personalization: p.personalization.clone(),
+            personalization: Box::new(p.personalization.clone()),
             language: p.language,
             default_site: p.default_site.as_str().into(),
             startup: p.startup,

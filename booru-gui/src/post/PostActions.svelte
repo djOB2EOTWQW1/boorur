@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { visible } from '../menu/layout';
   import type { Client } from '../bridge/client';
   import type { SearchPost, Job, Preferences } from '../bridge/types';
   import { labels } from '../text/downloads';
@@ -62,10 +63,15 @@
 
 <div class="actions">
   {#if job}{#key job.job_id}<JobStatus {api} {job} compact />{/key}{/if}
-  {#if canStart}
-    {#if actual}
-      <div class="buttons">
-        {#if job?.state.status !== 'succeeded'}
+  {#if canStart && !actual}<small>{t('downloads.noSource')}</small>{/if}
+  <div class="buttons">
+    {#each visible(preferences?.personalization?.layout ?? {}, 'post') as id}
+      {#if id === 'bookmark'}<button onclick={() => bookmark(post)}>{t('bmAdd')}</button>
+      {:else if canStart && actual}
+        {#if id === 'save'}<button disabled={busy} onclick={() => add(true)}>
+            {t('downloads.saveAs')}
+          </button>
+        {:else if job?.state.status !== 'succeeded'}
           <button
             class="primary"
             title={preview}
@@ -76,12 +82,8 @@
               actual === 'original' ? 'downloads.original' : 'downloads.sample',
             )}
           </button>
-        {/if}
-        <button disabled={busy} onclick={() => add(true)}>{t('downloads.saveAs')}</button>
-      </div>
-    {:else}<small>{t('downloads.noSource')}</small>{/if}
-  {/if}
-  <button onclick={() => bookmark(post)}>{t('bmAdd')}</button>
+        {/if}{/if}{/each}
+  </div>
   {#if error}<span role="alert">{error}</span>{/if}
 </div>
 

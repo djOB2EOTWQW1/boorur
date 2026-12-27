@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Layout from './Layout.svelte';
   import Themes from './themes/Themes.svelte';
   import { base as baseSkin } from './themes/theme';
   import { selected } from '../settings/themes/theme';
@@ -596,7 +597,10 @@
                 {text.reset}
               </button>
             </div>
-            {#if custom}{#key selected(preferences)?.name ?? preferences.theme}<Themes
+            {#if custom}{#key selected(preferences)?.name ?? preferences.theme}<Layout
+                  value={custom}
+                  save={personalize}
+                /><Themes
                   value={custom}
                   theme={preferences.theme}
                   save={personalize}

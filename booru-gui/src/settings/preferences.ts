@@ -36,6 +36,12 @@ const searchLabels: Record<Section, readonly string[]> = {
     text.browse,
   ],
   appearance: [
+    ui.layout,
+    ui.density,
+    ui.scroll,
+    ui.gap,
+    ui.system,
+    ...ui.colors,
     text.theme,
     ...Object.values(themeNames),
     ...Object.keys(themeNames),

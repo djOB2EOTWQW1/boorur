@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { visible } from '../menu/layout';
+  import { actions as shortcuts, bindingLabel } from '../actions/registry';
+  let help = $state<HTMLDialogElement>();
   import { selected as skin } from '../settings/themes/theme';
   import { onMount, tick } from 'svelte';
   import { BridgeFailure, type Client, type ClientUpdate } from '../bridge/client';
@@ -44,7 +47,7 @@
     }
   }
   import Blacklist from '../menu/Blacklist.svelte';
-  let blacklist: Blacklist;
+  let blacklist = $state<Blacklist>()!;
   let filtering = $state(false);
   let filterSerial = 0;
   let filterError = $state('');
@@ -124,6 +127,8 @@
   let currentTab = $state('');
   let gallery = $state<Gallery>();
   let transitioning = $state(false);
+  let config = $derived(preferences?.personalization?.layout ?? {});
+  let toolbar = $derived(visible(config, 'toolbar'));
   let locked = $derived(entries.find((x) => x.key === currentTab)?.private ?? false);
   let keys = $derived(entries.map((x) => x.key));
   let popup = $state<{ key: string; x: number; y: number }>();
@@ -338,9 +343,16 @@
   const alt = new SoloAlt();
   let menu = $state(false);
   let commands = $state<Commands>();
-  function execute(id: 'fullscreen' | 'downloads' | 'settings' | 'search') {
+  function execute(id: string) {
     menu = false;
     popup = undefined;
+    if (id === 'shortcuts') help?.showModal();
+    if (id === 'library') toggleLibrary();
+    if (id === 'selectAll') {
+      const q = document.getElementById('query') as HTMLInputElement | null;
+      q?.focus();
+      q?.select();
+    }
     if (id === 'fullscreen') void toggleFullscreen().catch((e) => (settingsIssue = describe(e)));
     if (id === 'downloads') showQueue(true);
     if (id === 'settings') void openSettings();
@@ -668,10 +680,17 @@
   onblur={() => alt.cancel()}
   onpointerdown={() => alt.cancel()}
 />
+<dialog bind:this={help}>
+  <button onclick={() => help?.close()}>{t('ruleClose')}</button>
+  {#each shortcuts as item}<p>
+      {actionLabel(item)} · {item.context} <kbd>{bindingLabel(item)}</kbd>
+    </p>{/each}
+</dialog>
 <main class="search" class:covered={downloads} inert={downloads || transitioning || !currentTab}>
   <header>
     {#if (menu || popup) && !downloads}
       <Commands
+        {config}
         bind:this={commands}
         {command}
         multiple={entries.length > 1}
@@ -692,78 +711,89 @@
         {command}
         {move}
       />{/if}
-    <div class="toolbar">
-      <div class="site">
-        <button
-          class="settings"
-          oncontextmenu={(e) => context(e, currentTab)}
-          aria-label={actionLabel(settings)}
-          onclick={openSettings}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            aria-hidden="true"
+    <div
+      class="toolbar"
+      style:grid-template-columns={[
+        ...toolbar.map((id) => (id === 'search' ? 'minmax(0,1fr)' : 'auto')),
+        toolbar.includes('search') ? 'auto' : '1fr',
+      ].join(' ')}
+    >
+      {#each [...toolbar, ...['hidden', 'search'].filter((id) => !toolbar.includes(id))] as part (part)}
+        {#if part === 'settings'}
+          <div class="site">
+            <button
+              class="settings"
+              oncontextmenu={(e) => context(e, currentTab)}
+              aria-label={actionLabel(settings)}
+              onclick={openSettings}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                aria-hidden="true"
+              >
+                <path
+                  d="m10 3-.8 2.4-2 .9L5 5.2 3.2 8.3l1.9 1.7v2.3l-1.9 1.8L5 17.2l2.2-.9 2 .9.8 2.4h3.6l.8-2.4 2-.9 2.2.9 1.8-3.1-1.8-1.8V10l1.8-1.7-1.8-3.1-2.2 1.1-2-.9-.8-2.4Z"
+                />
+                <circle cx="11.8" cy="11.3" r="3" />
+              </svg>
+            </button>
+            <span>{sites[site]}</span>
+          </div>
+          {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
+        {:else if part === 'hidden'}
+          <Blacklist
+            hideCount={!toolbar.includes('hidden')}
+            bind:this={blacklist}
+            selected={selected?.selection}
+            blocked={library || downloads || !!adding || filtering || hiddenSelection}
+            preview={choose}
+            search={(name) => command('new', currentTab, [name])}
+            {bookmark}
+            rules={() => toggleLibrary(true)}
+            {jobs}
+            {preferences}
+            {api}
+            {view}
+            toggle={toggleRules}
+            report={(message) => (settingsIssue = message)}
+          />
+        {:else if part === 'library'}<button
+            class="books"
+            aria-pressed={library}
+            title={library ? t('bmReturn') : t('settings.startup.bookmarks')}
+            onclick={() => toggleLibrary()}
           >
-            <path
-              d="m10 3-.8 2.4-2 .9L5 5.2 3.2 8.3l1.9 1.7v2.3l-1.9 1.8L5 17.2l2.2-.9 2 .9.8 2.4h3.6l.8-2.4 2-.9 2.2.9 1.8-3.1-1.8-1.8V10l1.8-1.7-1.8-3.1-2.2 1.1-2-.9-.8-2.4Z"
-            />
-            <circle cx="11.8" cy="11.3" r="3" />
-          </svg>
-        </button>
-        <span>{sites[site]}</span>
-      </div>
-      {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
-      <Blacklist
-        bind:this={blacklist}
-        selected={selected?.selection}
-        blocked={library || downloads || !!adding || filtering || hiddenSelection}
-        preview={choose}
-        search={(name) => command('new', currentTab, [name])}
-        {bookmark}
-        rules={() => toggleLibrary(true)}
-        {jobs}
-        {preferences}
-        {api}
-        {view}
-        toggle={toggleRules}
-        report={(message) => (settingsIssue = message)}
-      />
-      <button
-        class="books"
-        aria-pressed={library}
-        title={library ? t('bmReturn') : t('settings.startup.bookmarks')}
-        onclick={() => toggleLibrary()}
-      >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          aria-hidden="true"
-        >
-          <path d="M5 3h14v18l-7-5-7 5Z" />
-        </svg>{t('settings.startup.bookmarks')}
-      </button>
-      {#if library}<input
-          type="search"
-          class="local"
-          bind:value={libraryQuery}
-          placeholder={t('bmSearch')}
-          aria-label={t('bmSearch')}
-        />{:else}
-        {#key currentTab}<TagField
-            {locked}
-            choices={api.searchChoices}
-            bind:value={input}
-            disabled={transitioning || !currentTab || busy || !!error}
-            {suggestions}
-            {suggest}
-            submit={search}
-          />{/key}{/if}
-      <button
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <path d="M5 3h14v18l-7-5-7 5Z" />
+            </svg>{t('settings.startup.bookmarks')}
+          </button>
+        {:else}<div class="query-wrap" hidden={!toolbar.includes('search')}>
+            {#if library}<input
+                type="search"
+                class="local"
+                bind:value={libraryQuery}
+                placeholder={t('bmSearch')}
+                aria-label={t('bmSearch')}
+              />{:else}
+              {#key currentTab}<TagField
+                  {locked}
+                  choices={api.searchChoices}
+                  bind:value={input}
+                  disabled={transitioning || !currentTab || busy || !!error}
+                  {suggestions}
+                  {suggest}
+                  submit={search}
+                />{/key}{/if}
+          </div>{/if}{/each}<button
         class="download-nav"
         aria-label={dl.downloads}
         title={dl.downloads}
@@ -910,6 +940,12 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr);
+  }
+  .query-wrap {
+    min-width: 0;
+  }
+  .query-wrap:not([hidden]) {
+    display: grid;
   }
   .toolbar {
     display: grid;

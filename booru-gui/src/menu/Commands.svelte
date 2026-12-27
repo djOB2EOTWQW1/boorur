@@ -2,11 +2,12 @@
   import { resolveKey } from '../actions/keyboard';
   import { t } from '../text/catalog';
   import { sites } from '../text/search';
-  import { labels } from '../text/downloads';
-  import { actions, bindingLabel, actionLabel } from '../actions/registry';
+  import { visible, label, defaults } from './layout';
+  import { actions, bindingLabel } from '../actions/registry';
   import type { Operation } from '../tabs/model';
   import type { Site } from '../bridge/types';
   let {
+    config,
     command,
     multiple,
     popup,
@@ -15,15 +16,16 @@
     changeLayout,
     close,
   }: {
+    config: Record<string, string[]>;
     command: (op: Operation, key?: string) => void;
     multiple: boolean;
     popup?: { key: string; x: number; y: number };
     layout: number;
     changeLayout: (n: number) => void;
-    run: (id: 'fullscreen' | 'downloads' | 'settings' | 'search') => void;
+    run: (id: string) => void;
     close: () => void;
   } = $props();
-  const sections = ['file', 'view', 'submit', 'tabs', 'tools'] as const;
+  const sections = $derived(visible(config, 'sections'));
   let section = $state<string>();
   let root: HTMLElement;
   export function focus() {
@@ -62,41 +64,47 @@
         aria-expanded={section === id}
         onclick={() => (section = section === id ? undefined : id)}
       >
-        {t(id)}
+        {label(id)}
       </button>
     {/each}
   {/if}
   {#if section || popup}
     <div class="commands">
-      {#if section === 'file' || section === 'tabs' || popup}
-        {#each ['new', 'private', 'ordinary', 'duplicate', 'close', 'reopen', 'unload', 'others'] as const as op}
-          {@const action = actions.find((a) => a.id === 'tab.' + op)!}
+      {#each popup ? defaults.tabs! : visible(config, section!) as op}
+        {@const action = actions.find((a) => a.id === 'tab.' + op)}
+        {@const index = ['masonry', 'cells', 'rows'].indexOf(op)}
+        {#if action}
           <button
             disabled={!multiple && (op === 'unload' || op === 'others')}
-            onclick={() => select(op)}
+            onclick={() => select(op as Operation)}
           >
-            {actionLabel(action)}<kbd>{bindingLabel(action)}</kbd>
+            {label(op)}<kbd>{bindingLabel(action)}</kbd>
           </button>
-        {/each}
-        {#if !multiple}<small>{t('unloadHint')}</small>{/if}
-        {#each Object.keys(sites) as site}
-          <button onclick={() => select(site as Site)}>
-            {t('newTab')} · {sites[site as Site]}
+        {:else if op === 'sites'}
+          {#each Object.keys(sites) as site}
+            <button onclick={() => select(site as Site)}>
+              {t('newTab')} · {sites[site as Site]}
+            </button>
+          {/each}
+        {:else if index >= 0}<button
+            aria-pressed={layout === index}
+            onclick={() => changeLayout(index)}
+          >
+            {label(op)}
           </button>
-        {/each}
-      {:else if section === 'view'}
-        {#each ['masonry', 'cells', 'rows'] as const as id, i}
-          <button aria-pressed={layout === i} onclick={() => changeLayout(i)}>{t(id)}</button>
-        {/each}
-        <button onclick={() => run('fullscreen')}>
-          {t('toggleFullscreen')}<kbd>{bindingLabel(actions[0])}</kbd>
-        </button>
-      {:else if section === 'submit'}
-        <button onclick={() => run('search')}>{t('focusSearch')}</button>
-      {:else}
-        <button onclick={() => run('downloads')}>{labels.downloads}</button>
-        <button onclick={() => run('settings')}>{t('settings.title')}</button>
-      {/if}
+        {:else}<button onclick={() => run(op)}>
+            {label(op)}{#if op === 'fullscreen' || op === 'settings'}<kbd>
+                {bindingLabel(
+                  actions.find(
+                    (a) =>
+                      a.id ===
+                      (op === 'settings' ? 'window.openSettings' : 'window.toggleFullscreen'),
+                  )!,
+                )}
+              </kbd>{/if}
+          </button>
+        {/if}
+      {/each}
     </div>
   {/if}
 </nav>
@@ -113,10 +121,6 @@
   }
   nav.popup {
     position: fixed;
-  }
-  small {
-    padding: 0.35rem 0.65rem;
-    color: var(--muted);
   }
   .commands {
     position: absolute;

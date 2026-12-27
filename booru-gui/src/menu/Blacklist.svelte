@@ -16,6 +16,7 @@
   import { sites, describe } from '../text/search';
   import type { Snapshot } from '../search/feed';
   let {
+    hideCount = false,
     api,
     selected,
     blocked,
@@ -29,6 +30,7 @@
     preview,
     search,
   }: {
+    hideCount?: boolean;
     jobs: Job[];
     preferences: Preferences | undefined;
     api: Client;
@@ -273,8 +275,9 @@
   }}
   onkeydown={dismiss}
 />
-<div class="blacklist" bind:this={root}>
+<div class="blacklist" class:noCount={hideCount} bind:this={root}>
   <button
+    hidden={hideCount}
     class="hidden-count"
     aria-expanded={popup?.key === ''}
     onclick={(e) => {
@@ -366,6 +369,12 @@
 </div>
 
 <style>
+  .noCount {
+    display: contents;
+  }
+  .hidden-count[hidden] {
+    display: none;
+  }
   button {
     color: inherit;
     background: transparent;

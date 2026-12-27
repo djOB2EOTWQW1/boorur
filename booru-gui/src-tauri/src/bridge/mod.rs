@@ -619,7 +619,7 @@ fn portable(text: &str, theme: bool) -> Result<String> {
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
     enum Document {
         Profile { version: u8, payload: Profile },
-        Theme { version: u8, payload: Skin },
+        Theme { version: u8, payload: Box<Skin> },
     }
     if text.len() > 1024 * 1024 {
         return Err(Error::InvalidArguments);
