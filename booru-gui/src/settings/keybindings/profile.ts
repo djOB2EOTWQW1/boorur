@@ -62,3 +62,33 @@ export function conflict(input: Map) {
     }
   }
 }
+
+export function supported(id: string, key: string) {
+  const k = key.replace(/^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?/, '');
+  if (
+    ['Alt+F4', 'Alt+Tab', 'Alt+Shift+Tab', 'Ctrl+Alt+Delete'].includes(key) ||
+    (k === '+' && key.includes('Shift+'))
+  )
+    return false;
+  const pointer = [
+    'tags.include',
+    'tags.exclude',
+    'tags.openBackground',
+    'tags.openNow',
+    'tags.favorite',
+    'feed.select',
+  ];
+  if (id === 'viewer.pan') return k === 'Drag';
+  if (k === 'Click' || k === 'RightClick')
+    return [...pointer, 'viewer.menu', 'feed.menu'].includes(id);
+  if (pointer.includes(id)) return false;
+  if (k === 'DoubleClick') return id === 'feed.view' || id === 'panel.reset';
+  if (k === 'WheelUp' || k === 'WheelDown')
+    return wheel.includes(id) || id === 'feed.scaleUp' || id === 'feed.scaleDown';
+  if (key === 'Alt') return id === 'menu.toggle';
+  if ([...k].length === 1)
+    return !/[A-Z\p{Cc}]/u.test(k) && (!id.startsWith('tags.') || /Ctrl\+|Alt\+|Meta\+/.test(key));
+  return /^(Arrow(Left|Right|Up|Down)|Enter|Escape|Tab|Backspace|Home|End|Delete|PageUp|PageDown|F([1-9]|1[012]))$/.test(
+    k,
+  );
+}

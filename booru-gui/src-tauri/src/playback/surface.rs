@@ -312,7 +312,12 @@ impl Strip {
         })
     }
 }
-pub(super) fn draw(t: &Transport, area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
+pub(super) fn draw(
+    t: &Transport,
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    style: &super::NativeStyle,
+) {
     let strip = Strip::new(area);
     let w = strip.w;
     if !t.visible || t.external || w < 150. {
@@ -321,8 +326,9 @@ pub(super) fn draw(t: &Transport, area: &gtk::DrawingArea, cr: &gtk::cairo::Cont
     let _ = cr.save();
     cr.translate(strip.x, strip.y);
     let c = t.controls;
-    let accent = || cr.set_source_rgb(0.52, 0.77, 0.97);
-    let text = || cr.set_source_rgb(0.88, 0.9, 0.93);
+    let rgb = |(r, g, b)| cr.set_source_rgb(r, g, b);
+    let accent = || rgb(style.accent);
+    let text = || rgb(style.text);
     let line = |x, y, x2, y2| {
         cr.move_to(x, y);
         cr.line_to(x2, y2);
@@ -338,7 +344,7 @@ pub(super) fn draw(t: &Transport, area: &gtk::DrawingArea, cr: &gtk::cairo::Cont
         cr.arc(end, y, 6., 0., std::f64::consts::TAU);
         let _ = cr.fill();
     };
-    cr.set_source_rgb(0.114, 0.125, 0.141);
+    rgb(style.surface);
     cr.rectangle(0., 0., w, 72.);
     let _ = cr.fill_preserve();
     cr.set_line_width(1.);

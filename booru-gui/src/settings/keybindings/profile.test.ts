@@ -28,3 +28,13 @@ it('switches shortcuts and restores inherited wheel assignments', () => {
   expect(wheelMode({ 'viewer.next': [] })).toBe(null);
   expect(wheelMode(swapWheel(swapWheel({}, true), false))).toBe(false);
 });
+it('protects input, disallows system shortcuts and unmatched gestures', async () => {
+  const { supported } = await import('./profile');
+  expect(supported('tags.submit', 'a')).toBe(false);
+  expect(supported('feed.next', 'Alt+F4')).toBe(false);
+  expect(supported('feed.view', 'MiddleClick')).toBe(false);
+  expect(supported('feed.view', 'DoubleClick')).toBe(true);
+  expect(supported('tags.include', 'Alt+Click')).toBe(true);
+  expect(supported('viewer.previous', 'WheelUp')).toBe(true);
+  expect(supported('viewer.original', 'Shift++')).toBe(false);
+});

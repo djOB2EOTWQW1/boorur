@@ -894,6 +894,9 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
+  .page :global(button),
+  .page :global(select),
+  .page :global(input:not([type='checkbox'], [type='color'], [type='range'])),
   button,
   select,
   input:not([type='checkbox']) {

@@ -233,6 +233,13 @@ struct Zoom {
     offset: Point,
 }
 impl Zoom {
+    fn keyboard_zoom(&mut self, up: bool) {
+        self.zoom(
+            if up { 1.15 } else { 1. / 1.15 },
+            (self.window.0 / 2., self.window.1 / 2.),
+        )
+    }
+
     fn layout(&mut self, window: Point, image: Point) {
         self.window = window;
         self.image = image;
@@ -367,6 +374,7 @@ struct Surface {
     delete: Option<gtk::glib::SignalHandlerId>,
     canvas: Rc<RefCell<Canvas>>,
     menu: gtk::Menu,
+    hints: Vec<(gtk::MenuItem, String, String)>,
 }
 thread_local! {static ACTIVE:RefCell<Option<Surface>>=const{RefCell::new(None)};}
 impl Drop for Surface {
@@ -411,6 +419,9 @@ pub fn preferences(owner: &Lease, prefs: booru_storage::ViewerPreferences, style
             .filter(|s| owner.valid() && owner.same(&s.owner))
         {
             let mut c = s.canvas.borrow_mut();
+            for (item, action, label) in &s.hints {
+                item.set_label(&style.menu_label(action, label));
+            }
             c.style = style;
             s.area.queue_draw();
             c.pin = prefs.pin;
@@ -487,7 +498,12 @@ pub fn update(
         s.area.queue_draw();
     });
 }
-fn popup(items: Vec<Item>, tx: &Sender<String>) -> gtk::Menu {
+fn popup(
+    items: Vec<Item>,
+    tx: &Sender<String>,
+    style: &NativeStyle,
+    hints: &mut Vec<(gtk::MenuItem, String, String)>,
+) -> gtk::Menu {
     let root = gtk::Menu::new();
     let mut previous = 0;
     let mut parents = std::collections::HashMap::new();
@@ -507,7 +523,8 @@ fn popup(items: Vec<Item>, tx: &Sender<String>) -> gtk::Menu {
                 menu
             })
         };
-        let item = gtk::MenuItem::with_label(&row.label);
+        let item = gtk::MenuItem::with_label(&style.menu_label(&row.action, &row.label));
+        hints.push((item.clone(), row.action.clone(), row.label));
         item.set_tooltip_text(row.reason.as_deref());
         item.set_sensitive(row.enabled);
         let send = tx.clone();
@@ -662,10 +679,11 @@ pub fn show(
             let _ = cr.restore();
         }
         if let Some(t) = &c.player {
-            video::draw(t, area, cr);
+            video::draw(t, area, cr, &c.style);
         }
         if !c.status.is_empty() {
-            cr.set_source_rgb(0.12, 0.12, 0.12);
+            let (r, g, b) = c.style.surface;
+            cr.set_source_rgb(r, g, b);
             cr.rectangle(
                 0.,
                 0.,
@@ -673,7 +691,8 @@ pub fn show(
                 if c.expanded { 62. } else { 36. },
             );
             let _ = cr.fill();
-            cr.set_source_rgb(0.98, 0.98, 0.98);
+            let (r, g, b) = c.style.text;
+            cr.set_source_rgb(r, g, b);
             cr.set_font_size(15.);
             cr.move_to(14., 23.);
             let _ = cr.show_text(&c.status);
@@ -684,7 +703,8 @@ pub fn show(
         }
         Propagation::Stop
     });
-    let menu = popup(config.items, &tx);
+    let mut hints = vec![];
+    let menu = popup(config.items, &tx, &canvas.borrow().style, &mut hints);
     let model = canvas.clone();
     let context = menu.clone();
     let click = tx.clone();
@@ -783,10 +803,31 @@ pub fn show(
     let weak = top.downgrade();
     let context = menu.clone();
     video::poll(&area, &canvas, owner.clone(), &top, tx.clone());
+    let held = Rc::new(RefCell::new(std::collections::BTreeSet::new()));
+    let release = held.clone();
+    area.connect_key_release_event(move |_, e| {
+        release.borrow_mut().remove(&e.hardware_keycode());
+        Propagation::Proceed
+    });
+    let reset = held.clone();
+    area.connect_focus_out_event(move |_, _| {
+        reset.borrow_mut().clear();
+        Propagation::Proceed
+    });
     area.connect_key_press_event(move |area, e| {
         let mut c = model.borrow_mut();
         let key = native_key(e);
         let Canvas { player, style, .. } = &mut *c;
+        let repeat = !held.borrow_mut().insert(e.hardware_keycode());
+        if repeat
+            && style
+                .video
+                .get(&key)
+                .or_else(|| style.keys.get(&key))
+                .is_some_and(|id| !repeatable(id))
+        {
+            return Propagation::Stop;
+        }
         if let Some(t) = player
             && let Some(id) = style.video.get(&key)
             && video::key(t, id)
@@ -829,6 +870,10 @@ pub fn show(
             "viewer.width" => {
                 c.zoom.mode = Mode::Width;
                 c.zoom.offset = (0., 0.);
+                ""
+            }
+            id @ ("viewer.zoomIn" | "viewer.zoomOut") => {
+                c.zoom.keyboard_zoom(id == "viewer.zoomIn");
                 ""
             }
             "viewer.pin" => {
@@ -881,6 +926,7 @@ pub fn show(
             delete,
             canvas,
             menu,
+            hints,
         })
     });
     Some(reused)
@@ -921,6 +967,9 @@ pub(crate) struct NativeStyle {
     keys: KeyMap,
     video: KeyMap,
     background: (f64, f64, f64),
+    surface: (f64, f64, f64),
+    text: (f64, f64, f64),
+    accent: (f64, f64, f64),
 }
 impl NativeStyle {
     pub fn new(p: &booru_storage::GuiPreferences) -> Self {
@@ -939,25 +988,45 @@ impl NativeStyle {
                 keys.insert(format!("Ctrl+Wheel{suffix}"), format!("viewer.{zoom}"));
             }
         }
-        let background = v
-            .selected
-            .map(|index| {
-                let hex = &v.themes[index].colors[0];
-                let channel =
-                    |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.;
-                (channel(1), channel(3), channel(5))
-            })
-            .unwrap_or((0.06, 0.06, 0.06));
+        let color = |token: usize, default| {
+            v.selected
+                .map(|index| {
+                    let hex = &v.themes[index].colors[token];
+                    let channel = |i: usize| {
+                        f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.
+                    };
+                    (channel(1), channel(3), channel(5))
+                })
+                .unwrap_or(default)
+        };
         Self {
             keys,
             video: profile.keys("video"),
-            background,
+            background: color(0, (0.06, 0.06, 0.06)),
+            surface: color(1, (0.114, 0.125, 0.141)),
+            text: color(3, (0.88, 0.9, 0.93)),
+            accent: color(5, (0.52, 0.77, 0.97)),
+        }
+    }
+    fn menu_label(&self, action: &str, label: &str) -> String {
+        let id = match action {
+            "download" => "viewer.download",
+            "bookmark" => "viewer.bookmark",
+            _ => return label.split('\t').next().unwrap_or_default().into(),
+        };
+        let base = label.split('\t').next().unwrap_or_default();
+        let keys = self.hint(id);
+        if keys.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base}\t{keys}")
         }
     }
     fn hint(&self, id: &str) -> String {
         self.keys
             .iter()
             .filter(|(_, v)| v.as_str() == id)
+            .take(2)
             .map(|(k, _)| k.as_str())
             .collect::<Vec<_>>()
             .join(" / ")
@@ -1000,4 +1069,41 @@ fn native_key(e: &gdk::EventKey) -> String {
             .unwrap_or_default(),
     };
     modified(e.state(), &name)
+}
+#[test]
+fn keyboard_zoom_and_repeat() {
+    let mut z = Zoom::default();
+    z.layout((800., 600.), (800., 600.));
+    z.keyboard_zoom(true);
+    assert!(z.scale > 1.);
+    assert_eq!(z.offset, (0., 0.));
+    assert!(!repeatable("viewer.pin"));
+    assert!(repeatable("video.forward"));
+}
+
+fn repeatable(id: &str) -> bool {
+    matches!(
+        id,
+        "viewer.next"
+            | "viewer.previous"
+            | "viewer.zoomIn"
+            | "viewer.zoomOut"
+            | "video.back"
+            | "video.forward"
+            | "video.louder"
+            | "video.quieter"
+            | "video.slower"
+            | "video.faster"
+    )
+}
+#[test]
+fn native_hints_follow_viewer_not_feed() {
+    let mut p = booru_storage::GuiPreferences::default();
+    p.personalization.profiles[0]
+        .bindings
+        .insert("viewer.download".into(), vec!["j".into()]);
+    assert_eq!(
+        NativeStyle::new(&p).menu_label("download", "Download\tCtrl+s"),
+        "Download\tj"
+    );
 }

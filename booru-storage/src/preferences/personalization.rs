@@ -9,6 +9,7 @@ static ACTIONS: LazyLock<Catalog> =
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
+    #[serde(deserialize_with = "unique_map")]
     pub bindings: BTreeMap<String, Vec<String>>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +31,7 @@ pub struct Personalization {
     pub active: usize,
     pub themes: Vec<Skin>,
     pub selected: Option<usize>,
+    #[serde(deserialize_with = "unique_map")]
     pub layout: BTreeMap<String, Vec<String>>,
 }
 impl Default for Personalization {
@@ -68,6 +70,16 @@ fn valid_key(id: &str, key: &str) -> bool {
     let mut k = key;
     for m in ["Ctrl+", "Alt+", "Shift+", "Meta+"] {
         k = k.strip_prefix(m).unwrap_or(k);
+    }
+    if matches!(
+        key,
+        "Alt+F4" | "Alt+Tab" | "Alt+Shift+Tab" | "Ctrl+Alt+Delete"
+    ) || (k == "+" && key.contains("Shift+"))
+        || (id.starts_with("tags.")
+            && k.chars().count() == 1
+            && !["Ctrl+", "Alt+", "Meta+"].iter().any(|m| key.contains(m)))
+    {
+        return false;
     }
     if matches!(
         k,
@@ -194,19 +206,63 @@ impl Personalization {
     pub fn validate(&self) -> Result<(), serde_json::Error> {
         let mut names = BTreeSet::new();
         let mut themes = BTreeSet::new();
-        if self.version!=1||self.active>=self.profiles.len()||self.profiles.len()>32||self.themes.len()>32||self.selected.is_some_and(|s|s>=self.themes.len())||
- !self.profiles.iter().all(|p|names.insert(&p.name)&&p.valid())||!self.themes.iter().all(|t|themes.insert(&t.name)&&t.valid())|| !self.layout.iter().all(|(k,list)|{
- let allowed=match k.as_str(){
- "toolbar"=>"settings hidden library search",
- "post"=>"download save bookmark",
- "sections"=>"file edit view submit tabs bookmarks tools help",
- "file"|"edit"|"view"|"submit"|"tabs"|"bookmarks"|"tools"|"help"=>"new private ordinary duplicate close reopen unload others sites masonry cells rows fullscreen search downloads settings library shortcuts selectAll",
- _=>return false};
- let mut seen=BTreeSet::new();
- (k!="toolbar"||list.iter().any(|v|v=="settings")) && list.iter().all(|v|seen.insert(v)&&allowed.split_whitespace().any(|s|s==v))
- }){
- return Err(serde::de::Error::custom("invalid personalization"));
- }
+        let valid_layout = self.layout.iter().all(|(group, list)| {
+            let allowed = match group.as_str() {
+                "toolbar" => "settings hidden library search",
+                "post" => "download save bookmark",
+                "sections" => "file edit view submit tabs bookmarks tools help",
+                "file" | "edit" | "view" | "submit" | "tabs" | "bookmarks" | "tools" | "help" => {
+                    concat!("new private ordinary duplicate close reopen unload others sites ",
+                            "masonry cells rows fullscreen search downloads settings library shortcuts selectAll")
+                }
+                _ => return false,
+            };
+            let mut seen = BTreeSet::new();
+            (group != "toolbar" || list.iter().any(|id| id == "settings"))
+                && list.iter().all(|id| seen.insert(id) && allowed.split_whitespace().any(|s| s == id))
+        });
+        if self.version != 1
+            || self.active >= self.profiles.len()
+            || self.profiles.len() > 32
+            || self.themes.len() > 32
+            || self.selected.is_some_and(|s| s >= self.themes.len())
+            || !self
+                .profiles
+                .iter()
+                .all(|p| names.insert(&p.name) && p.valid())
+            || !self
+                .themes
+                .iter()
+                .all(|t| themes.insert(&t.name) && t.valid())
+            || !valid_layout
+        {
+            return Err(serde::de::Error::custom("invalid personalization"));
+        }
         Ok(())
     }
+}
+
+fn unique_map<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    struct Entries;
+    impl<'de> serde::de::Visitor<'de> for Entries {
+        type Value = BTreeMap<String, Vec<String>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of unique identifiers")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((id, v)) = map.next_entry()? {
+                if out.insert(id, v).is_some() {
+                    return Err(serde::de::Error::custom("duplicate identifier"));
+                }
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Entries)
 }

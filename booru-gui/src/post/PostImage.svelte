@@ -5,6 +5,13 @@
 </script>
 
 <script lang="ts">
+  import { imageGesture } from '../actions/pointer';
+  import { resolveKey } from '../actions/keyboard';
+  function pointer(e: MouseEvent) {
+    const action = imageGesture(e);
+    if (action === 'feed.view') openViewer(post.selection);
+    if (action === 'feed.menu') context(e, post.selection);
+  }
   import type { Client } from '../bridge/client';
   import type { SearchPost } from '../bridge/types';
   import { text } from '../text/search';
@@ -35,18 +42,16 @@
   class="art"
   role="button"
   tabindex="0"
-  ondblclick={(e) => {
-    if (e.button === 0) openViewer(post.selection);
-  }}
+  onclick={pointer}
   onkeydown={(e) => {
-    if (e.key === 'Enter') {
+    if (resolveKey(e, false, 'feed') === 'feed.view') {
       e.preventDefault();
       openViewer(post.selection);
     }
   }}
   oncontextmenu={(e) => {
     e.preventDefault();
-    context(e, post.selection);
+    pointer(e);
   }}
 >
   {#if !loaded && !fallback}

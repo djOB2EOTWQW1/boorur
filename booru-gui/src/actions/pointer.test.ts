@@ -20,3 +20,14 @@ it('keeps plain feed scrolling and routes viewer wheel separately', () => {
   expect(resolveWheel(wheel, 'viewer')).toBe('viewer.zoomOut');
   expect(resolveWheel({ ...wheel, ctrlKey: true }, 'viewer')).toBe('viewer.next');
 });
+it('disables inherited panel actions together with feed gestures', async () => {
+  const { activate } = await import('./registry');
+  const { imageGesture } = await import('./pointer');
+  activate({ 'feed.view': [], 'feed.menu': [] });
+  try {
+    expect(imageGesture({ ...click, detail: 2 })).toBeUndefined();
+    expect(imageGesture({ ...click, button: 2 })).toBeUndefined();
+  } finally {
+    activate({});
+  }
+});

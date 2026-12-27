@@ -17,3 +17,10 @@ it('keeps siblings in opening order and closes to parent then most recent', () =
   n.end();
   expect(n.next(keys, '1')).toBe('2');
 });
+it('refreshes a held shortcut cycle after the tab set changes', () => {
+  const n = new Navigation();
+  n.visit('a');
+  n.next(['a', 'b'], 'a');
+  n.visit('c');
+  expect(n.next(['a', 'b', 'c'], 'b')).toBe('c');
+});

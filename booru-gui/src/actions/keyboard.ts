@@ -1,6 +1,8 @@
 import { chord, lookup, type ActionId, type Context, type Modifiers } from './registry';
 
-type Key = Modifiers & Pick<KeyboardEvent, 'key' | 'repeat' | 'isComposing' | 'defaultPrevented'>;
+type Key = Partial<Pick<KeyboardEvent, 'getModifierState'>> &
+  Modifiers &
+  Pick<KeyboardEvent, 'key' | 'repeat' | 'isComposing' | 'defaultPrevented'>;
 
 export function resolveKey(
   event: Key,
@@ -8,6 +10,7 @@ export function resolveKey(
   context: Context = 'global',
   available?: (id: ActionId) => boolean,
 ): ActionId | undefined {
+  if (event.getModifierState?.('AltGraph')) return;
   if (event.defaultPrevented || event.isComposing || event.key === 'Alt' || event.key === 'Process')
     return;
   if (editing && !event.ctrlKey && !event.altKey && !event.metaKey && event.key.length === 1)

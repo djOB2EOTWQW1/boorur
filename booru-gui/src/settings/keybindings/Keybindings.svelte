@@ -2,7 +2,7 @@
   import { actions, actionLabel, chord, type Action } from '../../actions/registry';
   import type { Personalization } from '../../bridge/types';
   import { ui } from '../../text/personalization';
-  import { conflict } from './profile';
+  import { conflict, supported } from './profile';
   let {
     value,
     save,
@@ -63,6 +63,10 @@
     const a = recording;
     if (!a) return;
     const key = k === 'Alt' ? 'Alt' : chord(e, k, k === '+' ? false : e.shiftKey);
+    if (!supported(a.id, key)) {
+      error = ui.invalid;
+      return;
+    }
     const bindings = profile.bindings;
     update({ ...bindings, [a.id]: [...(bindings[a.id] ?? a.bindings), key] });
   }
@@ -71,13 +75,14 @@
       !recording ||
       e.repeat ||
       e.isComposing ||
+      e.getModifierState?.('AltGraph') ||
       ['Shift', 'Meta', 'Control', 'Alt', 'AltGraph', 'Process', 'Dead'].includes(e.key)
     )
       return;
     record(e, /^[A-Z]$/.test(e.key) ? e.key.toLowerCase() : e.key);
   }
   function gesture(e: MouseEvent) {
-    if (!recording || e.button === 1) return;
+    if (!recording || e.button === 1 || (e.detail === 0 && e.button === 0)) return;
     const type =
       recording.id === 'viewer.pan'
         ? 'Drag'

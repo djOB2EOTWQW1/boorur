@@ -42,3 +42,14 @@ it('opens confirmed moving media', () => {
     expect(imageMenu(post, false).find((i) => i.action === 'viewer')?.enabled).toBe(true);
   }
 });
+it('limits the displayed hint without losing the shortcuts in the profile', async () => {
+  const { activate, lookup } = await import('../actions/registry');
+  activate({ 'post.saveAs': Array.from({ length: 10 }, (_, i) => 'Ctrl+Shift+F' + (i + 1)) });
+  try {
+    const rows = imageMenu({ tags: [] } as unknown as SearchPost, false);
+    expect(rows.every((r) => new TextEncoder().encode(r.label).length < 128)).toBe(true);
+    expect(lookup('Ctrl+Shift+F10', 'feed')?.id).toBe('post.saveAs');
+  } finally {
+    activate({});
+  }
+});

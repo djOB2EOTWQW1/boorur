@@ -99,3 +99,23 @@ it('reserves B for explicit bookmark confirmation outside editors', () => {
   expect(resolveKey({ ...key, key: 'b' }, false, 'feed')).toBe('post.bookmark');
   expect(resolveKey({ ...key, key: 'b' }, true, 'feed')).toBeUndefined();
 });
+it('leaves AltGr text and global commands out of suggestion navigation', async () => {
+  const { activate } = await import('./registry');
+  activate({ 'tab.new': ['Ctrl+Alt+q'] });
+  try {
+    expect(
+      resolveKey(
+        {
+          ...key,
+          key: 'q',
+          ctrlKey: true,
+          altKey: true,
+          getModifierState: () => true,
+        },
+        true,
+      ),
+    ).toBeUndefined();
+  } finally {
+    activate({});
+  }
+});

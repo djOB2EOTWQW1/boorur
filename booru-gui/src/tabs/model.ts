@@ -37,6 +37,11 @@ export class Navigation {
     );
   }
   next(keys: string[], current: string) {
+    if (
+      this.cycle &&
+      (this.cycle.length !== keys.length || keys.some((k) => !this.cycle!.includes(k)))
+    )
+      this.end();
     this.cycle ??= [...new Set([...this.recent, ...keys])].filter((x) => keys.includes(x));
     return this.cycle[(this.cycle.indexOf(current) + 1) % this.cycle.length];
   }

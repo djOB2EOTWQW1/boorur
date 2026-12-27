@@ -123,8 +123,9 @@
       true,
       'tags',
       (id) =>
-        id === 'tags.submit' ||
-        (id === 'tags.dismiss' ? !!prefix || items.length > 0 || issue : items.length > 0),
+        id.startsWith('tags.') &&
+        (id === 'tags.submit' ||
+          (id === 'tags.dismiss' ? !!prefix || items.length > 0 || issue : items.length > 0)),
     );
     if (!action) return;
     if (action === 'tags.submit') {

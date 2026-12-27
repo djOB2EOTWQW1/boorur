@@ -1998,6 +1998,7 @@ fn portable_profile_validation() {
     assert!(super::portable(ok, true).is_err());
     for bad in [
         ok.replace(":1", ":2"),
+        ok.replace("{}", r#"{"feed.next":[],"feed.next":["j"]}"#),
         ok.replace("{}", r#"{"unknown":[]}"#),
         ok.replace("{}", r#"{"feed.next":["F11"]}"#),
         ok.replace("{}", r#"{},"secret":"no""#),

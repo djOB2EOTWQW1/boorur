@@ -457,7 +457,8 @@
   }
 
   async function keyup(event: KeyboardEvent) {
-    if (event.key === 'Control') void chain.then(() => navigation.end());
+    if (!event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey)
+      void chain.then(() => navigation.end());
     if (
       alt.keyup(event, isEditing(event.target), library || !!adding || downloads || quit?.open) !==
       'menu.toggle'

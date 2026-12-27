@@ -12,15 +12,13 @@ export type MenuItem = {
 };
 function hint(id: ActionId) {
   const action = actions.find((a) => a.id === id);
-  return action
-    ? bindingLabel({
-        id: '',
-        label: action.label,
-        context: action.context,
-
-        bindings: effective(action).filter((k) => k !== 'DoubleClick'),
-      }).replace(/\b[a-z]\b/g, (x) => x.toUpperCase())
-    : '';
+  if (!action) return '';
+  const keys = effective(action).filter((k) => k !== 'DoubleClick');
+  return (
+    bindingLabel({ ...action, id: '', bindings: keys.slice(0, 2) }).replace(/\b[a-z]\b/g, (x) =>
+      x.toUpperCase(),
+    ) + (keys.length > 2 ? ' …' : '')
+  );
 }
 export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
   const rows: MenuItem[] = [];
