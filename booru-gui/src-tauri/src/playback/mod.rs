@@ -2,9 +2,10 @@
 fn playback_uses_anonymous_file_and_software_renderer() {
     let f = memory().unwrap();
     assert!(f.metadata().unwrap().is_file());
-    if std::path::Path::new("/usr/lib/libmpv.so.2").exists() {
-        let mut p = mpv::Player::new(Default::default()).unwrap();
-        p.init_render().unwrap();
+    match mpv::Player::new(Default::default()) {
+        Ok(mut player) => player.init_render().unwrap(),
+        Err(error) if error == "mpv_unavailable" => (),
+        Err(error) => panic!("libmpv initialization failed: {error}"),
     }
 }
 mod mpv;

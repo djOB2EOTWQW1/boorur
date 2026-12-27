@@ -65,7 +65,7 @@ impl External {
                 "--demuxer=lavf",
                 "--demuxer-lavf-o=protocol_whitelist=fd",
                 "--input-ipc-client=fd://1",
-                "--input-builtin-drag-and-drop=no",
+                "--drag-and-drop=no",
                 "--pause",
             ])
             .arg(format!("--demuxer-max-bytes={}MiB", p.cache))

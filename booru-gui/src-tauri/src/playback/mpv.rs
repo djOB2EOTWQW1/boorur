@@ -34,6 +34,7 @@ impl Param {
     };
 }
 
+const ERROR_OPTION_NOT_FOUND: c_int = -5;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_DOUBLE: c_int = 5;
 const EVENT_SET_PROPERTY_REPLY: c_int = 4;
@@ -73,7 +74,7 @@ macro_rules! api {
  fn load()->Result<Api,String>{
  // SAFETY: only the system soname with client ABI 2 and signatures from client.h/render.h.
  unsafe{
- let lib=libloading::Library::new("/usr/lib/libmpv.so.2").map_err(|_|"mpv_unavailable")?;
+ let lib=libloading::Library::new("libmpv.so.2").map_err(|_|"mpv_unavailable")?;
  let version=lib.get::<unsafe extern "C" fn()->libc::c_ulong>(b"mpv_client_api_version").map_err(|_|"mpv_abi")?;
  if version()>>16!=2{return Err("mpv_abi".into())}
  Ok(Api{$($name:*lib.get::<$ty>(stringify!($name).as_bytes()).map_err(|_|"mpv_abi")?,)* _library:lib})
@@ -159,13 +160,8 @@ impl Player {
         for (name, value) in [
             (c"config", c"no"),
             (c"load-scripts", c"no"),
-            (c"load-console", c"no"),
-            (c"load-select", c"no"),
-            (c"load-positioning", c"no"),
             (c"load-stats-overlay", c"no"),
-            (c"load-commands", c"no"),
-            (c"load-context-menu", c"no"),
-            (c"input-builtin-drag-and-drop", c"no"),
+            (c"drag-and-drop", c"no"),
             (c"ytdl", c"no"),
             (c"autoload-files", c"no"),
             (c"sub-auto", c"no"),
@@ -192,6 +188,28 @@ impl Player {
             check(unsafe {
                 (api().mpv_set_option_string)(handle.as_ptr(), name.as_ptr(), value.as_ptr())
             })?;
+        }
+        let disable = |name: &CStr| unsafe {
+            (api().mpv_set_option_string)(handle.as_ptr(), name.as_ptr(), c"no".as_ptr())
+        };
+        let console = disable(c"load-console");
+        if console == ERROR_OPTION_NOT_FOUND {
+            check(disable(c"load-osd-console"))?;
+        } else {
+            check(console)?;
+        }
+        // mpv 0.37 has no controls for these later built-in features.
+        for name in [
+            c"load-select",
+            c"load-positioning",
+            c"load-commands",
+            c"load-context-menu",
+            c"input-builtin-drag-and-drop",
+        ] {
+            let result = disable(name);
+            if result != ERROR_OPTION_NOT_FOUND {
+                check(result)?;
+            }
         }
         check(unsafe { (api().mpv_initialize)(handle.as_ptr()) })?;
         for (tag, name) in [
