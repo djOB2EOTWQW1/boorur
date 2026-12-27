@@ -44,8 +44,15 @@ jobs:
           else
             container_options=()
             if [[ "$CI_IMAGE" == cachyos/* ]]; then
-              # Allow Glycin to create its own user and mount namespaces inside Docker.
-              container_options+=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined)
+              # Glycin isolates the image loader with Bubblewrap. Ubuntu's
+              # AppArmor requires an explicit userns rule even for this container.
+              sudo apparmor_parser --replace <<'PROFILE'
+          abi <abi/4.0>,
+          profile boorur-ci-userns flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+              container_options+=(--security-opt seccomp=unconfined --security-opt apparmor=boorur-ci-userns)
             fi
             docker run --detach --name boorur-checks "${container_options[@]}" --volume "$GITHUB_WORKSPACE:/project" \
               --workdir /project --env RUST_VERSION --env NODE_VERSION \
