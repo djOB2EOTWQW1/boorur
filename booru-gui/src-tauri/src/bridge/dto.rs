@@ -430,23 +430,23 @@ pub enum Error {
         maximum: u32,
     },
     RateLimited {
-        details: Detail,
+        details: Box<Detail>,
         retry_after_ms: Option<u64>,
     },
     AccessDenied,
     Transport {
-        details: Detail,
+        details: Box<Detail>,
     },
     ProviderFailed {
-        details: Detail,
+        details: Box<Detail>,
     },
     MissingOriginalUrl,
     OriginalFailed {
-        details: Detail,
+        details: Box<Detail>,
     },
     FileFailed,
     WriteFailed {
-        details: Detail,
+        details: Box<Detail>,
     },
     InvalidFolder,
     DirectoryRequired,
@@ -454,13 +454,13 @@ pub enum Error {
     OpenFailed,
     FileChanged,
     MetadataFailed {
-        details: Detail,
+        details: Box<Detail>,
         saved_file: File,
     },
     Cancelled,
     DownloadFailed,
     ThumbnailFailed {
-        details: Detail,
+        details: Box<Detail>,
     },
     UnsupportedImage,
     PreviewCapacity,
@@ -474,7 +474,7 @@ impl From<ProviderError> for Error {
 }
 impl Error {
     fn provider(error: ProviderError, op: booru_core::Operation) -> Self {
-        let details = record(error.diagnostic(op));
+        let details = Box::new(record(error.diagnostic(op)));
         match error {
             ProviderError::LimitExceeded { maximum, .. } => Self::LimitExceeded {
                 maximum: maximum.get(),
@@ -493,7 +493,7 @@ impl Error {
 
 impl From<&DownloadError> for Error {
     fn from(error: &DownloadError) -> Self {
-        let details = record(error.diagnostic());
+        let details = Box::new(record(error.diagnostic()));
         match error {
             DownloadError::Unavailable(_) => Self::MissingOriginalUrl,
             DownloadError::Metadata { file, .. } => Self::MetadataFailed {

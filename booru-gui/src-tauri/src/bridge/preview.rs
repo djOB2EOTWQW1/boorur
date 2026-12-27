@@ -184,7 +184,7 @@ impl Registry {
                 ThumbnailState::Loading => CardState::Loading,
                 ThumbnailState::MissingPreview => CardState::MissingPreview,
                 ThumbnailState::Failed(e) => {
-                    let details = crate::diagnostics::record(e.diagnostic());
+                    let details = Box::new(crate::diagnostics::record(e.diagnostic()));
                     CardState::Failed {
                         error: if matches!(e, booru_core::ThumbnailError::Transport(_)) {
                             Error::Transport { details }
