@@ -65,6 +65,7 @@ struct FilteredSearch {
     query: SearchQuery,
     feed: Feed,
     page: Option<PageRequest>,
+    before: Option<u64>,
     pending: Weak<()>,
     lifetime: watch::Sender<()>,
     size: NonZeroU32,
@@ -74,7 +75,7 @@ struct FilteredSearch {
 /// One provider result awaiting application to the search that requested it.
 pub struct FilteredPage {
     request: Arc<()>,
-    result: Option<Result<PostPage, ProviderError>>,
+    result: Option<Result<(PostPage, Option<u64>), ProviderError>>,
 }
 
 #[derive(Debug)]
@@ -178,6 +179,7 @@ impl SiteSession {
                 number: NonZeroU32::MIN,
                 size,
             }),
+            before: None,
             pending: Weak::new(),
             lifetime: watch::channel(()).0,
             size,
@@ -204,6 +206,7 @@ impl SiteSession {
     ) -> Option<impl Future<Output = FilteredPage> + Send + use<>> {
         let state = self.filtered.as_mut()?;
         let page = state.page?;
+        let before = state.before;
         if state.pending.upgrade().is_some() {
             return None;
         }
@@ -215,14 +218,15 @@ impl SiteSession {
         let cooldown = self.cooldown.clone();
         let search = async move {
             if matches!(&query.ratings, RatingSelection::Explicit(ratings) if ratings.is_empty()) {
-                return Ok(PostPage::default());
+                return Ok((PostPage::default(), None));
             }
             if let Some(error) = cooldown.blocked() {
                 return Err(error);
             }
-            let result = search_posts(provider.as_ref(), &query, page).await;
-            if let Err(error) = &result {
-                cooldown.observe(error);
+            let mut result = provider.search_feed(&query, page, before).await;
+            match &mut result {
+                Ok((posts, _)) => crate::search::retain_allowed_posts(posts, &query),
+                Err(error) => cooldown.observe(error),
             }
             result
         };
@@ -249,7 +253,8 @@ impl SiteSession {
         }
         state.pending = Weak::new();
         let mut page = state.page.ok_or(FilteredSearchError::StalePage)?;
-        let result = response.result.ok_or(FilteredSearchError::StalePage)??;
+        let (result, before) = response.result.ok_or(FilteredSearchError::StalePage)??;
+        state.before = before;
         state.page = if result.has_next {
             page.number.checked_add(1).map(|number| {
                 page.number = number;

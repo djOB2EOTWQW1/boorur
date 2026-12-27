@@ -11,6 +11,7 @@ export type Snapshot = {
   shown?: boolean;
   error?: unknown;
   failureTime?: number;
+  continuationFailed?: boolean;
 };
 
 export const initial: Snapshot = { generation: 0, phase: 'loading', posts: [], skipped: 0 };
@@ -119,6 +120,7 @@ export class Feed {
           shown,
           phase: 'failed',
           failureTime: Date.now(),
+          continuationFailed: !this.first,
           error,
         });
     }

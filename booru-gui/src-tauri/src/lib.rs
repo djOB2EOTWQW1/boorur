@@ -23,6 +23,17 @@ mod window_state;
 
 #[cfg(not(feature = "gui-bench"))]
 pub fn run() -> tauri::Result<()> {
+    #[cfg(all(target_os = "linux", not(feature = "packaging-spike")))]
+    {
+        // Configure the process locale before Tauri initializes GTK or starts workers.
+        // libmpv checks the process-wide numeric locale when creating a player.
+        gtk::disable_setlocale();
+        // SAFETY: startup on the main thread, before the GUI and worker threads start.
+        unsafe {
+            libc::setlocale(libc::LC_ALL, c"".as_ptr());
+            libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+        }
+    }
     let builder = tauri::Builder::default();
     #[cfg(not(feature = "packaging-spike"))]
     let builder = bridge::install(builder);

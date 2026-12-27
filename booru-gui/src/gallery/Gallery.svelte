@@ -326,11 +326,11 @@
       </article>
     {/each}
   </div>
-  <div class="status" role="status" class:empty={!count}>
+  <div class="status" role="status" class:empty={!count} class:retry-page={view.continuationFailed}>
     {#if visibilityError}<span>{visibilityError}</span>{/if}
     {#if view.phase === 'loading'}{text.loading}
     {:else if view.phase === 'failed'}
-      <span>{describe(view.error)}</span>
+      <span>{view.continuationFailed ? text.nextFailed : describe(view.error)}</span>
       {#if view.error instanceof BridgeFailure && view.failureTime}
         <Details error={view.error.detail} time={view.failureTime} source="provider" />
       {/if}<button onclick={() => feed.resume()}>{text.retry}</button>
@@ -407,6 +407,11 @@
     justify-content: center;
     gap: var(--space-3);
     min-height: 60px;
+  }
+  .retry-page {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
   }
   .empty {
     min-height: 100%;

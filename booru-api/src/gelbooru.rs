@@ -132,10 +132,59 @@ impl<T: GelbooruTransport> Provider for GelbooruProvider<T> {
         query: &SearchQuery,
         page: PageRequest,
     ) -> Result<PostPage, ProviderError> {
-        let Some(url) = request::search(query, page) else {
+        let Some(url) = request::search(query, page, None) else {
             return Ok(PostPage::default());
         };
         response::posts(&self.site, &self.body(url).await?, page)
+    }
+
+    async fn search_feed(
+        &self,
+        query: &SearchQuery,
+        mut page: PageRequest,
+        before: Option<u64>,
+    ) -> Result<(PostPage, Option<u64>), ProviderError> {
+        // An ID boundary can continue the site's default descending ID order.
+        // Other sorts and explicit ID expressions keep their existing semantics.
+        let by_id = !query.tags.iter().any(|tag| {
+            let term = tag
+                .as_str()
+                .trim_start_matches(['-', '~'])
+                .to_ascii_lowercase();
+            term.starts_with("id:")
+                || (term.starts_with("sort:")
+                    && !matches!(term.as_str(), "sort:id" | "sort:id:desc"))
+        });
+        if !by_id {
+            return Ok((self.search(query, page).await?, None));
+        }
+        if before.is_some() {
+            page.number = NonZeroU32::MIN;
+        }
+        let Some(url) = request::search(query, page, before) else {
+            return Ok((PostPage::default(), None));
+        };
+        let result = response::posts(&self.site, &self.body(url).await?, page)?;
+        let ids = result
+            .posts
+            .iter()
+            .map(|post| post.id.number)
+            .chain(result.skipped.iter().filter_map(|post| post.id));
+        let mut oldest = None;
+        for id in ids {
+            if before.is_some_and(|bound| id >= bound) {
+                return Err(ProviderError::InvalidResponse(
+                    booru_core::ResponseIssue::Invalid,
+                ));
+            }
+            oldest = Some(oldest.map_or(id, |previous: u64| previous.min(id)));
+        }
+        if before.is_some() && result.has_next && oldest.is_none() {
+            return Err(ProviderError::InvalidResponse(
+                booru_core::ResponseIssue::Invalid,
+            ));
+        }
+        Ok((result, oldest))
     }
 
     async fn suggest_tags(

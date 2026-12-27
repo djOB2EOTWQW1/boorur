@@ -7,7 +7,7 @@ pub(super) fn endpoint() -> Url {
     Url::parse("https://gelbooru.com/index.php?page=dapi&q=index&json=1").unwrap()
 }
 
-pub(super) fn search(query: &SearchQuery, page: PageRequest) -> Option<Url> {
+pub(super) fn search(query: &SearchQuery, page: PageRequest, before: Option<u64>) -> Option<Url> {
     let (allowed, excluded): (Vec<_>, Vec<_>) = RATINGS
         .into_iter()
         .partition(|(r, _)| query.ratings.allows(*r));
@@ -20,6 +20,9 @@ pub(super) fn search(query: &SearchQuery, page: PageRequest) -> Option<Url> {
                 .into_iter()
                 .map(|(_, name)| format!("-rating:{name}")),
         ),
+    }
+    if let Some(id) = before {
+        terms.push(format!("id:<{id}"));
     }
     let mut url = endpoint();
     url.query_pairs_mut()

@@ -221,3 +221,73 @@ async fn required_fields_are_distinct_from_invalid_values() {
         Err(missing)
     );
 }
+
+#[tokio::test]
+async fn feed_retries_the_same_id_boundary_and_advances_past_filtered_posts() {
+    struct Pages(std::sync::Mutex<std::collections::VecDeque<Replay>>);
+    #[async_trait]
+    impl GelbooruTransport for Pages {
+        async fn get_response(&self, url: Url) -> Result<Response, ProviderError> {
+            let response = self.0.lock().unwrap().pop_front().unwrap();
+            response.get_response(url).await
+        }
+    }
+
+    let row = |id, rating| serde_json::json!({"id": id, "rating": rating, "tags": "landscape"});
+    let body = |count, posts| {
+        serde_json::json!({
+            "@attributes": {"count": count, "offset": 0}, "post": posts
+        })
+        .to_string()
+    };
+    let second = "s=post&limit=2&pid=0&tags=landscape+rating%3Ageneral+id%3A%3C90";
+    let third = "s=post&limit=2&pid=0&tags=landscape+rating%3Ageneral+id%3A%3C70";
+    let transport = Pages(std::sync::Mutex::new(
+        [
+            Replay(
+                SEARCH,
+                body(5, vec![row(100, "general"), row(90, "unknown")]),
+                200,
+            ),
+            Replay(second, "temporarily unavailable".into(), 200),
+            Replay(
+                second,
+                body(3, vec![row(80, "explicit"), row(70, "explicit")]),
+                200,
+            ),
+            Replay(third, body(1, vec![row(60, "general")]), 200),
+        ]
+        .into(),
+    ));
+    let provider = GelbooruProvider::with_transport(transport);
+    let rules = booru_core::blacklist::ActiveRules::new(provider.site_id().clone(), true, &[]);
+    let mut facade = common::facade::search_facade();
+    let site = facade.open_site(std::sync::Arc::new(provider));
+    site.start_filtered(query(), rules, page().size, true)
+        .unwrap();
+
+    let first = site.request_filtered().unwrap().await;
+    assert!(site.finish_filtered(first).unwrap().has_next);
+    let failure = site.request_filtered().unwrap().await;
+    assert!(matches!(
+        site.finish_filtered(failure),
+        Err(booru_core::FilteredSearchError::Provider(
+            ProviderError::InvalidResponse(booru_core::ResponseIssue::Decode)
+        ))
+    ));
+    let visible_ids = |site: &booru_core::SiteSession| {
+        site.filtered()
+            .unwrap()
+            .visible()
+            .map(|post| post.post().id.number)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible_ids(site), [100]);
+
+    let retry = site.request_filtered().unwrap().await;
+    assert!(site.finish_filtered(retry).unwrap().has_next);
+    assert_eq!(visible_ids(site), [100]);
+    let last = site.request_filtered().unwrap().await;
+    assert!(!site.finish_filtered(last).unwrap().has_next);
+    assert_eq!(visible_ids(site), [100, 60]);
+}

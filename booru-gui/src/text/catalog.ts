@@ -305,6 +305,7 @@ export const english = {
   'search.cache': 'Preview cache unavailable',
   'search.results': 'Search results',
   'search.fullscreen': 'Fullscreen',
+  'search.nextFailed': 'Could not load the next page.',
   'search.noNew': 'No new matches on this page.',
   'bridge.invalid_arguments': 'Check the request parameters.',
   'bridge.unavailable': 'Could not start the application service.',

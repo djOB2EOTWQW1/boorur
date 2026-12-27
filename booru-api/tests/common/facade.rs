@@ -56,6 +56,11 @@ impl ThumbnailCache for UnusedMedia {
     }
 }
 
+pub fn search_facade() -> AppFacade {
+    let media = Arc::new(UnusedMedia);
+    AppFacade::new(media.clone(), media.clone(), media.clone(), media)
+}
+
 pub async fn check_page(
     provider: impl Provider + 'static,
     query: &SearchQuery,
@@ -63,8 +68,7 @@ pub async fn check_page(
     ids: &[u64],
 ) {
     let site_id = provider.site_id().clone();
-    let media = Arc::new(UnusedMedia);
-    let mut app = AppFacade::new(media.clone(), media.clone(), media.clone(), media);
+    let mut app = search_facade();
     let site = app.open_site(Arc::new(provider));
     let result = site.search(query, page).await.unwrap();
     let posts: Vec<_> = result.posts.iter().map(|p| &p.post().id).collect();

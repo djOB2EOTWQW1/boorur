@@ -28,8 +28,12 @@ pub async fn search_posts(
     }
 
     let mut result = provider.search(query, page).await?;
+    retain_allowed_posts(&mut result, query);
+    Ok(result)
+}
+
+pub(crate) fn retain_allowed_posts(result: &mut PostPage, query: &SearchQuery) {
     result
         .posts
         .retain(|post| query.ratings.allows(post.rating));
-    Ok(result)
 }

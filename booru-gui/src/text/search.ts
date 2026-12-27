@@ -46,6 +46,7 @@ export const text = {
   post: (n: string, r: Rating) => t('search.post', { number: n, rating: labels[r] }),
   fullscreen: t('search.fullscreen'),
   noNew: t('search.noNew'),
+  nextFailed: t('search.nextFailed'),
 };
 export function describe(error: unknown) {
   if (!(error instanceof BridgeFailure)) return bridgeErrors.unavailable;

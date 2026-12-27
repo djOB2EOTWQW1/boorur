@@ -35,7 +35,7 @@ it('requests 50, keeps the feed after an error and retries only on demand', asyn
   expect(x.api.search).toHaveBeenCalledWith(['sky'], 1, 50);
   x.api.loadMore.mockRejectedValueOnce(new Error('offline'));
   await Promise.all([x.feed.more(), x.feed.more()]);
-  expect(x.state.phase).toBe('failed');
+  expect(x.state).toMatchObject({ phase: 'failed', continuationFailed: true });
   expect(x.state.posts.map((p) => p.selection)).toEqual(['1']);
   await x.feed.more();
   expect(x.api.loadMore).toHaveBeenCalledTimes(1);

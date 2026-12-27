@@ -87,6 +87,17 @@ pub trait Provider: Send + Sync {
         page: PageRequest,
     ) -> Result<PostPage, ProviderError>;
 
+    /// Fetches one page of a sequential feed. A provider can return an ID boundary
+    /// for the next request, calculated before display filters remove any posts.
+    async fn search_feed(
+        &self,
+        query: &SearchQuery,
+        page: PageRequest,
+        _before: Option<u64>,
+    ) -> Result<(PostPage, Option<u64>), ProviderError> {
+        Ok((self.search(query, page).await?, None))
+    }
+
     /// Returns at most `limit` suggestions in the provider's ranking order.
     async fn suggest_tags(
         &self,
