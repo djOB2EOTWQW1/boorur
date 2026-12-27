@@ -227,41 +227,10 @@ fn action(c: &mut crate::playback::Controls, name: &str, position: f64, duration
     }
     true
 }
-pub(super) fn key(
-    t: &mut Transport,
-    e: &gdk::EventKey,
-    keys: &std::collections::BTreeMap<String, String>,
-) -> bool {
-    use gdk::keys::constants as k;
-    if t.external
-        || e.state().intersects(
-            gdk::ModifierType::CONTROL_MASK
-                | gdk::ModifierType::MOD1_MASK
-                | gdk::ModifierType::SUPER_MASK,
-        )
-    {
+pub(super) fn key(t: &mut Transport, id: &str) -> bool {
+    if t.external {
         return false;
     }
-    let name = match e.keyval() {
-        k::Tab => "Tab".to_string(),
-        k::Left => "ArrowLeft".into(),
-        k::Right => "ArrowRight".into(),
-        k::Up => "ArrowUp".into(),
-        k::Down => "ArrowDown".into(),
-        k::BackSpace => "Backspace".into(),
-        other => match other.to_unicode() {
-            Some(c) => c.to_ascii_lowercase().to_string(),
-            None => return false,
-        },
-    };
-    let name = if e.state().contains(gdk::ModifierType::SHIFT_MASK) {
-        format!("Shift+{name}")
-    } else {
-        name
-    };
-    let Some(id) = keys.get(&name) else {
-        return false;
-    };
     if id == "video.toggleControls" {
         t.visible = t.permanent || !t.visible;
         return true;

@@ -480,7 +480,11 @@ impl Session {
         after: &PreferenceSnapshot,
     ) -> Result<()> {
         #[cfg(target_os = "linux")]
-        self.update_viewer_preferences(before.preferences.viewer, after.preferences.viewer);
+        if before.preferences.viewer != after.preferences.viewer
+            || before.preferences.personalization != after.preferences.personalization
+        {
+            self.update_viewer_preferences(before.preferences.viewer, &after.preferences);
+        }
         #[cfg(target_os = "linux")]
         self.update_playback(before.preferences.playback, after.preferences.playback);
         if before.preferences.startup == Startup::RestoreSession

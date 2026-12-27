@@ -354,7 +354,7 @@ struct Canvas {
     step: Option<ViewerStep>,
     drag: Option<Point>,
     pin: bool,
-    swap: bool,
+    style: NativeStyle,
     status: String,
 }
 struct Surface {
@@ -404,14 +404,15 @@ pub fn close(owner: &Lease) {
         }
     });
 }
-pub fn preferences(owner: &Lease, prefs: booru_storage::ViewerPreferences) {
+pub fn preferences(owner: &Lease, prefs: booru_storage::ViewerPreferences, style: NativeStyle) {
     ACTIVE.with_borrow(|current| {
         if let Some(s) = current
             .as_ref()
             .filter(|s| owner.valid() && owner.same(&s.owner))
         {
             let mut c = s.canvas.borrow_mut();
-            c.swap = prefs.swap;
+            c.style = style;
+            s.area.queue_draw();
             c.pin = prefs.pin;
         }
     });
@@ -471,8 +472,13 @@ pub fn update(
                     msg.clone()
                 } else {
                     format!(
-                        "{msg}    R · {}    O · {}    D · {}",
-                        l.retry, l.original, l.details
+                        "{msg}    {} · {}    {} · {}    {} · {}",
+                        c.style.hint("viewer.retry"),
+                        l.retry,
+                        c.style.hint("viewer.original"),
+                        l.original,
+                        c.style.hint("viewer.details"),
+                        l.details
                     )
                 };
                 c.details = reason;
@@ -520,7 +526,7 @@ pub fn show(
     owner: Lease,
     key: String,
     detached: bool,
-    prefs: booru_storage::ViewerPreferences,
+    (prefs, style): (booru_storage::ViewerPreferences, NativeStyle),
     config: Menu,
     tx: Sender<String>,
     bounds: Option<Bounds>,
@@ -607,7 +613,7 @@ pub fn show(
         decoder_failed: None,
         zoom,
         pin,
-        swap: prefs.swap,
+        style,
         frame,
         step: reused,
         drag: None,
@@ -623,7 +629,8 @@ pub fn show(
     let model = canvas.clone();
     let valid = owner.clone();
     area.connect_draw(move |area, cr| {
-        cr.set_source_rgb(0.06, 0.06, 0.06);
+        let (r, g, b) = model.borrow().style.background;
+        cr.set_source_rgb(r, g, b);
         let _ = cr.paint();
         if !valid.valid() {
             return Propagation::Stop;
@@ -688,7 +695,21 @@ pub fn show(
             && e.event_type() == gdk::EventType::DoubleButtonPress
         {
             let _ = click.try_send("viewer".into());
-        } else if e.button() == 3 {
+        } else if matches!(e.button(), 1 | 3)
+            && model
+                .borrow()
+                .style
+                .keys
+                .get(&modified(
+                    e.state(),
+                    if e.button() == 3 {
+                        "RightClick"
+                    } else {
+                        "Click"
+                    },
+                ))
+                .is_some_and(|id| id == "viewer.menu")
+        {
             context.popup_at_pointer(Some(e))
         } else if e.button() == 1 {
             let mut c = model.borrow_mut();
@@ -696,7 +717,12 @@ pub fn show(
                 && video::click(t, area, e.position(), &click)
             {
                 area.queue_draw()
-            } else {
+            } else if c
+                .style
+                .keys
+                .get(&modified(e.state(), "Drag"))
+                .is_some_and(|id| id == "viewer.pan")
+            {
                 c.drag = Some(e.position())
             }
         }
@@ -732,14 +758,24 @@ pub fn show(
                 y < 0.
             }
         };
-        if e.state().contains(gdk::ModifierType::CONTROL_MASK) != model.borrow().swap {
-            let _ = send.try_send(if up { "previous" } else { "next" }.into());
-        } else {
-            model
-                .borrow_mut()
-                .zoom
-                .zoom(if up { 1.15 } else { 1. / 1.15 }, e.position());
-            area.queue_draw()
+        let mut c = model.borrow_mut();
+        let key = modified(e.state(), if up { "WheelUp" } else { "WheelDown" });
+        match c.style.keys.get(&key).map(String::as_str) {
+            Some("viewer.previous") => {
+                let _ = send.try_send("previous".into());
+            }
+            Some("viewer.next") => {
+                let _ = send.try_send("next".into());
+            }
+            Some("viewer.zoomIn") => {
+                c.zoom.zoom(1.15, e.position());
+                area.queue_draw()
+            }
+            Some("viewer.zoomOut") => {
+                c.zoom.zoom(1. / 1.15, e.position());
+                area.queue_draw()
+            }
+            _ => (),
         }
         Propagation::Stop
     });
@@ -748,57 +784,58 @@ pub fn show(
     let context = menu.clone();
     video::poll(&area, &canvas, owner.clone(), &top, tx.clone());
     area.connect_key_press_event(move |area, e| {
-        use gdk::keys::constants as k;
         let mut c = model.borrow_mut();
-        let Canvas { player, labels, .. } = &mut *c;
+        let key = native_key(e);
+        let Canvas { player, style, .. } = &mut *c;
         if let Some(t) = player
-            && video::key(t, e, &labels.keys)
+            && let Some(id) = style.video.get(&key)
+            && video::key(t, id)
         {
             area.queue_draw();
             return Propagation::Stop;
         }
-        let action = match e.keyval() {
-            k::d | k::D if !c.details.is_empty() => {
+        let action = match style.keys.get(&key).cloned().unwrap_or_default().as_str() {
+            "viewer.details" if !c.details.is_empty() => {
                 c.expanded = !c.expanded;
                 ""
             }
-            k::Escape if c.expanded => {
+            "viewer.exit" if c.expanded => {
                 c.expanded = false;
                 ""
             }
-            k::Escape => "close",
-            k::Left | k::Right if e.state().contains(gdk::ModifierType::SHIFT_MASK) => "",
-            k::Left => "previous",
-            k::Right => "next",
-            k::o | k::O if c.step != Some(ViewerStep::Original) => "original",
-            k::r | k::R if !c.details.is_empty() => match c.decoder_failed {
+            "viewer.exit" => "close",
+
+            "viewer.previous" => "previous",
+            "viewer.next" => "next",
+            "viewer.original" if c.step != Some(ViewerStep::Original) => "original",
+            "viewer.retry" if !c.details.is_empty() => match c.decoder_failed {
                 Some(ViewerStep::Preview) => "retry_preview",
                 Some(ViewerStep::Sample) => "retry_sample",
                 Some(ViewerStep::Original) => "retry_original",
                 None => "retry",
             },
-            k::b | k::B => "bookmark",
-            k::s | k::S if e.state().contains(gdk::ModifierType::CONTROL_MASK) => "download",
-            k::f | k::F => {
+            "viewer.bookmark" => "bookmark",
+            "viewer.download" => "download",
+            "viewer.fit" => {
                 c.zoom = Zoom::default();
                 ""
             }
-            k::_1 => {
+            "viewer.actual" => {
                 c.zoom.mode = Mode::Manual;
                 c.zoom.scale = 1. / area.scale_factor() as f64;
                 c.zoom.offset = (0., 0.);
                 ""
             }
-            k::w | k::W => {
+            "viewer.width" => {
                 c.zoom.mode = Mode::Width;
                 c.zoom.offset = (0., 0.);
                 ""
             }
-            k::p | k::P => {
+            "viewer.pin" => {
                 c.pin = !c.pin;
                 ""
             }
-            k::F11 => {
+            "window.toggleFullscreen" => {
                 if let Some(top) = weak.upgrade() {
                     if top
                         .window()
@@ -811,7 +848,7 @@ pub fn show(
                 }
                 ""
             }
-            k::Menu | k::F10 => {
+            "viewer.menu" => {
                 context.popup_at_widget(
                     area,
                     gdk::Gravity::Center,
@@ -863,4 +900,104 @@ fn successful_fallback_keeps_the_higher_quality_failure() {
     assert!(retain_error(Preview, Some(Sample)));
     assert!(!retain_error(Original, None));
     assert!(!retain_error(Preview, None));
+}
+
+#[test]
+fn remapped_native_controls_keep_modifiers_and_legacy_wheel() {
+    let mut p = booru_storage::GuiPreferences::default();
+    p.viewer.swap = true;
+    p.personalization.profiles[0]
+        .bindings
+        .insert("video.forward".into(), vec!["Ctrl+j".into()]);
+    let style = NativeStyle::new(&p);
+    assert_eq!(style.video["Ctrl+j"], "video.forward");
+    assert!(!style.video.contains_key("Shift+ArrowRight"));
+    assert_eq!(style.keys["WheelUp"], "viewer.previous");
+    assert_eq!(modified(gdk::ModifierType::CONTROL_MASK, "j"), "Ctrl+j");
+}
+
+type KeyMap = std::collections::BTreeMap<String, String>;
+pub(crate) struct NativeStyle {
+    keys: KeyMap,
+    video: KeyMap,
+    background: (f64, f64, f64),
+}
+impl NativeStyle {
+    pub fn new(p: &booru_storage::GuiPreferences) -> Self {
+        let v = &p.personalization;
+        let profile = &v.profiles[v.active];
+        let mut keys = profile.keys("viewer");
+        keys.extend(
+            profile
+                .keys("global")
+                .into_iter()
+                .filter(|(_, id)| id == "window.toggleFullscreen"),
+        );
+        if p.viewer.swap {
+            for (suffix, nav, zoom) in [("Up", "previous", "zoomIn"), ("Down", "next", "zoomOut")] {
+                keys.insert(format!("Wheel{suffix}"), format!("viewer.{nav}"));
+                keys.insert(format!("Ctrl+Wheel{suffix}"), format!("viewer.{zoom}"));
+            }
+        }
+        let background = v
+            .selected
+            .map(|index| {
+                let hex = &v.themes[index].colors[0];
+                let channel =
+                    |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.;
+                (channel(1), channel(3), channel(5))
+            })
+            .unwrap_or((0.06, 0.06, 0.06));
+        Self {
+            keys,
+            video: profile.keys("video"),
+            background,
+        }
+    }
+    fn hint(&self, id: &str) -> String {
+        self.keys
+            .iter()
+            .filter(|(_, v)| v.as_str() == id)
+            .map(|(k, _)| k.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+}
+fn modified(state: gdk::ModifierType, k: &str) -> String {
+    use gdk::ModifierType as M;
+    let mut key = String::new();
+    for (mask, label) in [
+        (M::CONTROL_MASK, "Ctrl+"),
+        (M::MOD1_MASK, "Alt+"),
+        (M::SHIFT_MASK, "Shift+"),
+        (M::SUPER_MASK, "Meta+"),
+    ] {
+        if state.contains(mask) && !(mask == M::SHIFT_MASK && k == "+") {
+            key.push_str(label)
+        }
+    }
+    key.push_str(k);
+    key
+}
+fn native_key(e: &gdk::EventKey) -> String {
+    use gdk::keys::constants as k;
+    let key = e.keyval();
+    let name = match key {
+        k::Tab | k::ISO_Left_Tab => "Tab".into(),
+        k::Left => "ArrowLeft".into(),
+        k::Right => "ArrowRight".into(),
+        k::Up => "ArrowUp".into(),
+        k::Down => "ArrowDown".into(),
+        k::Return | k::KP_Enter => "Enter".into(),
+        k::BackSpace => "Backspace".into(),
+        k::Page_Up => "PageUp".into(),
+        k::Page_Down => "PageDown".into(),
+        other => other
+            .to_unicode()
+            .filter(|c| !c.is_control())
+            .map(|c| c.to_ascii_lowercase().to_string())
+            .or_else(|| other.name().map(|n| n.to_string()))
+            .unwrap_or_default(),
+    };
+    modified(e.state(), &name)
 }

@@ -101,8 +101,9 @@ impl Session {
     pub(super) fn update_viewer_preferences(
         &mut self,
         old: booru_storage::ViewerPreferences,
-        next: booru_storage::ViewerPreferences,
+        prefs: &booru_storage::GuiPreferences,
     ) {
+        let next = prefs.viewer;
         let Some(owner) = self.native.as_ref() else {
             return;
         };
@@ -117,9 +118,10 @@ impl Session {
             if let Some(events) = &self.events {
                 let _ = events.send(action);
             }
-        } else if old != next {
+        } else {
+            let style = surface::NativeStyle::new(prefs);
             let lease = owner.lease.clone();
-            gtk::glib::idle_add_once(move || surface::preferences(&lease, next));
+            gtk::glib::idle_add_once(move || surface::preferences(&lease, next, style));
         }
     }
 
@@ -290,7 +292,7 @@ pub(in crate::bridge) async fn open(
             }
             Ok((
                 owner,
-                prefs,
+                (prefs, surface::NativeStyle::new(&settings.preferences)),
                 events,
                 plan,
                 preview,
