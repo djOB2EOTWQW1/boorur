@@ -14,7 +14,7 @@ case "${1:-}" in
 
     if command -v pacman >/dev/null; then
       "${as_root[@]}" pacman -Syu --noconfirm --needed curl ca-certificates git base-devel \
-        pkgconf gtk3 webkit2gtk-4.1 librsvg openssl libayatana-appindicator webp-pixbuf-loader xz
+        pkgconf gtk3 webkit2gtk-4.1 librsvg openssl libayatana-appindicator xz
     else
       "${as_root[@]}" apt-get update
       "${as_root[@]}" apt-get install -y --no-install-recommends \
@@ -49,9 +49,8 @@ case "${1:-}" in
     ;;
   check)
     if command -v pacman >/dev/null; then
-      # In a container pacman cannot isolate its loader-cache hook from the network.
-      # Run the hook here after the workflow has disconnected the container.
-      gdk-pixbuf-query-loaders --update-cache
+      # GDK Pixbuf uses Glycin on CachyOS. Check that its nested sandbox can start.
+      bwrap --unshare-user --unshare-net --ro-bind / / --proc /proc --dev /dev true
     fi
 
     cargo fmt --all --check
