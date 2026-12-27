@@ -17,6 +17,7 @@ export const ui = {
   cancel: 'Cancel',
   capture: 'Press a key or use the mouse here',
   conflict: 'Conflict',
+  keepExit: 'Keep a shortcut for Exit viewer or Image menu to return to Settings.',
   invalid: 'Unsupported shortcut or invalid profile.',
   custom: 'Custom',
   replace: 'Replace custom wheel bindings?',

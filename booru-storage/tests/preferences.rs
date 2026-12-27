@@ -645,3 +645,41 @@ fn personalization_roundtrip_and_rejection_are_atomic() {
     assert!(store.apply(1, |v| v.personalization.version = 2).is_err());
     assert_eq!(store.snapshot().preferences, saved);
 }
+
+#[test]
+fn personalization_preserves_a_route_back_to_settings() {
+    let (_dir, paths) = sandbox();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let enabled = store
+        .apply(0, |p| {
+            p.personalization.profiles[0]
+                .bindings
+                .insert("viewer.exit".into(), vec![]);
+        })
+        .unwrap();
+    assert!(
+        store
+            .apply(1, |p| {
+                p.personalization.profiles[0]
+                    .bindings
+                    .insert("viewer.menu".into(), vec![]);
+            })
+            .is_err()
+    );
+    for (group, items) in [
+        ("toolbar", vec!["search"]),
+        ("image", vec!["download"]),
+        ("post", vec!["save", "save"]),
+    ] {
+        assert!(
+            store
+                .apply(1, |p| {
+                    p.personalization
+                        .layout
+                        .insert(group.into(), items.into_iter().map(String::from).collect());
+                })
+                .is_err()
+        );
+    }
+    assert_eq!(store.snapshot(), enabled);
+}

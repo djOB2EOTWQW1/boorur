@@ -139,6 +139,13 @@ impl Profile {
         if !valid_name(&self.name) || self.bindings.keys().any(|k| !ACTIONS.contains_key(k)) {
             return false;
         }
+        // The embedded viewer covers the toolbar, including Settings.
+        if ["viewer.exit", "viewer.menu"]
+            .iter()
+            .all(|id| self.bindings.get(*id).is_some_and(Vec::is_empty))
+        {
+            return false;
+        }
         let mut seen: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, (context, defaults)) in ACTIONS.iter() {
             let keys = self.bindings.get(id).unwrap_or(defaults);

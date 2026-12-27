@@ -38,3 +38,7 @@ it('protects input, disallows system shortcuts and unmatched gestures', async ()
   expect(supported('viewer.previous', 'WheelUp')).toBe(true);
   expect(supported('viewer.original', 'Shift++')).toBe(false);
 });
+it('preserves a way out of the embedded viewer', () => {
+  expect(conflict({ 'viewer.exit': [] })).toBeUndefined();
+  expect(conflict({ 'viewer.exit': [], 'viewer.menu': [] })).toBeDefined();
+});

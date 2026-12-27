@@ -1,3 +1,4 @@
+import { ui } from '../../text/personalization';
 import { actions, type Action } from '../../actions/registry';
 import type { Preferences, Profile, Personalization } from '../../bridge/types';
 type Map = Profile['bindings'];
@@ -44,6 +45,7 @@ export function current(p: Preferences): Personalization {
   return copy;
 }
 export function conflict(input: Map) {
+  if (input['viewer.exit']?.length === 0 && input['viewer.menu']?.length === 0) return ui.keepExit;
   const seen = new globalThis.Map<string, Action[]>();
   for (const a of actions) {
     for (const key of input[a.id] ?? a.bindings) {
