@@ -28,7 +28,7 @@ fn first_open_creates_only_the_metadata_database() {
     assert!(!paths.config_dir().exists());
     assert!(!paths.cache_dir().exists());
     let conn = Connection::open(paths.metadata_file()).unwrap();
-    assert_eq!(version(&conn), 5);
+    assert_eq!(version(&conn), 6);
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
         .unwrap();
@@ -55,7 +55,7 @@ fn first_open_creates_only_the_metadata_database() {
 
 #[test]
 fn rejects_future_and_unversioned_databases_with_their_data_intact() {
-    for existing_version in [0, 6] {
+    for existing_version in [0, 7] {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(&root);
         fs::create_dir(paths.data_dir()).unwrap();
@@ -71,7 +71,7 @@ fn rejects_future_and_unversioned_databases_with_their_data_intact() {
         let error = MetadataStore::open(&paths).unwrap_err();
         match existing_version {
             0 => assert!(matches!(error, StorageError::UnversionedSchema)),
-            _ => assert!(matches!(error, StorageError::UnsupportedVersion(6))),
+            _ => assert!(matches!(error, StorageError::UnsupportedVersion(7))),
         }
         let conn = Connection::open(paths.metadata_file()).unwrap();
         assert_eq!(version(&conn), existing_version);
@@ -104,7 +104,7 @@ fn failed_migration_commit_rolls_back_schema_and_version_and_can_retry() {
         .unwrap();
     assert_eq!(count, 0);
     drop(MetadataStore::open(&paths).unwrap());
-    assert_eq!(version(&reader), 5);
+    assert_eq!(version(&reader), 6);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn existing_v1_posts_keep_site_number_order_and_unknown_fields() {
         INSERT INTO post_tags VALUES ('a',x'FFFFFFFFFFFFFFFF',2,'z'),('a',x'FFFFFFFFFFFFFFFF',1,'a'),('a',x'FFFFFFFFFFFFFFFF',0,'z');").unwrap();
     for _ in 0..2 {
         let mut store = MetadataStore::open(&paths).unwrap();
-        assert_eq!(version(&db), 5);
+        assert_eq!(version(&db), 6);
         let id = |site| PostId {
             site: SiteId::new(site).unwrap(),
             number: u64::MAX,
@@ -168,7 +168,7 @@ fn existing_v2_metadata_survives_bookmark_migration() {
         number: u64::MAX,
     };
     let post = store.get_post(&id).unwrap().unwrap();
-    assert_eq!(version(&db), 5);
+    assert_eq!(version(&db), 6);
     assert_eq!(post.download_url(), Ok("original"));
     assert_eq!(post.media.width, Some(42));
     assert_eq!(post.media.height, Some(17));
@@ -204,5 +204,47 @@ fn upgrade_preserves_a_private_v3_copy() {
     MetadataStore::open(&p).unwrap();
     let old = Connection::open(p.data_dir().join("metadata-v3.sqlite3")).unwrap();
     assert_eq!(version(&old), 3);
-    assert_eq!(version(&Connection::open(p.metadata_file()).unwrap()), 5);
+    assert_eq!(version(&Connection::open(p.metadata_file()).unwrap()), 6);
+}
+
+#[test]
+fn existing_folder_rules_enable_automatic_saving_once() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    fs::create_dir_all(paths.data_dir()).unwrap();
+    let db = Connection::open(paths.metadata_file()).unwrap();
+    db.execute_batch(concat!(
+        include_str!("../migrations/001_initial.sql"),
+        include_str!("../migrations/002_post_metadata.sql"),
+        include_str!("../migrations/003_bookmarks.sql"),
+        include_str!("../migrations/004_bookmark_order.sql"),
+        include_str!("../migrations/005_bookmark_auto_add.sql"),
+        "PRAGMA user_version=5;"
+    ))
+    .unwrap();
+    let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    db.execute(
+        "INSERT INTO bookmark_folders(id,name,position) VALUES (?1,'Existing',0)",
+        [id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO bookmark_rules(folder,site,tag) VALUES (?1,'','existing_tag')",
+        [id],
+    )
+    .unwrap();
+    drop(db);
+
+    let store = MetadataStore::open(&paths).unwrap();
+    let folder = booru_core::BookmarkFolderId::parse(id).unwrap();
+    assert_eq!(store.bookmark_auto_add_folders().unwrap(), [folder]);
+    assert_eq!(
+        store.bookmark_rules().unwrap()[0].tag.as_str(),
+        "existing_tag"
+    );
+    store.set_bookmark_auto_add(folder, false).unwrap();
+    drop(store);
+
+    let store = MetadataStore::open(&paths).unwrap();
+    assert!(store.bookmark_auto_add_folders().unwrap().is_empty());
 }

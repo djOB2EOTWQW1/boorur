@@ -745,9 +745,9 @@ fn create_folder(
         require_folder(tx, parent)?;
     }
     let id: String = tx.query_row(
-        "INSERT INTO bookmark_folders(id,parent,name,position)
+        "INSERT INTO bookmark_folders(id,parent,name,position,auto_add)
              VALUES(lower(hex(randomblob(16))),?1,?2,
-                (SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?1))
+                (SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?1),1)
              RETURNING id",
         (parent, name),
         |row| row.get(0),

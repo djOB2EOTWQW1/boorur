@@ -223,8 +223,8 @@ impl MetadataStore {
         let order = folder_order(&folders)?;
         for folder in order {
             let is_new = tx.execute(
-                "INSERT INTO bookmark_folders(id,parent,name,position)
-                 VALUES(?1,?2,?3,(SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?2))
+                "INSERT INTO bookmark_folders(id,parent,name,position,auto_add)
+                 VALUES(?1,?2,?3,(SELECT COALESCE(MAX(position)+1,0) FROM bookmark_folders WHERE parent IS ?2),1)
                  ON CONFLICT(id) DO NOTHING", params![folder.id, folder.parent, folder.name],
             )? == 1;
             let mut members = HashSet::new();

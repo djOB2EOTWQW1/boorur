@@ -40,8 +40,8 @@ fn nested_membership_survives_restart_and_folder_deletion() {
     let child = store
         .create_bookmark_folder(Some(parent), "日本語")
         .unwrap();
-    assert!(store.bookmark_auto_add_folders().unwrap().is_empty());
-    store.set_bookmark_auto_add(child, true).unwrap();
+    assert!(store.bookmark_auto_add_folders().unwrap().contains(&child));
+    store.set_bookmark_auto_add(parent, false).unwrap();
     let post = post("a", Rating::Safe);
     assert!(store.move_bookmark_folder(parent, Some(child), 0).is_err());
     assert!(
