@@ -1,3 +1,4 @@
+import { logText } from '../text/maintenance';
 import { ui } from '../text/personalization';
 import { t } from '../text/catalog';
 import type { HistoryPolicy, Preferences } from '../bridge/types';
@@ -104,6 +105,7 @@ const searchLabels: Record<Section, readonly string[]> = {
   bookmarks: [t('bmAuto'), t('bmAutoHint')],
   keybindings: [t('keybindings'), ui.mouse],
   privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
+  logs: Object.values(logText),
 };
 
 export function findSettings(query: string) {

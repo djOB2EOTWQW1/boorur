@@ -73,3 +73,54 @@ mod tests {
         assert!(!format!("{entry:?}").contains("marker"));
     }
 }
+
+pub enum Activity {
+    Startup,
+    Search,
+    Skipped,
+    Viewport,
+    Maintenance,
+    Failure,
+}
+pub fn note(activity: Activity) {
+    let (level, source, reason) = match activity {
+        Activity::Startup => ("INFO", "application", "ready"),
+        Activity::Search => ("DEBUG", "provider", "page_loaded"),
+        Activity::Skipped => ("WARN", "provider", "skipped_records"),
+        Activity::Viewport => ("TRACE", "media", "viewport_changed"),
+        Activity::Maintenance => ("INFO", "storage", "maintenance"),
+        Activity::Failure => ("ERROR", "storage", "operation_failed"),
+    };
+    LOG.lock().unwrap().push(Entry {
+        time_ms: now(),
+        level,
+        source,
+        reason,
+        operation: source.into(),
+        status: None,
+        retry_seconds: None,
+    });
+}
+pub fn clear() {
+    *LOG.lock().unwrap() = Journal::default();
+}
+pub fn entries() -> Vec<Entry> {
+    LOG.lock()
+        .unwrap()
+        .entries
+        .iter()
+        .map(|(entry, _)| entry.clone())
+        .collect()
+}
+pub fn report(cache: Option<u64>) -> String {
+    let (provider, media) = booru_api::request_counts();
+    let data = serde_json::json!({
+    "boorur":env!("CARGO_PKG_VERSION"),"tauri":tauri::VERSION,
+    "os":std::env::consts::OS,"architecture":std::env::consts::ARCH,
+    "available_threads":std::thread::available_parallelism().ok().map(|n|n.get()),
+    "ram_pss_bytes":crate::memory::pss(),"cache_file_bytes":cache,
+    "provider_requests":provider,"media_requests":media,
+    "events":entries()
+    });
+    serde_json::to_string_pretty(&data).unwrap()
+}

@@ -395,6 +395,7 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
       | 'edit_preferences'
       | 'pick_preference_folder'
       | 'clear_history'
+      | 'service'
       | 'switch_site'
       | 'save_gelbooru',
   >(command: Command<K>) {
@@ -435,6 +436,8 @@ export async function connectSettings(onEvent: (event: WindowEvent) => void) {
     editPreferences: async (revision: string, edit: PreferenceEdit) =>
       (await call({ op: 'edit_preferences', revision, edit })).preferences,
     pickPreferenceFolder: async () => (await call({ op: 'pick_preference_folder' })).choice,
+    service: ((action: import('./service').ServiceAction) =>
+      call({ op: 'service', action })) as import('./service').Service,
     clearHistory: () => call({ op: 'clear_history' }),
     switchSite: (site: Site) => call({ op: 'switch_site', site }),
     saveGelbooru: (user_id: string, api_key: string) =>

@@ -52,6 +52,7 @@ impl GelbooruTransport for GelbooruSession {
         url.query_pairs_mut()
             .append_pair("user_id", &self.user_id)
             .append_pair("api_key", &self.api_key);
+        crate::count_request(false);
         self.client
             .get(url)
             .send()

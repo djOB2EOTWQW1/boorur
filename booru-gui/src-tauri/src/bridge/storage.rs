@@ -17,6 +17,14 @@ use tauri_plugin_dialog::DialogExt;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::bridge) enum Action {
     Inventory {},
+    Logs {},
+    ClearLogs {},
+    Diagnostics {},
+    ExportReport {
+        token: String,
+    },
+    ExportSettings {},
+    Version {},
     OpenFolder {
         class: Class,
     },
@@ -143,9 +151,13 @@ async fn restart(
         drop(guard.take());
         defaults
     };
+    crate::diagnostics::note(crate::diagnostics::Activity::Maintenance);
     let ok = tokio::task::spawn_blocking(move || exclusive(defaults, action, destination, source))
         .await
         .is_ok_and(|r| r.is_ok());
+    if !ok {
+        crate::diagnostics::note(crate::diagnostics::Activity::Failure);
+    }
     let app = window.app_handle().clone();
     window.dialog().message(if ok{"Operation complete. Restarting boorur."}else{"Operation failed. Close other clients and check the destination. Restarting with the existing profile."}).show(move |_|app.request_restart());
     Ok(Reply::Done)
@@ -156,6 +168,39 @@ pub(in crate::bridge) async fn run(
     client: &str,
     action: Action,
 ) -> Result<Reply> {
+    use super::super::diagnostics;
+    state.with_settings(client, |_| Ok(()))?;
+    match action {
+        Action::Logs {} | Action::ClearLogs {} => {
+            return Ok(diagnostics::logs(matches!(action, Action::ClearLogs {})));
+        }
+        Action::Version {} => {
+            return Ok(Reply::Service(json!({"version":env!("CARGO_PKG_VERSION")})));
+        }
+        Action::ExportReport { token } => {
+            let text = state.with_settings(client, |s| {
+                s.report
+                    .as_ref()
+                    .filter(|(owner, key, _)| owner == client && key == &token)
+                    .map(|(_, _, text)| text.clone())
+                    .ok_or(Error::Stale)
+            })?;
+            return diagnostics::save(
+                &window,
+                state,
+                client,
+                text.to_string(),
+                "boorur-diagnostics.json",
+            )
+            .await;
+        }
+        Action::ExportSettings {} => {
+            let snapshot = state.with_settings(client, |s| Ok(s.preferences.snapshot()))?;
+            let text = portable(&snapshot)?;
+            return diagnostics::save(&window, state, client, text, "boorur-settings.json").await;
+        }
+        _ => {}
+    }
     let (paths, cache, snapshot, images) = state.with_settings(client, |s| {
         let snapshot = s.preferences.snapshot();
         let images = s
@@ -168,6 +213,7 @@ pub(in crate::bridge) async fn run(
         action,
         Action::Backup {} | Action::Restore {} | Action::Move { .. }
     ) {
+        drop((paths, cache));
         return restart(window, state, client, action).await;
     }
     let app = window.app_handle().clone();
@@ -176,6 +222,12 @@ pub(in crate::bridge) async fn run(
  let state=app.state::<Bridge>();
  state.with_settings(&client,|_|Ok(()))?;
  match action{
+ Action::Diagnostics{}=>{
+ let size=std::fs::metadata(paths.cache_file()).ok().map(|m|m.len());
+ let text=crate::diagnostics::report(size);
+ let token=getrandom::u64().map_err(|_|Error::Unavailable)?.to_string();
+ state.with_settings(&client,|s|{s.report=Some((client.clone(),token.clone(),text.as_str().into()));Ok(())})?;
+ Ok(Reply::Service(json!({"text":text,"token":token})))}
  Action::Github{}=>open::page("https://github.com/djOB2EOTWQW1/boorur"),
  Action::Issue{}=>open::page("https://github.com/djOB2EOTWQW1/boorur/issues/new"),
  Action::Inventory{}=>{
@@ -207,4 +259,27 @@ pub(in crate::bridge) async fn run(
  })
  }
  }).await.map_err(|_|Error::Unavailable)?
+}
+
+fn portable(snapshot: &booru_storage::PreferenceSnapshot) -> Result<String> {
+    let p = &snapshot.preferences;
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&snapshot.export().map_err(|_| Error::Unavailable)?)
+            .map_err(|_| Error::Unavailable)?;
+    data["version"] = json!(2);
+    data["personalization"] = json!(p.personalization);
+    data["interface_scale"] = json!(p.interface_scale);
+    data["color_transitions"] = json!(p.color_transitions);
+    data["cache"] = json!(p.cache);
+    data["viewer"] = json!(p.viewer);
+    data["playback"] = json!(p.playback);
+    data["bookmark_original"] = json!(p.bookmark_original);
+    data["unload_minutes"] = json!(p.unload_minutes);
+    data["unload_memory_bytes"] = json!(p.unload_memory_bytes);
+    data["reset_search"] = json!(p.reset_search);
+    data["reset_restart"] = json!(p.reset_restart);
+    data["reset_site"] = json!(p.reset_site);
+    data["download_folders"] = json!(p.downloads.folders());
+    data["download_filename"] = json!(p.downloads.filename());
+    serde_json::to_string_pretty(&data).map_err(|_| Error::Unavailable)
 }

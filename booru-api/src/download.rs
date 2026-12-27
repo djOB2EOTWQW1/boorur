@@ -80,6 +80,7 @@ impl OriginalSource for HttpOriginalSource {
             .and_then(|name| name.rsplit_once('.'))
             .filter(|(stem, _)| !stem.is_empty())
             .map(|(_, ext)| ext.to_owned());
+        crate::count_request(true);
         let response = crate::media::get(&self.client, url)
             .send()
             .await

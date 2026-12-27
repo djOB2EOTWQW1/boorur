@@ -2036,7 +2036,13 @@ fn safe_details() {
 #[tokio::test]
 async fn maintenance_roles_and_arguments() {
     let c = Client::new();
-    for op in ["inventory", "backup", "clear_cache"] {
+    for op in [
+        "inventory",
+        "backup",
+        "clear_cache",
+        "diagnostics",
+        "export_settings",
+    ] {
         let input = json!({"op":"service","action":{"kind":op}});
         assert!(matches!(c.call(input).await, Err(Error::AccessDenied)));
         assert!(
@@ -2046,4 +2052,19 @@ async fn maintenance_roles_and_arguments() {
             .is_err()
         );
     }
+}
+#[test]
+fn report_excludes_nested_errors_and_is_frozen() {
+    let _ = Error::from(booru_core::ProviderError::RequestFailed(
+        "private-marker".into(),
+    ));
+    let report = crate::diagnostics::report(None);
+    assert!(!report.contains("private-marker"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.json");
+    let _ = Error::from(booru_core::ProviderError::Transport(
+        booru_core::TransportKind::Timeout,
+    ));
+    write_exchange(&path, &report, "json").unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), report);
 }

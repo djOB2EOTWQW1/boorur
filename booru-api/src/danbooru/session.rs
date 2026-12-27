@@ -44,6 +44,7 @@ impl DanbooruSession {
 #[async_trait]
 impl DanbooruTransport for DanbooruSession {
     async fn get_response(&self, url: Url) -> Result<Response, ProviderError> {
+        crate::count_request(false);
         self.request(url)
             .send()
             .await

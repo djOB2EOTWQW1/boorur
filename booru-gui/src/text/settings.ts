@@ -1,3 +1,4 @@
+import { logText } from './maintenance';
 import { t } from './catalog';
 import type { HistoryPolicy, Startup, Theme } from '../bridge/types';
 
@@ -11,6 +12,7 @@ export const sectionText = {
   viewer: t('viewerTitle'),
   keybindings: t('keybindings'),
   privacy: t('settings.section.privacy'),
+  logs: logText.logs,
 } as const;
 
 export const settingsText = {

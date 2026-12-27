@@ -1,4 +1,5 @@
 mod clipboard;
+mod diagnostics;
 mod dto;
 #[cfg(any(test, feature = "bridge-offline"))]
 mod offline;

@@ -39,6 +39,7 @@ pub trait YandereTransport: Send + Sync {
 #[async_trait]
 impl YandereTransport for Client {
     async fn get_response(&self, url: Url) -> Result<Response, ProviderError> {
+        crate::count_request(false);
         self.get(url)
             .send()
             .await

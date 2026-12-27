@@ -37,3 +37,6 @@ it('locates automatic original downloads in Bookmarks', () => {
 it('locates viewer quality and wheel controls', () => {
   expect(findSettings('on demand wheel')).toEqual(['viewer']);
 });
+it('locates the diagnostics tab and its metrics', () => {
+  expect(findSettings('diagnostics RAM')).toEqual(['logs']);
+});

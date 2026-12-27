@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Logs from './logs/Logs.svelte';
   import Layout from './Layout.svelte';
   import Themes from './themes/Themes.svelte';
   import { base as baseSkin } from './themes/theme';
@@ -299,7 +300,9 @@
                     height="13"
                     rx="2"
                   /><path d="M8 21h8m-4-4v4M3 9h18" />
-                {:else if item === 'blacklist'}<path
+                {:else if item === 'logs'}<path
+                    d="M4 3h16v18H4zM7 8h10M7 12h10M7 16h6"
+                  />{:else if item === 'blacklist'}<path
                     d="M3 3l18 18M9 5Q17 4 22 12l-3 4M5 7l-3 5q6 9 14 6"
                   />
                 {:else if item === 'keybindings'}<path
@@ -327,7 +330,7 @@
       {#if shown}
         <h1>{sectionText[shown]}</h1>
         <fieldset class="page" disabled={busy}>
-          {#if shown === 'general'}
+          {#if shown === 'logs'}<Logs service={api.service} />{:else if shown === 'general'}
             <div class="row"><span>{text.language}</span><span>{text.english}</span></div>
             <label class="row">
               <span>{text.defaultSite}</span>

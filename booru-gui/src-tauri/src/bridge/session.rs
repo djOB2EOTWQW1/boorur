@@ -140,6 +140,7 @@ fn supported(site: &str) -> &'static [Rating] {
 #[path = "storage.rs"]
 pub(super) mod storage;
 pub struct Session {
+    report: Option<(String, String, std::sync::Arc<str>)>,
     cache: booru_storage::DiskThumbnailCache,
     library_revision: u64,
     bookmark_commit: Option<Arc<Mutex<bool>>>,
@@ -192,6 +193,7 @@ impl Session {
             .map_err(|_| Error::Unavailable)?
             .ratings;
         let mut session = Self {
+            report: None,
             cache,
             library_revision: 0,
             bookmark_commit: None,
@@ -232,6 +234,7 @@ impl Session {
         };
         session.layout.order.push("0".into());
         session.open_history_on_start(paths);
+        crate::diagnostics::note(crate::diagnostics::Activity::Startup);
         Ok(session)
     }
 
@@ -692,6 +695,12 @@ impl Session {
             FilteredSearchError::Provider(e) => Error::from(e),
             _ => Error::Stale,
         })?;
+        use crate::diagnostics::{Activity, note};
+        note(if page.skipped.is_empty() {
+            Activity::Search
+        } else {
+            Activity::Skipped
+        });
         self.tab.next = page.has_next.then_some(revision);
         self.windows.send_settings(Event::RuleCounts);
         Ok(Reply::Page {
@@ -711,6 +720,7 @@ impl Session {
         focus: Option<String>,
         retain_hidden: bool,
     ) -> Result<()> {
+        crate::diagnostics::note(crate::diagnostics::Activity::Viewport);
         if focus.as_ref().is_some_and(|s| !selections.contains(s)) {
             return Err(Error::UnknownSelection);
         }

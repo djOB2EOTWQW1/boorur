@@ -319,6 +319,10 @@ export type BookmarkEdit =
   | { kind: 'move'; key: string; from: string; to: string | null }
   | { kind: 'order'; key: string; view: string; target: string };
 type Operations = {
+  service: [
+    { action: import('./service').ServiceAction },
+    import('./service').ServiceReply<import('./service').ServiceAction['kind']>,
+  ];
   bookmark_prepare: [{ selection: string }, BookmarkDraft];
   bookmark_save: [
     { selection: string; revision: string; folders: string[]; drafts: string[] },

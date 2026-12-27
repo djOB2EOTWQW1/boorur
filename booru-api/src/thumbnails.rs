@@ -34,6 +34,7 @@ impl ThumbnailSource for HttpThumbnailSource {
         {
             return Err(ThumbnailError::InvalidUrl);
         }
+        crate::count_request(true);
         let mut response = crate::media::get(&self.client, url)
             .send()
             .await
