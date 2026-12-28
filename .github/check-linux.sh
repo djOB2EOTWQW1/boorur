@@ -51,6 +51,9 @@ case "${1:-}" in
     if command -v pacman >/dev/null; then
       # GDK Pixbuf uses Glycin on CachyOS. Check that its nested sandbox can start.
       bwrap --unshare-user --unshare-net --ro-bind / / --proc /proc --dev /dev true
+      # Pacman's hook cannot create its own network namespace in Docker.
+      # The container is offline at this point, so rebuild the MIME cache here.
+      update-mime-database /usr/share/mime
     fi
 
     cargo fmt --all --check
