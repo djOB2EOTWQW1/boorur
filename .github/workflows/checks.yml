@@ -79,3 +79,48 @@ jobs:
       - name: Remove build container
         if: ${{ always() && matrix.image != '' }}
         run: docker rm --force boorur-checks
+
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+
+      - name: Prepare dependencies
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
+          cargo fetch --locked
+          npm --prefix booru-gui ci
+
+      - name: Check Rust workspace
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --offline --locked -- -D warnings
+          cargo test --workspace --offline --locked
+          cargo clippy --workspace --all-targets --offline --locked --features booru-cli/offline -- -D warnings
+          cargo test --workspace --offline --locked --features booru-cli/offline
+
+      - name: Check frontend and build GUI
+        working-directory: booru-gui
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run format:check
+          npm run check
+          npm test
+          npm run tauri build -- --no-bundle -- --offline --locked

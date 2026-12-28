@@ -7,6 +7,14 @@ use tauri::http::{Method, Request, Response, header};
 
 // Selection identifiers are numeric triples, so this key cannot collide.
 const SAMPLE: &str = "sample";
+#[cfg(target_os = "windows")]
+const PREVIEW_BASE: &str = "http://booru-preview.localhost";
+#[cfg(not(target_os = "windows"))]
+const PREVIEW_BASE: &str = "booru-preview://localhost";
+
+fn preview_uri(key: &str) -> String {
+    format!("{PREVIEW_BASE}/{key}")
+}
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_VISIBLE: usize = 128;
 
@@ -48,7 +56,7 @@ impl Registry {
                 let bytes = data?;
                 self.register(&format!("book:{key}"), &bytes.into())
                     .ok()
-                    .map(|k| format!("booru-preview://localhost/{k}"))
+                    .map(|key| preview_uri(&key))
             })
             .collect()
     }
@@ -107,7 +115,7 @@ impl Registry {
         }
         self.register(SAMPLE, &bytes)
             .ok()
-            .map(|key| format!("booru-preview://localhost/{key}"))
+            .map(|key| preview_uri(&key))
     }
 
     fn register(&mut self, selection: &str, bytes: &Arc<[u8]>) -> Result<String> {
@@ -209,7 +217,7 @@ impl Registry {
                 }
                 ThumbnailState::Ready(bytes) => match self.register(&selection, &bytes) {
                     Ok(key) => CardState::Ready {
-                        uri: format!("booru-preview://localhost/{key}"),
+                        uri: preview_uri(&key),
                     },
                     Err(error) => CardState::Failed { error },
                 },

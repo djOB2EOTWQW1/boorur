@@ -1,0 +1,27 @@
+{
+  "mainBinaryName": "boorur",
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "category": "Graphics and Design",
+    "shortDescription": "Browse booru sites and download posts",
+    "homepage": "https://github.com/djOB2EOTWQW1/boorur",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../../LICENSE",
+    "resources": {
+      "../public/licenses/GoogleSansFlex-OFL.txt": "licenses/GoogleSansFlex-OFL.txt",
+      "../public/licenses/GoogleSansFlex-TRADEMARKS.txt": "licenses/GoogleSansFlex-TRADEMARKS.txt"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}
