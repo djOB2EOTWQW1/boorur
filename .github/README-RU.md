@@ -9,6 +9,9 @@
 
 ## Скриншоты
 
+<img width="2560" height="1396" alt="image" src="https://github.com/user-attachments/assets/1a12a16b-16bb-4878-9b56-c8ca0db300fb" />
+
+
 ## Возможности
 
 - Поиск по тегам с подсказками
