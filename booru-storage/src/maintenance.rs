@@ -384,6 +384,30 @@ impl Stage {
         self.directory.path().join("contents")
     }
 
+    #[cfg(windows)]
+    pub fn publish(self, destination: &Path) -> io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+
+        let wide_path = |path: &Path| {
+            let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+            if wide.contains(&0) {
+                return Err(io::Error::from(io::ErrorKind::InvalidInput));
+            }
+            wide.push(0);
+            Ok(wide)
+        };
+        let source = wide_path(&self.contents())?;
+        let destination = wide_path(destination)?;
+        // Both absolute paths are NUL-terminated. MoveFileW rejects an existing destination.
+        // SAFETY: the two buffers remain valid for the duration of the call.
+        if unsafe { MoveFileW(source.as_ptr(), destination.as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
     pub fn publish(self, destination: &Path) -> io::Result<()> {
         // Reserve the name before moving the validated tree into place.
         let mut builder = fs::DirBuilder::new();
