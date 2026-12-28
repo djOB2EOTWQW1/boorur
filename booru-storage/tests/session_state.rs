@@ -231,7 +231,11 @@ async fn profile_after_exit() {
         );
         state.unload(&mut a, id).unwrap();
         state.save(&a, &[id], RestoreSession).unwrap();
-        assert_ne!(contains_marker(dir.as_ref()), private);
+        // On Windows an ordinary unloaded feed can still hold an exclusive
+        // temporary file. The parent checks the ordinary profile after exit.
+        if private || !cfg!(windows) {
+            assert_ne!(contains_marker(dir.as_ref()), private);
+        }
         if std::env::var_os("ABRUPT_EXIT").is_some() {
             std::process::exit(73)
         }

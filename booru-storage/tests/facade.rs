@@ -380,6 +380,6 @@ async fn maintenance_waits_until_queued_download_and_its_retry_handle_are_closed
     drop(maintenance);
     assert_eq!(
         open_profile(&defaults).unwrap().downloads_dir(),
-        destination
+        destination.canonicalize().unwrap()
     );
 }

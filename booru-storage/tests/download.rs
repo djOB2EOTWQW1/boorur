@@ -671,7 +671,10 @@ async fn planned_download_publishes_actual_sample_and_retries_only_metadata() {
     );
     served.await.unwrap();
     let saved = failed.saved_file.unwrap();
-    assert_eq!(saved.path, folder.join("7 (1).webp"));
+    assert_eq!(
+        saved.path,
+        folder.join("7 (1).webp").canonicalize().unwrap()
+    );
     assert_eq!(fs::read(&saved.path).unwrap(), b"sample");
     assert_eq!(fs::read(folder.join("7.webp")).unwrap(), b"keep");
     conn.execute_batch("DROP TRIGGER reject_tag").unwrap();
@@ -766,7 +769,7 @@ async fn planned_sample_without_a_link_saves_original_and_sample_403_stops() {
     served.await.unwrap();
     let file = done.saved_file.unwrap();
     assert_eq!(done.quality, DownloadQuality::Original);
-    assert_eq!(file.path, root.path().join("7.png"));
+    assert_eq!(file.path, root.path().join("7.png").canonicalize().unwrap());
     assert_eq!(fs::read(file.path).unwrap(), b"original");
 
     let (sample, served) = fixed(
