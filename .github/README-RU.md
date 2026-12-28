@@ -22,7 +22,15 @@
 
 ## Установка
 
-Здесь будут ссылки на готовые сборки и инструкции по установке.
+[Скачать Boorur](https://github.com/djOB2EOTWQW1/boorur/releases)
+
+- **Windows x64** — запустите `boorur_0.1.9_x64-setup.exe`. Для отдельного EXE нужен WebView2.
+- **Ubuntu 24.04 / Debian 13** — `sudo apt install ./boorur_0.1.9_amd64.deb`
+- **CachyOS** — `sudo pacman -U ./boorur-0.1.9-1-x86_64.pkg.tar.zst`
+- **AppImage** — `chmod +x boorur_0.1.9_amd64.AppImage`, затем `./boorur_0.1.9_amd64.AppImage`.
+- **Linux `.tar.gz`** — распакуйте архив и запустите `./boorur`. Зависимости указаны в README внутри архива.
+
+Нашли ошибку? [Создайте issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) и укажите версию Boorur, систему и шаги, на которых возникла ошибка.
 
 ## Сборка из исходников
 

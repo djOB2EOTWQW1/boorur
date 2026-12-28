@@ -21,7 +21,15 @@
 
 ## Install
 
-Builds and installation instructions will be available here.
+[Download Boorur](https://github.com/djOB2EOTWQW1/boorur/releases)
+
+- **Windows x64** — run `boorur_0.1.9_x64-setup.exe`. The standalone EXE requires WebView2.
+- **Ubuntu 24.04 / Debian 13** — `sudo apt install ./boorur_0.1.9_amd64.deb`
+- **CachyOS** — `sudo pacman -U ./boorur-0.1.9-1-x86_64.pkg.tar.zst`
+- **AppImage** — `chmod +x boorur_0.1.9_amd64.AppImage`, then `./boorur_0.1.9_amd64.AppImage`.
+- **Linux `.tar.gz`** — extract the archive and run `./boorur`. See the README inside for dependencies.
+
+Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your Boorur version, OS, and what you did.
 
 ## Build from source
 
