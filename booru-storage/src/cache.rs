@@ -339,7 +339,8 @@ mod tests {
         drop(store);
 
         let mut store = CacheStore::open(&paths, policy).unwrap();
-        store.now = || UNIX_EPOCH + Duration::from_secs(604800) - Duration::from_nanos(1);
+        // Windows SystemTime has 100 ns precision.
+        store.now = || UNIX_EPOCH + Duration::from_secs(604800) - Duration::from_nanos(100);
         assert_eq!(store.get(key).unwrap().as_deref(), Some(b"x".as_slice()));
         store.now = || UNIX_EPOCH + Duration::from_secs(604800);
         assert_eq!(store.get(key).unwrap(), None);
