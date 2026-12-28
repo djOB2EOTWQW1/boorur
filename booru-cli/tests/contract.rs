@@ -1,4 +1,5 @@
-#![cfg(feature = "offline")]
+// These subprocesses isolate their profiles using Linux's XDG directories.
+#![cfg(all(feature = "offline", target_os = "linux"))]
 
 use std::{
     fs,

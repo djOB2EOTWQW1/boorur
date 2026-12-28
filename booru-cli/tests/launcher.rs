@@ -27,6 +27,7 @@ fn help_version_and_invalid_startup() {
     assert!(!invalid.stderr.is_empty());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn online_browsing_and_queue_commands_use_only_config_and_cache_before_downloading() {
     use serde_json::{Value, json};
