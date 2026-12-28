@@ -101,7 +101,8 @@ async fn run(paths: &AppPaths, replay: &Replay, commands: &[Value]) -> Transcrip
     }
     drop(tx);
     let mut output = Vec::new();
-    timeout(Duration::from_secs(8), session.run(rx, &mut output))
+    // Some transcripts include two real Retry-After delays on shared CI runners.
+    timeout(Duration::from_secs(15), session.run(rx, &mut output))
         .await
         .unwrap()
         .unwrap();
@@ -260,10 +261,10 @@ impl Media {
                             return;
                         }
                         ("/busy", 1) => {
-                            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 2\r\nContent-Length: 0\r\n\r\n"
+                            "HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nRetry-After: 2\r\nContent-Length: 0\r\n\r\n"
                         }
                         ("/busy", 2) => {
-                            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
+                            "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
                         }
                         ("/slow" | "/busy" | "/original.JPG", _) => {
                             "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\noriginal"
