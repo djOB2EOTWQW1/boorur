@@ -434,3 +434,18 @@ pub fn start(previews: Previews) -> Result<Session> {
     session.offline_root = root;
     Ok(session)
 }
+
+#[cfg(windows)]
+pub(super) fn cleanup(root: tempfile::TempDir) {
+    // Background jobs can still hold SQLite handles when the session is dropped.
+    let path = root.keep();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..100 {
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    });
+}

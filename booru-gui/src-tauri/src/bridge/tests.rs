@@ -53,6 +53,13 @@ impl Client {
         .unwrap()
     }
     fn status(&self, url: &str) -> u16 {
+        #[cfg(target_os = "windows")]
+        let canonical = format!(
+            "booru-preview://localhost/{}",
+            url.strip_prefix("http://booru-preview.localhost/").unwrap()
+        );
+        #[cfg(target_os = "windows")]
+        let url = canonical.as_str();
         self.bridge
             .previews
             .lock()
@@ -299,7 +306,13 @@ async fn closing_main_releases_the_offline_store_and_revokes_the_last_uri() {
     let file = std::path::Path::new(saved["jobs"][0]["saved_file"]["path"].as_str().unwrap());
     assert!(file.is_file());
     c.bridge.shutdown();
-    assert!(!file.exists());
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while file.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("offline store cleanup");
     assert_eq!(c.status(&uri), 404);
     assert!(matches!(
         c.call(json!({"op":"jobs"})).await,
@@ -489,7 +502,7 @@ async fn directory_and_quit_are_managed_by_rust() {
         .await;
     assert!(
         std::path::Path::new(done["jobs"][0]["saved_file"]["path"].as_str().unwrap())
-            .starts_with(dir.path())
+            .starts_with(dir.path().canonicalize().unwrap())
     );
     c.call(add.clone()).await.unwrap();
     let mut jobs = c
@@ -561,7 +574,10 @@ async fn second_page_downloads_keep_files_and_metadata_separate_by_site() {
         let job = jobs.iter().find(|j| j["post"]["site"] == site).unwrap();
         assert_eq!(job["post"]["number"], "55");
         let file = paths.downloads_dir().join(format!("{site}/55.webp"));
-        assert_eq!(job["saved_file"]["path"], json!(file));
+        assert_eq!(
+            job["saved_file"]["path"],
+            json!(file.canonicalize().unwrap())
+        );
         assert_eq!(
             job["saved_file"]["bytes_written"],
             expected.len().to_string()
@@ -1537,9 +1553,7 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
         aux(json!({"op":"template_preview","folders":["{query}","{site}"],"filename":"{id}"}))
             .unwrap();
     assert!(
-        example["path"]
-            .as_str()
-            .unwrap()
+        std::path::Path::new(example["path"].as_str().unwrap())
             .ends_with("sky/gelbooru/5510179.png")
     );
     aux(json!({"op":"edit_preferences","revision":"1","edit":{"kind":"download_scheme","quality":"sample","folders":[],"filename":"{site}-{id}"}})).unwrap();

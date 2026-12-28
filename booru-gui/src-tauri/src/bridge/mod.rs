@@ -103,7 +103,13 @@ impl Bridge {
             if let Some(s) = retired.as_mut() {
                 s.revoke_bookmark_commit();
             }
+            #[cfg(all(windows, any(test, feature = "bridge-offline")))]
+            let offline_root = retired.as_mut().and_then(|s| s.offline_root.take());
             drop(retired);
+            #[cfg(all(windows, any(test, feature = "bridge-offline")))]
+            if let Some(root) = offline_root {
+                offline::cleanup(root);
+            }
         }
         let mut registry = self.previews.lock().unwrap();
         registry.clear_library();
