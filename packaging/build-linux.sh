@@ -29,6 +29,16 @@ version=$(node -p 'require("./package.json").version')
 bundle_options=()
 if [[ $bundle == appimage ]]; then
   export APPIMAGE_EXTRACT_AND_RUN=1
+  gst_source=${GSTREAMER_PLUGINS_DIR:-/usr/lib/$(uname -m)-linux-gnu/gstreamer-1.0}
+  if [[ ! -d $gst_source && -z ${GSTREAMER_PLUGINS_DIR:-} ]]; then
+    gst_source=/usr/lib/gstreamer-1.0
+  fi
+  # WebKitGTK needs appsink. Keep codec plugins out of the bundle so their
+  # dependencies do not shadow the libraries used by the system libmpv.
+  export GSTREAMER_PLUGINS_DIR="$work/gst-plugins"
+  install -d "$GSTREAMER_PLUGINS_DIR"
+  install -m644 "$gst_source"/{libgstapp,libgstcoreelements,libgsttypefindfunctions}.so \
+    "$GSTREAMER_PLUGINS_DIR/"
 else
   bundle_options+=(--no-binary-patching)
 fi
