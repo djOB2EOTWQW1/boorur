@@ -265,7 +265,18 @@ pub(crate) fn copy_optional(source: &Path, target: &Path) -> Result<(), Maintena
 pub(crate) fn copy_file(source: &Path, target: &Path) -> Result<(), MaintenanceError> {
     use std::io::{BufRead, BufReader};
     let size = file_bytes(source)?;
-    if fs::copy(source, target)? != size {
+    #[cfg(windows)]
+    let copied = {
+        let mut input = File::open(source)?;
+        let mut output = File::create(target)?;
+        let length = io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        fs::set_permissions(target, input.metadata()?.permissions())?;
+        length
+    };
+    #[cfg(not(windows))]
+    let copied = fs::copy(source, target)?;
+    if copied != size {
         return Err(MaintenanceError::Changed(source.into()));
     }
     let mut left = BufReader::new(File::open(source)?);
@@ -283,6 +294,7 @@ pub(crate) fn copy_file(source: &Path, target: &Path) -> Result<(), MaintenanceE
         left.consume(length);
         right.consume(length);
     }
+    #[cfg(not(windows))]
     File::open(target)?.sync_all()?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -62,8 +62,10 @@ impl Maintenance {
             files: index(&contents)?,
         };
         let manifest_file = contents.join(MANIFEST);
-        fs::write(&manifest_file, serde_json::to_vec_pretty(&manifest)?)?;
-        fs::File::open(&manifest_file)?.sync_all()?;
+        let mut file = fs::File::create(manifest_file)?;
+        file.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+        file.sync_all()?;
+        drop(file);
         stage.publish(&destination)?;
         Ok(())
     }

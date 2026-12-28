@@ -83,7 +83,7 @@ fn relocation_refuses_open_profile_then_switches_with_original_intact() {
     drop(maintenance);
     let current = open_profile(&paths).unwrap();
     assert_eq!(current.config_dir(), paths.config_dir());
-    assert_eq!(current.data_dir(), target);
+    assert_eq!(current.data_dir(), target.canonicalize().unwrap());
     assert_eq!(current.downloads_dir(), paths.downloads_dir());
     assert!(paths.metadata_file().is_file());
     assert!(
