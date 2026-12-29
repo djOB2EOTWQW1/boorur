@@ -67,6 +67,8 @@ case "${1:-}" in
     npm run check
     npm test
     npm run tauri build -- --no-bundle -- --offline --locked
+    cd ..
+    BOORU_ACCEPTANCE_CI_BINARY=target/release/booru-gui node --test .github/acceptance-artifact.test.mjs
     ;;
   *)
     printf 'Usage: %s prepare|check\n' "$0" >&2

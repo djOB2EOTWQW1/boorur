@@ -124,3 +124,8 @@ jobs:
           npm run check
           npm test
           npm run tauri build -- --no-bundle -- --offline --locked
+
+      - name: Check acceptance artifact manifest
+        env:
+          BOORU_ACCEPTANCE_CI_BINARY: target/release/booru-gui.exe
+        run: node --test .github/acceptance-artifact.test.mjs
