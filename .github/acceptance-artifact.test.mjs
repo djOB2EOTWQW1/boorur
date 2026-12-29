@@ -76,7 +76,8 @@ const ciBinary = process.env.BOORU_ACCEPTANCE_CI_BINARY;
 if (ciBinary) {
   test('the ordinary Tauri binary built by Checks verifies as a run copy', async (t) => {
     const { root, manifest, build } = await fixture(t);
-    const gitRevision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const gitRevision = process.env.BOORU_ACCEPTANCE_SOURCE_SHA ??
+      execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const binary = basename(ciBinary);
     const details = JSON.parse(await readFile('booru-gui/package.json', 'utf8'));
     await copyFile(resolve(ciBinary), join(root, binary));

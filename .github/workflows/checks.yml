@@ -72,8 +72,10 @@ jobs:
                 bash .github/check-linux.sh check
             ' _ "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$RUST_VERSION"
           else
+            source_sha="$(git rev-parse HEAD)"
             docker network disconnect bridge boorur-checks
-            docker exec boorur-checks bash .github/check-linux.sh check
+            docker exec --env "BOORU_ACCEPTANCE_SOURCE_SHA=$source_sha" \
+              boorur-checks bash .github/check-linux.sh check
           fi
 
       - name: Remove build container
