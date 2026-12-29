@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -37,7 +37,7 @@ test('verified binary path follows the whole run directory after a move', async 
   await publishManifest(manifest, build);
   const moved = `${root} перемещён`;
   await rename(root, moved);
-  assert.equal(await verifyManifest(join(moved, 'manifest.json'), revision, 'stand'), join(moved, 'gui'));
+  assert.equal(await verifyManifest(join(moved, 'manifest.json'), revision, 'stand'), await realpath(join(moved, 'gui')));
 });
 
 test('a different revision or scenario cannot reuse a verified binary', async (t) => {
@@ -87,6 +87,6 @@ if (ciBinary) {
       ...build, binary, revision: gitRevision, version: details.version,
       scenario: 'regular', mode: 'regular', features: [], config: null, inputs: [],
     });
-    assert.equal(await verifyManifest(manifest, gitRevision, 'regular'), join(root, binary));
+    assert.equal(await verifyManifest(manifest, gitRevision, 'regular'), await realpath(join(root, binary)));
   });
 }
