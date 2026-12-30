@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { feedActionAvailable } from '../actions/availability';
   import { visible } from '../menu/layout';
   import { actions as shortcuts, bindingLabel } from '../actions/registry';
   let help = $state<HTMLDialogElement>();
@@ -416,8 +417,13 @@
       }
       return;
     }
-    if (!library && !downloads && !menu && !popup && selected) {
-      const action = resolveKey(event, isEditing(event.target), 'feed');
+    if (!library && !downloads && !menu && !popup && selected && api) {
+      const action = resolveKey(
+        event,
+        isEditing(event.target),
+        'feed',
+        feedActionAvailable(api.capabilities),
+      );
       if (action === 'post.saveAs' || action === 'post.openPage' || action === 'feed.menu') {
         event.preventDefault();
         blacklist.invoke(selected, action);
@@ -795,6 +801,7 @@
           {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
         {:else if part === 'hidden'}
           <Blacklist
+            privateTab={locked}
             hideCount={!toolbar.includes('hidden')}
             bind:this={blacklist}
             selected={selected?.selection}
@@ -924,6 +931,7 @@
     </section>
     {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
+        privateTab={locked}
         play={(key) => blacklist.play(key)}
         openViewer={(key) => blacklist.open(key)}
         context={(e, key) => blacklist.context(e, key)}

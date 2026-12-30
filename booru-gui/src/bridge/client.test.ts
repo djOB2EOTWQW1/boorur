@@ -1,18 +1,26 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { connect, connectSettings } from './client';
-import type { Command, Update, WireUpdate, Card } from './types';
+import { capabilitiesFixture } from './capabilities.fixture';
+import { feedActionAvailable } from '../actions/availability';
+import { resolveKey } from '../actions/keyboard';
+import { imageGesture } from '../actions/pointer';
+import { imageMenu } from '../menu/image';
+import { playbackReason } from '../video/state';
+import type { Capabilities, Command, SearchPost, Update, WireUpdate, Card } from './types';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: class {} }));
 let emit: (event: WireUpdate) => void;
 let handle: (cmd: Command) => unknown;
+let capabilities: Capabilities;
 
 beforeEach(() => {
   invoke.mockReset();
+  capabilities = capabilitiesFixture();
   invoke.mockImplementation(async (name, { events, command, client }) => {
     if (name === 'bridge_connect') {
       emit = (e) => events.onmessage(e);
-      return 'connection:0';
+      return { client: 'connection', context: '0', capabilities };
     }
     expect(name).toBe('bridge_call');
     expect(client).toBe('connection');
@@ -198,7 +206,7 @@ it('accepts samples across scroll, never after closing and reopening a post', as
 it('writes credentials only through Settings and opens main by site ID', async () => {
   const receive = vi.fn();
   const api = await connect(receive);
-  invoke.mockImplementationOnce(async () => 'connection');
+  invoke.mockImplementationOnce(async () => ({ client: 'connection', context: '', capabilities }));
   const settings = await connectSettings(() => {});
   const commands: Command[] = [];
   handle = (cmd) => {
@@ -303,4 +311,104 @@ it('discards late library responses after a policy change', async () => {
   emit({ kind: 'invalidated', context: '7', refresh: true, ratings: [] });
   finish();
   await expect(result).rejects.toMatchObject({ detail: { code: 'stale' } });
+});
+
+it.each(['available', 'unsupported_platform'] as const)(
+  'uses the connection capabilities for image commands, keyboard and IPC (%s)',
+  async (status) => {
+    capabilities = capabilitiesFixture(status);
+    const available = status === 'available';
+    const api = await connect(() => {});
+    const settings = await connectSettings(() => {});
+    const post: SearchPost = {
+      selection: 'a',
+      post: { site: 'danbooru', number: '9' },
+      rating: 'general',
+      tags: [{ name: 'sky', category: 'general' }],
+      has_preview: true,
+      has_original: true,
+      playback_kind: 'video',
+    };
+    const rows = imageMenu(post, false, api.capabilities);
+    for (const action of ['viewer', 'window', 'page', 'image', 'tags', 'id', 'browser']) {
+      const row = rows.find((item) => item.action === action);
+      expect(row?.enabled).toBe(available);
+      expect(row?.reason).toBe(available ? undefined : 'Unavailable on this platform.');
+    }
+    for (const action of ['preview', 'download', 'save']) {
+      expect(rows.find((item) => item.action === action)?.enabled).toBe(true);
+    }
+    const key = {
+      key: 'Enter',
+      defaultPrevented: false,
+      repeat: false,
+      isComposing: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+    };
+    const enabled = feedActionAvailable(api.capabilities);
+    expect(resolveKey(key, false, 'feed', enabled)).toBe(available ? 'feed.view' : undefined);
+    expect(imageGesture({ ...key, button: 0, detail: 2 }, enabled)).toBe(
+      available ? 'feed.view' : undefined,
+    );
+    expect(playbackReason(post, api.capabilities, false, false)).toBe(
+      available ? undefined : 'Unavailable on this platform.',
+    );
+    const operations = [
+      ['viewer', () => api.viewer('a', false, rows, 0)],
+      ['viewer', () => api.viewer('a', true, rows, 0)],
+      ['open_post', () => api.openPost('a')],
+      ['copy_post', () => api.copyPost('a', 'id')],
+      ['open_saved', () => api.openSaved('1')],
+      [
+        'playback_open',
+        () =>
+          api.playback(
+            'a',
+            1,
+            { x: 0, y: 0, width: 1, height: 1, viewport: 1, feed: false },
+            rows,
+            false,
+          ),
+      ],
+      ['service', () => settings.service({ kind: 'open_folder', class: 'settings' })],
+      ['service', () => settings.service({ kind: 'github' })],
+      ['service', () => settings.service({ kind: 'issue' })],
+    ] as const;
+    for (const [op, call] of operations) {
+      invoke.mockClear();
+      if (available) {
+        await expect(call()).resolves.toBeNull();
+        expect(invoke).toHaveBeenCalledWith(
+          'bridge_call',
+          expect.objectContaining({ command: expect.objectContaining({ op }) }),
+        );
+      } else {
+        await expect(call()).rejects.toMatchObject({
+          detail: { code: 'command_unavailable', reason: 'unsupported_platform' },
+        });
+        expect(invoke).not.toHaveBeenCalled();
+      }
+    }
+  },
+);
+
+it('shows missing dependencies separately from missing media and private playback', () => {
+  const post = { has_original: true, playback_kind: 'video' } as SearchPost;
+  const noPlayers = {
+    ...capabilitiesFixture(),
+    video: 'missing_libmpv',
+    external_player: 'missing_external_mpv',
+  } as const;
+  expect(playbackReason(post, noPlayers, false, false)).toContain('libmpv.so.2');
+  expect(playbackReason(post, noPlayers, true, false)).toContain('/usr/bin/mpv');
+  expect(
+    playbackReason({ ...post, playback_kind: 'animation' }, noPlayers, false, false),
+  ).toBeUndefined();
+  expect(playbackReason(post, capabilitiesFixture(), true, true)).toContain('private');
+  expect(
+    playbackReason({ ...post, has_original: false }, capabilitiesFixture(), false, false),
+  ).toBeTruthy();
 });

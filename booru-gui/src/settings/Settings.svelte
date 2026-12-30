@@ -45,6 +45,7 @@
   import DownloadScheme from './DownloadScheme.svelte';
   import Editor from '../blacklist/Editor.svelte';
   import { t } from '../text/catalog';
+  import { availabilityReason } from '../text/bridge';
   let editor = $state<Editor>();
   let counts = $state(0);
   let target = $state.raw<{ id: string | null }>();
@@ -339,7 +340,10 @@
       {#if shown}
         <h1>{sectionText[shown]}</h1>
         <fieldset class="page" disabled={busy}>
-          {#if shown === 'storage'}<Storage service={api.service} />
+          {#if shown === 'storage'}<Storage
+              service={api.service}
+              openFolder={api.capabilities.open_folder}
+            />
           {:else if shown === 'search'}
             <label class="row">
               {more.suggestions}<input
@@ -374,10 +378,18 @@
                 boorur {info.version}
               </h2>{:catch}<p role="alert">{logText.failed}</p>{/await}
             <div class="site-options">
-              <button onclick={() => perform(() => api!.service({ kind: 'github' }))}>
+              <button
+                disabled={api.capabilities.open_link !== 'available'}
+                title={availabilityReason(api.capabilities.open_link)}
+                onclick={() => perform(() => api!.service({ kind: 'github' }))}
+              >
                 {more.github}
               </button>
-              <button onclick={() => perform(() => api!.service({ kind: 'issue' }))}>
+              <button
+                disabled={api.capabilities.open_link !== 'available'}
+                title={availabilityReason(api.capabilities.open_link)}
+                onclick={() => perform(() => api!.service({ kind: 'issue' }))}
+              >
                 {more.issue}
               </button>
               <button onclick={() => chooseSection('logs')}>{logText.logs}</button>
@@ -420,6 +432,8 @@
             </label>
             {#each ['minutes', 'mib'] as const as unit}
               {@const label = unit === 'minutes' ? text.idle : text.memory}
+              {@const unavailable =
+                unit === 'mib' ? availabilityReason(api.capabilities.memory) : undefined}
               {@const value =
                 unit === 'minutes' ? preferences.unload_minutes : preferences.unload_mib}
               {@const change = (v: number | null) =>
@@ -433,10 +447,11 @@
                   <input
                     type="checkbox"
                     checked={!!value}
+                    disabled={!!unavailable}
                     onchange={(e) =>
                       change(e.currentTarget.checked ? (unit === 'minutes' ? 15 : 768) : null)}
                   />
-                  {label}
+                  {label}{#if unavailable}<small>{unavailable}</small>{/if}
                 </label>
                 <input
                   aria-label={label}
@@ -445,7 +460,7 @@
                   max="4294967295"
                   style="width:7rem"
                   value={value ?? (unit === 'minutes' ? 15 : 768)}
-                  disabled={!value}
+                  disabled={!value || !!unavailable}
                   onchange={(e) => {
                     const el = e.currentTarget;
                     if (el.validity.valid && el.value) void change(el.valueAsNumber);
@@ -471,16 +486,23 @@
             </div>
           {:else if shown === 'keybindings' && custom}<Keybindings
               value={custom}
+              capabilities={api.capabilities}
               save={personalize}
               exchange={(out) => exchange(false, out)}
               reset={() => {
                 if (confirm(ui.confirm)) void edit({ kind: 'reset_personalization' });
               }}
             />{:else if shown === 'viewer'}
+            {@const viewerReason = availabilityReason(api.capabilities.viewer)}
+            {@const animationReason = availabilityReason(api.capabilities.animation)}
+            {@const videoReason = availabilityReason(api.capabilities.video)}
+            {@const externalReason = availabilityReason(api.capabilities.external_player)}
+            {@const volumeReason = videoReason && externalReason ? videoReason : undefined}
             <label class="row">
-              <span>{t('viewerQuality')}<small>{t('viewerHint')}</small></span>
+              <span>{t('viewerQuality')}<small>{viewerReason ?? t('viewerHint')}</small></span>
               <select
                 value={preferences.viewer.quality}
+                disabled={!!viewerReason}
                 onchange={(e) => {
                   const viewer = preferences!.viewer;
                   const quality = e.currentTarget.value as typeof viewer.quality;
@@ -503,6 +525,7 @@
                 <input
                   type="checkbox"
                   checked={key === 'pin' ? preferences.viewer.pin : wheel === true}
+                  disabled={!!viewerReason}
                   onchange={(e) => {
                     const checked = e.currentTarget.checked;
                     e.currentTarget.checked = !checked;
@@ -516,7 +539,9 @@
               </label>
             {/each}
             {#each ['video', 'animation'] as kind}
+              {@const unavailable = kind === 'video' ? videoReason : animationReason}
               <h3>{t(kind === 'video' ? 'playbackVideo' : 'playbackAnimation')}</h3>
+              {#if unavailable}<small>{unavailable}</small>{/if}
               {#each ['playbackFeed', 'playbackPanel', 'playbackViewer'] as label, i}
                 {@const field = kind === 'video' ? 'video' : 'animation'}
                 <label class="row">
@@ -524,6 +549,7 @@
                   <input
                     type="checkbox"
                     checked={preferences.playback[field][i]}
+                    disabled={!!unavailable}
                     onchange={(e) => {
                       const p = preferences!.playback;
                       const next = [...p[field]];
@@ -535,17 +561,20 @@
                 </label>
               {/each}
             {/each}
-            <small>{t('playbackHint')}</small>
+            {#if !animationReason}<small>{t('playbackHint')}</small>{/if}
             {#each Object.entries( { external: 'playbackExternal', mute: 'playbackMute', remember: 'playbackRemember', repeat: 'playbackRepeat', minimize: 'playbackMinimize', controls: 'playbackControls' } as const ) as [key, label]}
               <label class="row">
                 <span>
                   {t(label)}{#if key === 'minimize'}<small>
                       {t('playbackFocus')}
-                    </small>{/if}{#if key === 'external'}<small>{t('playbackPrivacy')}</small>{/if}
+                    </small>{/if}{#if key === 'external'}<small>
+                      {externalReason ?? t('playbackPrivacy')}
+                    </small>{/if}
                 </span>
                 <input
                   type="checkbox"
                   checked={!!preferences.playback[key as keyof typeof preferences.playback]}
+                  disabled={key === 'external' ? !!externalReason : !!animationReason}
                   onchange={(e) => {
                     const next = e.currentTarget.checked;
                     e.currentTarget.checked = !next;
@@ -566,6 +595,8 @@
                   min={field === 'volume' ? 0 : 1}
                   max={field === 'volume' ? 100 : 8}
                   value={preferences.playback[field]}
+                  disabled={!!volumeReason}
+                  title={volumeReason}
                   onchange={(e) => {
                     const v = e.currentTarget.valueAsNumber;
                     const ok = e.currentTarget.validity.valid && Number.isInteger(v);

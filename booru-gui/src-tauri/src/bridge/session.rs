@@ -1026,6 +1026,12 @@ impl Session {
     pub fn execute(&mut self, command: Command) -> Result<Reply> {
         match command {
             Command::CopyPost { .. } => Err(Error::AccessDenied),
+            #[cfg(not(target_os = "linux"))]
+            Command::Viewer { .. }
+            | Command::CloseViewer
+            | Command::PlaybackOpen { .. }
+            | Command::PlaybackBounds { .. }
+            | Command::PlaybackClose { .. } => Err(Error::AccessDenied),
             #[cfg(target_os = "linux")]
             Command::Viewer { .. } | Command::PlaybackOpen { .. } => Err(Error::AccessDenied),
             #[cfg(target_os = "linux")]

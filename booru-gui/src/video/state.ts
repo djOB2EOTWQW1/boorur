@@ -1,4 +1,6 @@
-import type { Preferences } from '../bridge/types';
+import { availabilityReason } from '../text/bridge';
+import { t } from '../text/catalog';
+import type { Capabilities, Preferences, SearchPost } from '../bridge/types';
 export type Bounds = {
   x: number;
   y: number;
@@ -7,6 +9,24 @@ export type Bounds = {
   viewport: number;
   feed: boolean;
 };
+export function playbackReason(
+  post: SearchPost,
+  capabilities: Capabilities,
+  external: boolean,
+  privateTab: boolean,
+): string | undefined {
+  const kind = post.playback_kind ?? post.media?.kind;
+  const status =
+    kind === 'video'
+      ? external
+        ? capabilities.external_player
+        : capabilities.video
+      : capabilities.animation;
+  if (external && privateTab && kind === 'video' && status === 'available')
+    return t('playbackPrivacy');
+  return availabilityReason(status) ?? (post.has_original ? undefined : t('viewerNoSource'));
+}
+
 type Rect = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 export function automatic(
   kind: string | null | undefined,

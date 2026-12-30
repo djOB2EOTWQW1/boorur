@@ -282,74 +282,10 @@ impl Zoom {
         self.pan(0., 0.);
     }
 }
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Item {
-    group: u8,
-    parent: String,
-    label: String,
-    action: String,
-    enabled: bool,
-    reason: Option<String>,
-}
-impl Item {
-    pub fn valid(&self) -> bool {
-        self.reason
-            .as_ref()
-            .is_none_or(|s| s.len() < 256 && !s.contains('\0'))
-            && !self.label.contains('\0')
-            && !self.parent.contains('\0')
-            && self.group < 4
-            && self.parent.len() < 64
-            && self.label.len() < 128
-            && self.action.len() < 64
-            && !self.action.contains(':')
-    }
-}
-#[derive(serde::Deserialize)]
-pub(crate) struct Menu {
-    #[serde(default)]
-    pub revision: u32,
-    items: Vec<Item>,
-    text: Labels,
-}
-#[derive(serde::Deserialize)]
-struct Labels {
-    #[serde(default)]
-    keys: std::collections::BTreeMap<String, String>,
-    loading: String,
-    failed: String,
-    retry: String,
-    details: String,
-    original: String,
-    decode: String,
-    limit: String,
-    missing: String,
-}
-impl Menu {
-    pub fn valid(&self) -> bool {
-        let t = &self.text;
-        t.keys.len() <= 48
-            && t.keys.iter().all(|(k, v)| k.len() < 64 && v.len() < 64)
-            && self.items.len() <= 48
-            && self.items.iter().all(Item::valid)
-            && [
-                &t.loading,
-                &t.failed,
-                &t.retry,
-                &t.details,
-                &t.original,
-                &t.decode,
-                &t.limit,
-                &t.missing,
-            ]
-            .into_iter()
-            .all(|s| s.len() < 256 && !s.contains('\0'))
-    }
-}
+use crate::bridge::media::{Bounds, Item, Labels, Menu};
 #[path = "playback/surface.rs"]
 mod video;
-pub(crate) use video::{Bounds, animated, configure, play, resize};
+pub(crate) use video::{animated, configure, play, resize};
 struct Canvas {
     player: Option<crate::playback::Transport>,
     decoder_failed: Option<ViewerStep>,
@@ -477,6 +413,8 @@ pub fn update(
                     "too_large" => &l.limit,
                     "decode" => &l.decode,
                     "missing" => &l.missing,
+                    "missing_libmpv" => l.missing_libmpv.as_ref().unwrap_or(&l.failed),
+                    "missing_external_mpv" => l.missing_external_mpv.as_ref().unwrap_or(&l.failed),
                     _ => &l.failed,
                 };
                 c.status = if reason == "missing" {

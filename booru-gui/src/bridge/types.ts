@@ -1,3 +1,22 @@
+export type Availability =
+  'available' | 'unsupported_platform' | 'missing_libmpv' | 'missing_external_mpv';
+
+export type Capabilities = Readonly<{
+  viewer: Availability;
+  detached_viewer: Availability;
+  video: Availability;
+  animation: Availability;
+  inline_playback: Availability;
+  external_player: Availability;
+  open_saved: Availability;
+  open_folder: Availability;
+  open_link: Availability;
+  copy_post: Availability;
+  memory: Availability;
+}>;
+
+export type Connection = { client: string; context: string; capabilities: Capabilities };
+
 export type Site = 'gelbooru' | 'danbooru' | 'yande.re';
 export type Rating = 'safe' | 'general' | 'sensitive' | 'questionable' | 'explicit';
 export type Ratings = 'default' | readonly Rating[];
@@ -5,6 +24,7 @@ export type PostId = { site: Site; number: string };
 export type SavedFile = { path: string; bytes_written: string };
 
 export type BridgeError = { details?: import('./service').Entry } & (
+  | { code: 'command_unavailable'; reason: Exclude<Availability, 'available'> }
   | { code: 'limit_exceeded'; maximum: number }
   | { code: 'rate_limited'; retry_after_ms: number | null }
   | { code: 'metadata_failed'; saved_file: SavedFile }

@@ -6,12 +6,14 @@
   import { labels } from '../text/downloads';
   import { labels as ratings } from '../text/search';
   import { t } from '../text/catalog';
+  import { playbackReason } from '../video/state';
   import { panelWidth, artHeight } from './resize';
   import PostImage from './PostImage.svelte';
   import PostActions from './PostActions.svelte';
   import PostTags from './PostTags.svelte';
   let {
     api,
+    privateTab,
     play,
     post,
     display = $bindable(),
@@ -29,6 +31,7 @@
     bookmark,
   }: {
     api: Client;
+    privateTab: boolean;
     play: (key: string) => void;
     post?: SearchPost;
     display: import('../bridge/types').DisplayOptions;
@@ -93,7 +96,15 @@
     </button>
     {#if post}
       {#if post.has_original && post.playback_kind && !display.image_collapsed}
-        <button onclick={() => play(post!.selection)}>{t('playMedia')}</button>
+        {@const reason = playbackReason(
+          post,
+          api.capabilities,
+          !!preferences?.playback.external,
+          privateTab,
+        )}
+        <button disabled={!!reason} title={reason} onclick={() => play(post!.selection)}>
+          {t('playMedia')}
+        </button>
       {/if}
       <button
         aria-pressed={!display.image_collapsed}

@@ -1,25 +1,6 @@
 use super::*;
 use crate::playback::{Input, Transport, Update};
 use booru_storage::PlaybackPreferences;
-#[derive(Clone, Copy, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Bounds {
-    pub feed: bool,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-    viewport: i32,
-}
-impl Bounds {
-    pub fn valid(self) -> bool {
-        (1..=32768).contains(&self.viewport)
-            && (0..self.viewport).contains(&self.x)
-            && (0..32768).contains(&self.y)
-            && (1..=self.viewport - self.x).contains(&self.width)
-            && (1..=32768 - self.y).contains(&self.height)
-    }
-}
 pub(super) fn attach(
     panel: &gtk::Box,
     area: &gtk::DrawingArea,

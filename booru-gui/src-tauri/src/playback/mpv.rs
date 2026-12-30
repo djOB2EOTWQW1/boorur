@@ -123,6 +123,10 @@ api! {
 mpv_render_context_update:unsafe extern "C" fn(*mut Render)->u64,
 }
 static API: std::sync::OnceLock<Result<Api, String>> = std::sync::OnceLock::new();
+pub(super) fn available() -> bool {
+    API.get_or_init(load).is_ok()
+}
+
 fn api() -> &'static Api {
     API.get().unwrap().as_ref().unwrap()
 }

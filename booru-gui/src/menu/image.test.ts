@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest';
-import { imageMenu } from './image';
+import { imageMenu as menu } from './image';
+import { capabilitiesFixture } from '../bridge/capabilities.fixture';
 import type { SearchPost } from '../bridge/types';
+const imageMenu = (post: SearchPost, unavailable: boolean) =>
+  menu(post, unavailable, capabilitiesFixture());
 it('keeps the approved four groups and requires confirmed categories', () => {
   const post = {
     tags: [

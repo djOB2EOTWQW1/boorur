@@ -2,7 +2,7 @@
   import Details from '../search/Details.svelte';
   import type { Client } from '../bridge/client';
   import type { Job } from '../bridge/types';
-  import { bridgeErrors } from '../text/bridge';
+  import { availabilityReason, bridgeErrors } from '../text/bridge';
   import { t } from '../text/catalog';
   import { labels } from '../text/downloads';
   import { describe } from '../text/search';
@@ -16,6 +16,7 @@
   const statusInfo = $derived(job.state);
   const control = $derived(action(job));
   const value = $derived(percent(job));
+  const openReason = $derived(availabilityReason(api.capabilities.open_saved));
   let busy = $state(false);
   let finishing = $state(false);
   let error = $state('');
@@ -55,11 +56,14 @@
 
 <div class="job">
   {#if statusInfo.status === 'succeeded'}
-    <button class="success" disabled={busy} onclick={open}>
-      ✓ {t('downloads.complete')} · {t(
-        job.quality === 'original' ? 'downloads.original' : 'downloads.sample',
-      )}
-    </button>
+    {@const quality = t(job.quality === 'original' ? 'downloads.original' : 'downloads.sample')}
+    {#if openReason}
+      <span class="success" title={openReason}>✓ {t('downloads.complete')} · {quality}</span>
+    {:else}
+      <button class="success" disabled={busy} onclick={open}>
+        ✓ {t('downloads.complete')} · {quality}
+      </button>
+    {/if}
   {:else}
     <div class="details" class:compact>
       <div class="row">

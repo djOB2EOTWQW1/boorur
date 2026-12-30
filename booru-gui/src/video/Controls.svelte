@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { automatic, clip, type Bounds } from './state';
+  import { automatic, clip, playbackReason, type Bounds } from './state';
   import type { Client } from '../bridge/client';
   import type { SearchPost, Preferences } from '../bridge/types';
   import type { MenuItem } from '../menu/image';
@@ -10,6 +10,7 @@
     preferences,
     selected,
     blocked,
+    privateTab,
     items,
     report,
     act,
@@ -20,6 +21,7 @@
     preferences: Preferences | undefined;
     selected?: string;
     blocked: boolean;
+    privateTab: boolean;
     items: (post: SearchPost) => MenuItem[];
     report: (text: string) => void;
     act: (post: SearchPost, action: string) => Promise<void>;
@@ -36,6 +38,12 @@
     if (old) void api.playbackClose(old.item.selection, old.revision).catch(() => {});
   }
   export function play(key: string) {
+    const post = posts.find((item) => item.selection === key);
+    if (
+      !post ||
+      playbackReason(post, api.capabilities, !!preferences?.playback.external, privateTab)
+    )
+      return;
     dismissed = '';
     manual = key;
     close();
@@ -56,7 +64,13 @@
   }
   function update() {
     const p = preferences?.playback;
-    if (!p || blocked || document.querySelector('dialog[open],[role="menu"]')) return close();
+    if (
+      !p ||
+      blocked ||
+      api.capabilities.inline_playback !== 'available' ||
+      document.querySelector('dialog[open],[role="menu"]')
+    )
+      return close();
     const feed = !selected;
     if (feed && !p.video[0] && !p.animation[0]) return close();
     let best: { item: SearchPost; bounds: Bounds; distance: number } | undefined;
@@ -69,7 +83,7 @@
         : posts.find((i) => i.selection === selected);
       if (
         !item ||
-        !item.has_original ||
+        playbackReason(item, api.capabilities, p.external, privateTab) ||
         dismissed === item.selection ||
         (!automatic(item.playback_kind ?? item.media?.kind, p, feed) && manual !== item.selection)
       )
@@ -142,6 +156,7 @@
     posts;
     selected;
     blocked;
+    privateTab;
     manual;
     dismissed;
     schedule();

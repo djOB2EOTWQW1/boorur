@@ -196,7 +196,14 @@ pub(in crate::bridge) async fn run(
     action: Action,
 ) -> Result<Reply> {
     use super::super::diagnostics;
-    state.with_settings(client, |_| Ok(()))?;
+    state.with_settings(client, |_| {
+        let caps = super::super::capabilities::Capabilities::current();
+        match action {
+            Action::OpenFolder { .. } => caps.open_folder.require(),
+            Action::Github {} | Action::Issue {} => caps.open_link.require(),
+            _ => Ok(()),
+        }
+    })?;
     match action {
         Action::Logs {} | Action::ClearLogs {} => {
             return Ok(diagnostics::logs(matches!(action, Action::ClearLogs {})));

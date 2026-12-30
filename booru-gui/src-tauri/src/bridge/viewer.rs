@@ -3,9 +3,12 @@ use super::{
     Session, Subscription,
     dto::{Error, Event, Reply, Result},
 };
+use crate::bridge::{
+    capabilities::{Availability, Capabilities},
+    media::{Bounds, Menu},
+};
 use crate::playback::{self, Input};
-use crate::viewer_surface::Bounds;
-use crate::viewer_surface::{self as surface, Menu};
+use crate::viewer_surface as surface;
 use booru_api::playback::Media;
 use booru_core::{ViewerError, ViewerImage, ViewerRequest, ViewerStep};
 use std::sync::{
@@ -255,6 +258,7 @@ pub(in crate::bridge) async fn open(
     }
     let revision = menu.revision;
     let bridge = window.state::<Bridge>();
+    let caps = Capabilities::current();
     let (lease, prefs, events, mut plan, preview, playback, private, index, auto) = bridge
         .with_client(&scope, |s| {
             let settings = s.preferences.snapshot();
@@ -275,9 +279,29 @@ pub(in crate::bridge) async fn open(
                 return Err(Error::AccessDenied);
             }
             let post = s.downloadable(&key)?.post();
-            let auto = automatic(booru_api::playback::kind(post), playback, index);
-            if bounds.is_some() && !auto && !original {
-                return Err(Error::AccessDenied);
+            let kind = booru_api::playback::kind(post);
+            let video_support = if playback.external {
+                caps.external_player
+            } else {
+                caps.video
+            };
+            let autoplay_requested = automatic(kind, playback, index);
+            let auto = autoplay_requested
+                && (kind != Some(booru_core::MediaKind::Video)
+                    || video_support == Availability::Available);
+            if bounds.is_some() {
+                if !autoplay_requested && !original {
+                    return Err(Error::AccessDenied);
+                }
+                if kind == Some(booru_core::MediaKind::Video) {
+                    if playback.external && s.tab.private {
+                        return Err(Error::AccessDenied);
+                    }
+                    video_support.require()?;
+                }
+                if post.download_url().is_err() {
+                    return Err(Error::MissingOriginalUrl);
+                }
             }
             let plan = ViewerRequest::new(
                 post,
@@ -395,6 +419,11 @@ pub(in crate::bridge) async fn open(
                 let Ok(request) = request else { break };
                 let Some(image) = request.await else { break };
                 let result = match image {
+                    Ok(Media::Video(_))
+                        if !playback.external && caps.video != Availability::Available =>
+                    {
+                        Err("missing_libmpv".into())
+                    }
                     Ok(Media::Video(video)) if !playback.external => {
                         let stream = playback::Stream::new(video);
                         let current = active.clone();
@@ -411,6 +440,13 @@ pub(in crate::bridge) async fn open(
                         ready = true;
                         failed = None;
                         continue;
+                    }
+                    Ok(Media::Video(_))
+                        if explicit
+                            && !private
+                            && caps.external_player != Availability::Available =>
+                    {
+                        Err("missing_external_mpv".into())
                     }
                     Ok(Media::Video(video)) if explicit && !private => {
                         use std::io::Write;

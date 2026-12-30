@@ -1,15 +1,19 @@
 <script lang="ts">
   import { actions, actionLabel, chord, type Action } from '../../actions/registry';
-  import type { Personalization } from '../../bridge/types';
+  import { bindingAvailability } from '../../actions/availability';
+  import { availabilityReason } from '../../text/bridge';
+  import type { Capabilities, Personalization } from '../../bridge/types';
   import { ui } from '../../text/personalization';
   import { conflict, supported } from './profile';
   let {
     value,
+    capabilities,
     save,
     exchange,
     reset,
   }: {
     value: Personalization;
+    capabilities: Capabilities;
     save: (v: Personalization) => void;
     exchange: (out: boolean) => void;
     reset: () => void;
@@ -145,6 +149,7 @@
 <button onclick={reset}>{ui.all}</button>
 {#each actions as a}
   {@const keys = profile.bindings[a.id] ?? a.bindings}
+  {@const unavailable = availabilityReason(bindingAvailability(a, capabilities))}
   {#if (!context || context === a.context) && [actionLabel(a), a.id, ...keys.map(display)]
       .join(' ')
       .toLowerCase()
@@ -152,7 +157,7 @@
     <details>
       <summary>
         <kbd>{keys.map(display).join(' / ') || ui.empty}</kbd>{actionLabel(a)}
-        <small>{a.context}</small>
+        <small>{unavailable ?? a.context}</small>
       </summary>
       <div class="bar">
         {#each keys as key}<button
@@ -162,6 +167,8 @@
             {display(key)} ×
           </button>{/each}
         <button
+          disabled={!!unavailable}
+          title={unavailable}
           onclick={() => {
             error = '';
             recording = a;

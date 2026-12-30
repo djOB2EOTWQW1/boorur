@@ -20,6 +20,7 @@
     api,
     selected,
     blocked,
+    privateTab,
     view,
     report,
     jobs,
@@ -36,6 +37,7 @@
     api: Client;
     selected?: string;
     blocked: boolean;
+    privateTab: boolean;
     view: Snapshot;
     report: (message: string) => void;
     bookmark: (post: import('../bridge/types').SearchPost, create?: boolean) => void;
@@ -67,13 +69,14 @@
       item,
       !rendition(item, preferences?.download_quality ?? 'original') ||
         !!(job && (active(job) || (job.saved_file && job.state.status !== 'succeeded'))),
+      api.capabilities,
     );
   }
   export async function open(key: string, detached = false, original = false) {
     const item = view.posts.find((p) => p.selection === key);
     if (!item) return;
     const rows = items(item);
-    const reason = rows.find((i) => i.action === 'viewer')?.reason;
+    const reason = rows.find((i) => i.action === (detached ? 'window' : 'viewer'))?.reason;
     if (reason) {
       report(reason);
       return;
@@ -263,6 +266,7 @@
   {preferences}
   {selected}
   blocked={blocked || !!viewerKey || !!popup}
+  {privateTab}
   {items}
   {report}
   {act}

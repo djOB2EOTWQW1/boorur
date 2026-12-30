@@ -21,30 +21,29 @@ pub enum Command {
         selection: String,
         field: super::clipboard::Field,
     },
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Viewer {
         selection: String,
         #[serde(default)]
         original: bool,
         detached: bool,
-        menu: crate::viewer_surface::Menu,
+        menu: super::media::Menu,
     },
-    #[cfg(target_os = "linux")]
     CloseViewer,
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     PlaybackOpen {
         selection: String,
         original: bool,
-        bounds: crate::viewer_surface::Bounds,
-        menu: crate::viewer_surface::Menu,
+        bounds: super::media::Bounds,
+        menu: super::media::Menu,
     },
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     PlaybackBounds {
         selection: String,
         revision: u32,
-        bounds: crate::viewer_surface::Bounds,
+        bounds: super::media::Bounds,
     },
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     PlaybackClose {
         selection: String,
         revision: u32,
@@ -415,6 +414,9 @@ pub enum Event {
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum Error {
     InvalidArguments,
+    CommandUnavailable {
+        reason: super::capabilities::Availability,
+    },
     Unavailable,
     UnknownSite,
     CredentialsRequired,

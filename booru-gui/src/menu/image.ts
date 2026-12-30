@@ -1,5 +1,7 @@
 import { actions, effective, bindingLabel, type ActionId } from '../actions/registry';
-import type { SearchPost } from '../bridge/types';
+import { actionAvailability } from '../actions/availability';
+import { availabilityReason } from '../text/bridge';
+import type { Capabilities, SearchPost } from '../bridge/types';
 import { t } from '../text/catalog';
 
 export type MenuItem = {
@@ -20,7 +22,11 @@ function hint(id: ActionId) {
     ) + (keys.length > 2 ? ' …' : '')
   );
 }
-export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
+export function imageMenu(
+  post: SearchPost,
+  unavailable: boolean,
+  capabilities: Capabilities,
+): MenuItem[] {
   const rows: MenuItem[] = [];
   const viewable = !!(post.has_sample || post.has_preview || post.has_original);
   const reasons: Record<string, string> = {
@@ -39,28 +45,50 @@ export function imageMenu(post: SearchPost, unavailable: boolean): MenuItem[] {
     parent = '',
     enabled = true,
     id?: ActionId,
+    platform: import('../bridge/types').Availability = id
+      ? actionAvailability(id, capabilities)
+      : 'available',
   ) {
+    const reason =
+      availabilityReason(platform) ??
+      (enabled ? undefined : (reasons[action] ?? t('viewerNoCategory')));
     rows.push({
-      reason: enabled ? undefined : (reasons[action] ?? t('viewerNoCategory')),
+      reason,
       group,
       action,
       label: label + (id ? '\t' + hint(id) : ''),
       parent,
-      enabled,
+      enabled: !reason,
     });
   }
   item(0, 'preview', t('openPreview'));
   item(0, 'viewer', t('openViewer'), '', viewable, 'feed.view');
-  item(0, 'window', t('newViewer'), '', viewable);
+  item(0, 'window', t('newViewer'), '', viewable, undefined, capabilities.detached_viewer);
   item(1, 'download', t('downloads.download'), '', !unavailable, 'post.download');
   item(1, 'save', t('downloads.saveAs'), '', !unavailable, 'post.saveAs');
   item(1, 'bookmark', t('bmChoose'), t('bmAdd'), true, 'post.bookmark');
   item(1, 'folder', t('bmNew') + '…', t('bmAdd'));
   item(1, 'rules', t('bmRules'), t('bmAdd'));
-  item(2, 'page', t('postUrl'), t('imageCopy'));
-  item(2, 'image', t('imageUrl'), t('imageCopy'), post.has_original);
-  item(2, 'tags', t('imageTags'), t('imageCopy'), !!post.tags.length);
-  item(2, 'id', t('postId'), t('imageCopy'));
+  item(2, 'page', t('postUrl'), t('imageCopy'), true, undefined, capabilities.copy_post);
+  item(
+    2,
+    'image',
+    t('imageUrl'),
+    t('imageCopy'),
+    post.has_original,
+    undefined,
+    capabilities.copy_post,
+  );
+  item(
+    2,
+    'tags',
+    t('imageTags'),
+    t('imageCopy'),
+    !!post.tags.length,
+    undefined,
+    capabilities.copy_post,
+  );
+  item(2, 'id', t('postId'), t('imageCopy'), true, undefined, capabilities.copy_post);
   for (const category of ['artist', 'character', 'copyright'] as const)
     item(
       2,
@@ -95,6 +123,8 @@ export const viewerText = {
   decode: t('bridge.unsupported_image'),
   limit: t('viewerLimit'),
   missing: t('viewerMissing'),
+  missing_libmpv: t('bridge.missing_libmpv'),
+  missing_external_mpv: t('bridge.missing_external_mpv'),
 };
 export const icons: Record<string, string> = {
   preview: 'M3 4h18v16H3zM14 4v16',

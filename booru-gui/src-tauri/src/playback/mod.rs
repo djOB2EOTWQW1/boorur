@@ -149,3 +149,11 @@ async fn playback_stream_starts_before_eof() {
     .await
     .unwrap();
 }
+
+pub(crate) fn has_libmpv() -> bool {
+    mpv::available()
+}
+
+pub(crate) fn has_external_mpv() -> bool {
+    external::available()
+}

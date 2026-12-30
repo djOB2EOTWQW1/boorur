@@ -5,10 +5,11 @@
 </script>
 
 <script lang="ts">
+  import { feedActionAvailable } from '../actions/availability';
   import { imageGesture } from '../actions/pointer';
   import { resolveKey } from '../actions/keyboard';
   function pointer(e: MouseEvent) {
-    const action = imageGesture(e);
+    const action = imageGesture(e, feedActionAvailable(api.capabilities));
     if (action === 'feed.view') openViewer(post.selection);
     if (action === 'feed.menu') context(e, post.selection);
   }
@@ -44,7 +45,7 @@
   tabindex="0"
   onclick={pointer}
   onkeydown={(e) => {
-    if (resolveKey(e, false, 'feed') === 'feed.view') {
+    if (resolveKey(e, false, 'feed', feedActionAvailable(api.capabilities)) === 'feed.view') {
       e.preventDefault();
       openViewer(post.selection);
     }

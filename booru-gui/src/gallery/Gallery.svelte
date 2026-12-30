@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { feedActionAvailable } from '../actions/availability';
   import { onDestroy, tick, untrack } from 'svelte';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import Details from '../search/Details.svelte';
@@ -289,13 +290,15 @@
             if (action === 'feed.select') choose(item.index);
           }}
           onkeydown={(e) => {
-            if (resolveKey(e, false, 'feed') === 'feed.view') {
+            if (
+              resolveKey(e, false, 'feed', feedActionAvailable(api.capabilities)) === 'feed.view'
+            ) {
               e.preventDefault();
               openViewer(post.selection);
             }
           }}
           onclick={(event) => {
-            const action = resolvePointer(event, 'feed');
+            const action = resolvePointer(event, 'feed', feedActionAvailable(api.capabilities));
             if (action === 'feed.menu') why(event, post.selection);
             if (action === 'feed.view') openViewer(post.selection);
             if (event.detail === 0 || action === 'feed.select') choose(item.index);

@@ -3,8 +3,11 @@
   import { BridgeFailure } from '../../bridge/client';
   import type { Service, ServiceAction, Inventory } from '../../bridge/service';
   import { storageText as t, usageNames, cacheActions, logText } from '../../text/maintenance';
+  import { availabilityReason } from '../../text/bridge';
+  import type { Availability } from '../../bridge/types';
   import { describe } from '../../text/search';
-  let { service }: { service: Service } = $props();
+  let { service, openFolder }: { service: Service; openFolder: Availability } = $props();
+  const openReason = $derived(availabilityReason(openFolder));
   let data = $state<Inventory>(),
     busy = $state(false),
     error = $state('');
@@ -84,7 +87,11 @@
               {t.included}
             </small>{/if}
         </span>
-        {#if folder}<button onclick={() => run({ kind: 'open_folder', class: folder })}>
+        {#if folder}<button
+            disabled={!!openReason}
+            title={openReason}
+            onclick={() => run({ kind: 'open_folder', class: folder })}
+          >
             {t.open}
           </button>
           {#if folder !== 'settings'}<button onclick={() => run({ kind: 'move', class: folder })}>
@@ -96,7 +103,8 @@
       <div class="line">
         <div class="name">{t.images}<small>{data.images ?? t.unknown}</small></div>
         <button
-          disabled={!data.images}
+          disabled={!data.images || !!openReason}
+          title={openReason}
           onclick={() => run({ kind: 'open_folder', class: 'images' })}
         >
           {t.open}

@@ -1,9 +1,11 @@
 import { viewerText } from '../menu/image';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { bridgeErrors } from '../text/bridge';
+import { availabilityReason, bridgeErrors } from '../text/bridge';
 import { PreviewBindings } from './previews';
 import type {
+  Availability,
   BridgeError,
+  Connection,
   RuleEdit,
   Scope,
   Command,
@@ -21,7 +23,11 @@ import type {
 
 export class BridgeFailure extends Error {
   constructor(readonly detail: BridgeError) {
-    super(bridgeErrors[detail.code]);
+    super(
+      detail.code === 'command_unavailable'
+        ? (availabilityReason(detail.reason) ?? bridgeErrors.command_unavailable)
+        : bridgeErrors[detail.code],
+    );
   }
 }
 
@@ -36,6 +42,11 @@ function failure(raw: unknown) {
     return new BridgeFailure(raw as BridgeError);
   }
   return new BridgeFailure({ code: 'unavailable' });
+}
+
+function requireAvailable<T>(status: Availability, call: () => Promise<T>): Promise<T> {
+  if (status === 'available') return call();
+  return Promise.reject(new BridgeFailure({ code: 'command_unavailable', reason: status }));
 }
 
 const stale = () => new BridgeFailure({ code: 'stale' });
@@ -98,10 +109,15 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     }
     onUpdate(event);
   };
-  const connection = await invoke<string>('bridge_connect', { events }).catch((e) => {
+  const {
+    client,
+    context: initial,
+    capabilities,
+  } = await invoke<Connection>('bridge_connect', {
+    events,
+  }).catch((e) => {
     throw failure(e);
   });
-  const [client, initial = ''] = connection.split(':');
   if (!invalidations) context = initial;
   function send<K extends Op>(command: Command<K>): Promise<Reply<K>> {
     const version = invalidations;
@@ -178,6 +194,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   }
 
   return {
+    capabilities,
     bookmarks: <K extends Extract<Op, `bookmark_${string}`>>(command: Command<K>) =>
       send<K>(command),
     filtered: () =>
@@ -225,13 +242,15 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       original = false,
     ) =>
       order(() =>
-        send({
-          op: 'viewer',
-          selection,
-          detached,
-          menu: { revision, items: menu, text: viewerText },
-          original,
-        }),
+        requireAvailable(detached ? capabilities.detached_viewer : capabilities.viewer, () =>
+          send({
+            op: 'viewer',
+            selection,
+            detached,
+            menu: { revision, items: menu, text: viewerText },
+            original,
+          }),
+        ),
       ),
     playback: (
       selection: string,
@@ -241,24 +260,36 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       original: boolean,
     ) =>
       order(() =>
-        send({
-          op: 'playback_open',
-          selection,
-          original,
-          bounds,
-          menu: { revision, items, text: viewerText },
-        }),
+        requireAvailable(capabilities.inline_playback, () =>
+          send({
+            op: 'playback_open',
+            selection,
+            original,
+            bounds,
+            menu: { revision, items, text: viewerText },
+          }),
+        ),
       ),
     playbackBounds: (
       selection: string,
       revision: number,
       bounds: import('../video/state').Bounds,
-    ) => order(() => send({ op: 'playback_bounds', selection, revision, bounds })),
+    ) =>
+      order(() =>
+        requireAvailable(capabilities.inline_playback, () =>
+          send({ op: 'playback_bounds', selection, revision, bounds }),
+        ),
+      ),
     playbackClose: (selection: string, revision: number) =>
-      order(() => send({ op: 'playback_close', selection, revision })),
-    closeViewer: () => order(() => send({ op: 'close_viewer' })),
+      order(() =>
+        requireAvailable(capabilities.inline_playback, () =>
+          send({ op: 'playback_close', selection, revision }),
+        ),
+      ),
+    closeViewer: () =>
+      order(() => requireAvailable(capabilities.viewer, () => send({ op: 'close_viewer' }))),
     copyPost: (selection: string, field: 'id' | 'page' | 'image' | 'tags') =>
-      send({ op: 'copy_post', selection, field }),
+      requireAvailable(capabilities.copy_post, () => send({ op: 'copy_post', selection, field })),
     grantView: (selection: string) => order(() => send({ op: 'grant_view', selection })),
     bindPreview: previews.bind.bind(previews),
     chooseSite: (site: Site) => change({ op: 'choose_site', site }),
@@ -345,8 +376,10 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       return send({ op: 'save_as', selection, permanent });
     },
     previewDownload: (selection: string) => send({ op: 'download_preview', selection }),
-    openSaved: (job_id: string) => send({ op: 'open_saved', job_id }),
-    openPost: (selection: string) => send({ op: 'open_post', selection }),
+    openSaved: (job_id: string) =>
+      requireAvailable(capabilities.open_saved, () => send({ op: 'open_saved', job_id })),
+    openPost: (selection: string) =>
+      requireAvailable(capabilities.open_link, () => send({ op: 'open_post', selection })),
     enqueue: (selection: string) => order(() => send({ op: 'enqueue', selection })),
     keepRunning: () => order(() => send({ op: 'keep_running' })),
     cancelAndQuit: () => order(() => send({ op: 'cancel_and_quit' })),
@@ -376,9 +409,11 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
     else if (event.kind === 'revoked') revoked = BigInt(event.grant);
     onEvent(event);
   };
-  const client = await invoke<string>('bridge_connect', { events }).catch((e) => {
-    throw failure(e);
-  });
+  const { client, capabilities } = await invoke<Connection>('bridge_connect', { events }).catch(
+    (e) => {
+      throw failure(e);
+    },
+  );
   function call<
     K extends
       | 'template_preview'
@@ -418,12 +453,13 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
     );
     return result;
   }
-  return { call, disconnect: () => call({ op: 'disconnect' }) };
+  return { call, capabilities, disconnect: () => call({ op: 'disconnect' }) };
 }
 
 export async function connectSettings(onEvent: (event: WindowEvent) => void) {
-  const { call, disconnect } = await auxiliary(onEvent);
+  const { call, capabilities, disconnect } = await auxiliary(onEvent);
   return {
+    capabilities,
     templatePreview: (folders: string[], filename: string) =>
       call({ op: 'template_preview', folders, filename }),
     rules: () => call({ op: 'rules' }),
@@ -437,8 +473,15 @@ export async function connectSettings(onEvent: (event: WindowEvent) => void) {
     editPreferences: async (revision: string, edit: PreferenceEdit) =>
       (await call({ op: 'edit_preferences', revision, edit })).preferences,
     pickPreferenceFolder: async () => (await call({ op: 'pick_preference_folder' })).choice,
-    service: ((action: import('./service').ServiceAction) =>
-      call({ op: 'service', action })) as import('./service').Service,
+    service: ((action: import('./service').ServiceAction) => {
+      const status =
+        action.kind === 'open_folder'
+          ? capabilities.open_folder
+          : action.kind === 'github' || action.kind === 'issue'
+            ? capabilities.open_link
+            : 'available';
+      return requireAvailable(status, () => call({ op: 'service', action }));
+    }) as import('./service').Service,
     clearHistory: () => call({ op: 'clear_history' }),
     switchSite: (site: Site) => call({ op: 'switch_site', site }),
     saveGelbooru: (user_id: string, api_key: string) =>

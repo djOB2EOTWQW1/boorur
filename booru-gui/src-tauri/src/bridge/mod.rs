@@ -1,6 +1,8 @@
+mod capabilities;
 mod clipboard;
 mod diagnostics;
 mod dto;
+pub(crate) mod media;
 #[cfg(any(test, feature = "bridge-offline"))]
 mod offline;
 mod open;
@@ -222,7 +224,10 @@ impl Bridge {
                 result
             }
             Command::Sweep => {
-                let used = if self.with_client(client, |s| Ok(s.measure()))? {
+                let used = if self.with_client(client, |s| Ok(s.measure()))?
+                    && capabilities::Capabilities::current().memory
+                        == capabilities::Availability::Available
+                {
                     tokio::task::spawn_blocking(crate::memory::pss)
                         .await
                         .ok()
@@ -281,12 +286,19 @@ impl Bridge {
     }
 }
 
+#[derive(serde::Serialize)]
+struct Connection {
+    client: String,
+    context: String,
+    capabilities: capabilities::Capabilities,
+}
+
 #[tauri::command]
 async fn bridge_connect(
     window: WebviewWindow,
     state: tauri::State<'_, Bridge>,
     events: Channel<Event>,
-) -> Result<String> {
+) -> Result<Connection> {
     if !matches!(window.label(), "main" | "viewer" | "settings") {
         return Err(Error::AccessDenied);
     }
@@ -300,13 +312,20 @@ async fn bridge_connect(
             Ok::<_, Error>(Mutex::new(Some(session)))
         })
         .await?;
+    let capabilities = tokio::task::spawn_blocking(capabilities::Capabilities::current)
+        .await
+        .map_err(|_| Error::Unavailable)?;
     let mut guard = session.lock().unwrap();
     let session = guard.as_mut().ok_or(Error::Stale)?;
     let client = session.attach(window.label(), events)?;
-    Ok(if window.label() == "main" {
-        session.scope()
-    } else {
-        client
+    Ok(Connection {
+        client,
+        context: if window.label() == "main" {
+            session.generation().to_string()
+        } else {
+            String::new()
+        },
+        capabilities,
     })
 }
 #[tauri::command]
@@ -418,6 +437,8 @@ async fn bridge_call(
         return state.aux(label, &client, command);
     }
     let scope = format!("{client}:{context}");
+    capabilities::Capabilities::current()
+        .check_main(&command, || state.with_client(&scope, |_| Ok(())))?;
     match command {
         #[cfg(target_os = "linux")]
         Command::Viewer {

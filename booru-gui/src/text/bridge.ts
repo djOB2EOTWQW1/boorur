@@ -1,7 +1,8 @@
 import { t } from './catalog';
-import type { BridgeError } from '../bridge/types';
+import type { Availability, BridgeError } from '../bridge/types';
 
 export const bridgeErrors = {
+  command_unavailable: t('bridge.command_unavailable'),
   invalid_arguments: t('bridge.invalid_arguments'),
   unavailable: t('bridge.unavailable'),
   credentials_required: t('bridge.credentials_required'),
@@ -36,3 +37,7 @@ export const bridgeErrors = {
   unsupported_image: t('bridge.unsupported_image'),
   preview_capacity: t('bridge.preview_capacity'),
 } satisfies Record<BridgeError['code'], string>;
+
+export function availabilityReason(status: Availability): string | undefined {
+  if (status !== 'available') return t(`bridge.${status}`);
+}

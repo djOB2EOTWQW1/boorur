@@ -8,6 +8,12 @@ use std::{
     },
     process::{Child, Command, Stdio},
 };
+const PLAYER: &str = "/usr/bin/mpv";
+
+pub(super) fn available() -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(PLAYER).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
 pub(super) struct External {
     child: Child,
     channel: UnixStream,
@@ -20,7 +26,7 @@ impl External {
         input.rewind()?;
         let (channel, peer) = UnixStream::pair()?;
         channel.set_nonblocking(true)?;
-        let mut cmd = Command::new("/usr/bin/mpv");
+        let mut cmd = Command::new(PLAYER);
         cmd.env_clear();
         for key in [
             "DISPLAY",
