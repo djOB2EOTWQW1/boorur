@@ -19,14 +19,29 @@
 - Private tabs and session restore for regular tabs
 - Bookmark folders, with no need to download the original artwork
 - One download queue across tabs, with retries for failed downloads
-- Built-in image viewer and playback for animations and videos
 - Themes and adjustable interface scale
+
+## Platform support
+
+Linux and Windows support search, thumbnails, the post preview panel, bookmarks, and downloads.
+
+| Feature | Linux | Windows x64 |
+|---|---|---|
+| Full image viewer in the main window or a separate window | Available | Unavailable |
+| Native animation and video playback in the feed, preview panel, and viewer | Available. Built-in video requires `libmpv.so.2` | Unavailable |
+| External video player | `/usr/bin/mpv`, launched explicitly in regular tabs | Unavailable |
+| Open saved files, folders, or links from Boorur | Available through `gio` | Unavailable |
+| Copy post fields from the image menu | Available | Unavailable |
+| Unload idle tabs | Available | Available |
+| Unload tabs using a memory limit | Available with PSS measurements | Unavailable |
+
+Boorur uses WebKitGTK on Linux and WebView2 on Windows. The installer can install WebView2. The standalone EXE requires it to be installed already. Restart Boorur after installing a Linux player or library to refresh playback availability.
 
 ## Install
 
 [Download Boorur](https://github.com/djOB2EOTWQW1/boorur/releases)
 
-- **Windows x64** — run `boorur_0.1.9_x64-setup.exe`. The standalone EXE requires WebView2.
+- **Windows x64** — run `boorur_0.1.9_x64-setup.exe`.
 - **Ubuntu 24.04 / Debian 13** — `sudo apt install ./boorur_0.1.9_amd64.deb`
 - **CachyOS** — `sudo pacman -U ./boorur-0.1.9-1-x86_64.pkg.tar.zst`
 - **AppImage** — `chmod +x boorur_0.1.9_amd64.AppImage`, then `./boorur_0.1.9_amd64.AppImage`.
@@ -52,8 +67,6 @@ Run Boorur from the repository root.
 ```sh
 ./target/release/booru-gui
 ```
-
-The built-in video player uses `libmpv.so.2`. In regular tabs, you can also open videos in `mpv` if it’s installed.
 
 ## Development
 
