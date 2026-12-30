@@ -5,6 +5,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::FILE_ID_INFO;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -124,7 +126,27 @@ impl FileStore {
                 .map_err(directory_error)?;
             (temp, staging)
         };
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let temp = {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_TEMPORARY, FILE_SHARE_DELETE, FILE_SHARE_READ,
+            };
+
+            tempfile::Builder::new()
+                .make_in(&self.directory, |path| {
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create_new(true)
+                        // Keep other writers out while allowing the publication rename.
+                        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                        .custom_flags(FILE_ATTRIBUTE_TEMPORARY)
+                        .open(path)
+                })
+                .map_err(directory_error)?
+        };
+        #[cfg(not(any(unix, windows)))]
         let temp = NamedTempFile::new_in(&self.directory).map_err(directory_error)?;
         Ok(PendingFile {
             temp,
@@ -243,6 +265,10 @@ impl PendingFile {
             bytes_written,
             ..
         } = self;
+        // Publication moves the temporary file within its directory. Capture its
+        // volume and file ID before the move while the handle's name still exists.
+        #[cfg(windows)]
+        let file_id = windows_file_id(temp.as_file()).ok();
         for suffix in 0..=u64::MAX {
             let path = if suffix == 0 {
                 base_path.clone()
@@ -251,12 +277,19 @@ impl PendingFile {
             };
             match temp.persist_noclobber(&path) {
                 Ok(file) => {
+                    #[cfg(not(windows))]
+                    let identity = file.metadata().ok();
+                    #[cfg(windows)]
+                    let identity = file_id.and_then(|id| {
+                        // Windows can defer the writer's implicit update until
+                        // close. Set the final write time before recording it.
+                        file.set_modified(std::time::SystemTime::now()).ok()?;
+                        windows_file_snapshot(&file, id).ok()
+                    });
                     return Ok(SavedFile {
                         path,
                         bytes_written,
-                        published_identity: publication_identity(&file)
-                            .ok()
-                            .map(std::sync::Arc::new),
+                        published_identity: identity.map(std::sync::Arc::new),
                     });
                 }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -274,48 +307,60 @@ impl PendingFile {
     }
 }
 
-#[cfg(not(windows))]
-fn publication_identity(file: &fs::File) -> io::Result<booru_core::PublishedFileIdentity> {
-    file.metadata()
-}
-
 #[cfg(windows)]
-fn publication_identity(file: &fs::File) -> io::Result<booru_core::PublishedFileIdentity> {
-    // Windows can defer the writer's implicit update until its handle closes.
-    // Set the final write time before recording the published file's metadata.
-    file.set_modified(std::time::SystemTime::now())?;
-    windows_file_identity(file)
-}
-
-#[cfg(windows)]
+/// Read the identity and change times of an open Windows file.
 pub fn windows_file_identity(file: &fs::File) -> io::Result<booru_core::PublishedFileIdentity> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_BASIC_INFO, FILE_ID_INFO, FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
-    };
+    windows_file_snapshot(file, windows_file_id(file)?)
+}
 
-    let handle = file.as_raw_handle();
+#[cfg(windows)]
+fn windows_file_id(file: &fs::File) -> io::Result<FILE_ID_INFO> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FileIdInfo, GetFileInformationByHandleEx};
+
     let mut id = FILE_ID_INFO::default();
-    let mut info = FILE_BASIC_INFO::default();
-    // Both output buffers match their information class and the File owns the handle.
+    // The buffer matches the information class and File owns the handle.
     unsafe {
         if GetFileInformationByHandleEx(
-            handle,
+            file.as_raw_handle(),
             FileIdInfo,
             std::ptr::from_mut(&mut id).cast(),
             size_of::<FILE_ID_INFO>() as u32,
         ) == 0
-            || GetFileInformationByHandleEx(
-                handle,
-                FileBasicInfo,
-                std::ptr::from_mut(&mut info).cast(),
-                size_of::<FILE_BASIC_INFO>() as u32,
-            ) == 0
         {
             return Err(io::Error::last_os_error());
         }
     }
-    if id.FileId.Identifier == [0; 16] || info.LastWriteTime <= 0 || info.ChangeTime <= 0 {
+    if id.FileId.Identifier == [0; 16] {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(id)
+}
+
+#[cfg(windows)]
+fn windows_file_snapshot(
+    file: &fs::File,
+    id: FILE_ID_INFO,
+) -> io::Result<booru_core::PublishedFileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+    };
+
+    let mut info = FILE_BASIC_INFO::default();
+    // The buffer matches the information class and File owns the handle.
+    unsafe {
+        if GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    if info.LastWriteTime <= 0 || info.ChangeTime <= 0 {
         return Err(io::ErrorKind::Unsupported.into());
     }
     Ok(booru_core::PublishedFileIdentity {
