@@ -46,6 +46,7 @@
   import Editor from '../blacklist/Editor.svelte';
   import { t } from '../text/catalog';
   import { availabilityReason } from '../text/bridge';
+  import { canToggleExternalPlayer } from '../video/state';
   let editor = $state<Editor>();
   let counts = $state(0);
   let target = $state.raw<{ id: string | null }>();
@@ -574,7 +575,12 @@
                 <input
                   type="checkbox"
                   checked={!!preferences.playback[key as keyof typeof preferences.playback]}
-                  disabled={key === 'external' ? !!externalReason : !!animationReason}
+                  disabled={key === 'external'
+                    ? !canToggleExternalPlayer(
+                        api.capabilities.external_player,
+                        preferences.playback.external,
+                      )
+                    : !!animationReason}
                   onchange={(e) => {
                     const next = e.currentTarget.checked;
                     e.currentTarget.checked = !next;

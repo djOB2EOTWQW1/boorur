@@ -1,6 +1,6 @@
 import { availabilityReason } from '../text/bridge';
 import { t } from '../text/catalog';
-import type { Capabilities, Preferences, SearchPost } from '../bridge/types';
+import type { Availability, Capabilities, Preferences, SearchPost } from '../bridge/types';
 export type Bounds = {
   x: number;
   y: number;
@@ -9,6 +9,10 @@ export type Bounds = {
   viewport: number;
   feed: boolean;
 };
+export function canToggleExternalPlayer(status: Availability, selected: boolean): boolean {
+  return status === 'available' || (status === 'missing_external_mpv' && selected);
+}
+
 export function playbackReason(
   post: SearchPost,
   capabilities: Capabilities,

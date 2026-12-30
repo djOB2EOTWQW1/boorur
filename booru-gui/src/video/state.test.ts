@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { automatic, clip } from './state';
+import { automatic, canToggleExternalPlayer, clip } from './state';
 import { lookup } from '../actions/registry';
 import type { Preferences } from '../bridge/types';
 const prefs = {
@@ -40,4 +40,11 @@ it('keeps video shortcuts local', () => {
     expect(lookup(key, 'video')?.id).toMatch(/^video\./);
   expect(lookup('Tab', 'tags')?.id).toBe('tags.accept');
   expect(lookup('ArrowLeft', 'viewer')?.id).toBe('viewer.previous');
+});
+
+it('allows switching off a saved external player when mpv is missing', () => {
+  expect(canToggleExternalPlayer('available', false)).toBe(true);
+  expect(canToggleExternalPlayer('missing_external_mpv', true)).toBe(true);
+  expect(canToggleExternalPlayer('missing_external_mpv', false)).toBe(false);
+  expect(canToggleExternalPlayer('unsupported_platform', true)).toBe(false);
 });
