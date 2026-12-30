@@ -171,7 +171,12 @@ async fn facade_cancel_and_metadata_retry_keep_the_job_and_saved_file() {
         matches!(j.state, DownloadState::Succeeded)
     })
     .await;
-    assert_eq!(done.saved_file, Some(saved));
+    let done_file = done.saved_file.unwrap();
+    assert_eq!(done_file, saved);
+    assert!(Arc::ptr_eq(
+        done_file.published_identity.as_ref().unwrap(),
+        saved.published_identity.as_ref().unwrap(),
+    ));
     assert_eq!(media.originals.load(Ordering::Relaxed), 2);
     assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
     assert_eq!(

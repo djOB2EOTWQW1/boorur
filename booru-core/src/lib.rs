@@ -26,7 +26,8 @@ pub use autocomplete::{AutocompleteSession, AutocompleteState};
 pub use capabilities::{LimitParameter, SearchTagLimit, SiteCapabilities};
 pub use download::{
     DownloadControl, DownloadError, DownloadStore, DownloadStoreError, DownloadedPost, Original,
-    OriginalBody, OriginalError, OriginalSource, QueueDownloadStore, SavedFile, download_post,
+    OriginalBody, OriginalError, OriginalSource, PublishedFileIdentity, QueueDownloadStore,
+    SavedFile, download_post,
 };
 pub use facade::{
     AppFacade, FilteredPage, FilteredPageSummary, FilteredSample, FilteredSearchError,

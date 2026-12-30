@@ -6,12 +6,24 @@ use tokio::sync::watch;
 
 use crate::{DownloadDestination, DownloadPlanError, DownloadUnavailable, Post, PostId};
 
+#[cfg(not(windows))]
+pub type PublishedFileIdentity = std::fs::Metadata;
+
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct PublishedFileIdentity {
+    pub volume_serial: u64,
+    pub file_id: [u8; 16],
+    pub last_write_time: i64,
+    pub change_time: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct SavedFile {
     pub path: PathBuf,
     pub bytes_written: u64,
     /// Snapshot from the published handle, for platform-specific opener checks only.
-    pub published_metadata: Option<Arc<std::fs::Metadata>>,
+    pub published_identity: Option<Arc<PublishedFileIdentity>>,
 }
 
 // Preserve value equality for download results. Never use equality to authorize opening.

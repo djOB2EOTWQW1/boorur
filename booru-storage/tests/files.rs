@@ -325,7 +325,19 @@ fn publication_captures_metadata_from_the_file_handle() {
     let saved = FileStore::in_directory(dir.path())
         .save(&post("danbooru"), Some("png"), b"abc".as_slice())
         .unwrap();
-    let metadata = saved.published_metadata.as_ref().unwrap();
-    assert!(metadata.is_file());
-    assert_eq!(metadata.len(), saved.bytes_written);
+    let identity = saved.published_identity.as_deref().unwrap();
+    #[cfg(not(windows))]
+    {
+        assert!(identity.is_file());
+        assert_eq!(identity.len(), saved.bytes_written);
+    }
+    #[cfg(windows)]
+    {
+        let file = fs::File::open(&saved.path).unwrap();
+        assert_eq!(
+            *identity,
+            booru_storage::windows_file_identity(&file).unwrap()
+        );
+        assert_eq!(file.metadata().unwrap().len(), saved.bytes_written);
+    }
 }

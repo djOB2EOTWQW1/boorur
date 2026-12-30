@@ -20,6 +20,8 @@ pub use config::{AppConfig, ConfigError};
 pub use credentials::{CredentialError, SiteCredentials};
 pub use db::{MetadataStore, StorageError};
 pub use download::{DiskDownloadStore, local_download_date};
+#[cfg(windows)]
+pub use files::windows_file_identity;
 pub use files::{FileStore, FileStoreError};
 pub use paths::{AppPaths, ProjectDirsUnavailable};
 

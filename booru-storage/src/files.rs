@@ -254,7 +254,9 @@ impl PendingFile {
                     return Ok(SavedFile {
                         path,
                         bytes_written,
-                        published_metadata: file.metadata().ok().map(std::sync::Arc::new),
+                        published_identity: publication_identity(&file)
+                            .ok()
+                            .map(std::sync::Arc::new),
                     });
                 }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -270,4 +272,56 @@ impl PendingFile {
         }
         Err(FileStoreError::NamesExhausted { path: base_path })
     }
+}
+
+#[cfg(not(windows))]
+fn publication_identity(file: &fs::File) -> io::Result<booru_core::PublishedFileIdentity> {
+    file.metadata()
+}
+
+#[cfg(windows)]
+fn publication_identity(file: &fs::File) -> io::Result<booru_core::PublishedFileIdentity> {
+    // Windows can defer the writer's implicit update until its handle closes.
+    // Set the final write time before recording the published file's metadata.
+    file.set_modified(std::time::SystemTime::now())?;
+    windows_file_identity(file)
+}
+
+#[cfg(windows)]
+pub fn windows_file_identity(file: &fs::File) -> io::Result<booru_core::PublishedFileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FILE_ID_INFO, FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
+    };
+
+    let handle = file.as_raw_handle();
+    let mut id = FILE_ID_INFO::default();
+    let mut info = FILE_BASIC_INFO::default();
+    // Both output buffers match their information class and the File owns the handle.
+    unsafe {
+        if GetFileInformationByHandleEx(
+            handle,
+            FileIdInfo,
+            std::ptr::from_mut(&mut id).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        ) == 0
+            || GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                std::ptr::from_mut(&mut info).cast(),
+                size_of::<FILE_BASIC_INFO>() as u32,
+            ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    if id.FileId.Identifier == [0; 16] || info.LastWriteTime <= 0 || info.ChangeTime <= 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(booru_core::PublishedFileIdentity {
+        volume_serial: id.VolumeSerialNumber,
+        file_id: id.FileId.Identifier,
+        last_write_time: info.LastWriteTime,
+        change_time: info.ChangeTime,
+    })
 }
