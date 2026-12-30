@@ -1,10 +1,8 @@
 use super::dto::{Error, Reply, Result};
 use booru_core::{PostId, SavedFile};
-#[cfg(target_os = "linux")]
-use std::ffi::OsStr;
 use std::path::Path;
 #[cfg(any(target_os = "linux", windows))]
-use std::{fs, io::Read};
+use std::{ffi::OsStr, fs, io::Read};
 
 #[cfg(windows)]
 mod windows;
