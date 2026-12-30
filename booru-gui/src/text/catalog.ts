@@ -350,6 +350,7 @@ export const english = {
   'downloads.saveAs': 'Save as…',
   'downloads.browser': 'Open in browser',
   'downloads.complete': 'Downloaded',
+  'downloads.unsupportedSavedFile': 'The saved file format is unsupported.',
   'downloads.choose': 'Choose folder…',
   'downloads.noSource': 'No download available',
   'downloads.quality': 'Download quality',

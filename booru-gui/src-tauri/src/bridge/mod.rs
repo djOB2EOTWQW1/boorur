@@ -526,7 +526,7 @@ async fn bridge_call(
         }
         Command::OpenSaved { job_id } => {
             let file = state.with_client(&scope, |s| s.saved(&job_id))?;
-            tokio::task::spawn_blocking(move || open::launch(open::verified(&file)?.as_os_str()))
+            tokio::task::spawn_blocking(move || open::saved_file(&file))
                 .await
                 .map_err(|_| Error::OpenFailed)?
         }

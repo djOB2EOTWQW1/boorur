@@ -35,7 +35,7 @@ pub(super) struct Capabilities {
 }
 
 impl Capabilities {
-    fn for_platform(linux: bool, libmpv: bool, external_mpv: bool) -> Self {
+    fn for_platform(linux: bool, windows: bool, libmpv: bool, external_mpv: bool) -> Self {
         use Availability::*;
         let native = if linux {
             Available
@@ -52,7 +52,7 @@ impl Capabilities {
             animation: native,
             inline_playback: native,
             external_player: optional(external_mpv, MissingExternalMpv),
-            open_saved: native,
+            open_saved: if windows { Available } else { native },
             open_folder: native,
             open_link: native,
             copy_post: native,
@@ -66,11 +66,12 @@ impl Capabilities {
             #[cfg(target_os = "linux")]
             return Self::for_platform(
                 true,
+                false,
                 crate::playback::has_libmpv(),
                 crate::playback::has_external_mpv(),
             );
             #[cfg(not(target_os = "linux"))]
-            Self::for_platform(false, false, false)
+            Self::for_platform(false, cfg!(windows), false, false)
         })
     }
 
@@ -129,11 +130,11 @@ mod tests {
         ] {
             let cmd = serde_json::from_value(wire).unwrap();
             assert!(
-                Capabilities::for_platform(true, true, true)
+                Capabilities::for_platform(true, false, true, true)
                     .check_main(&cmd, || Ok(()))
                     .is_ok()
             );
-            let err = Capabilities::for_platform(false, false, false)
+            let err = Capabilities::for_platform(false, false, false, false)
                 .check_main(&cmd, || Ok(()))
                 .unwrap_err();
             assert_eq!(
@@ -143,15 +144,21 @@ mod tests {
                 })
             );
             assert!(matches!(
-                Capabilities::for_platform(false, false, false)
+                Capabilities::for_platform(false, false, false, false)
                     .check_main(&cmd, || Err(Error::Stale)),
                 Err(Error::Stale)
             ));
-            #[cfg(not(target_os = "linux"))]
-            assert!(matches!(
-                Capabilities::current().check_main(&cmd, || Ok(())),
-                Err(Error::CommandUnavailable { .. })
-            ));
+            let windows = Capabilities::for_platform(false, true, false, false);
+            let supported_on_windows = matches!(cmd, Command::OpenSaved { .. });
+            assert_eq!(
+                windows.check_main(&cmd, || Ok(())).is_ok(),
+                supported_on_windows
+            );
+            #[cfg(windows)]
+            assert_eq!(
+                Capabilities::current().check_main(&cmd, || Ok(())).is_ok(),
+                supported_on_windows
+            );
         }
 
         let malformed =
@@ -162,7 +169,7 @@ mod tests {
     #[test]
     fn missing_players_do_not_disable_viewer_or_animation() {
         use Availability::*;
-        let caps = Capabilities::for_platform(true, false, false);
+        let caps = Capabilities::for_platform(true, false, false, false);
         assert_eq!(caps.viewer, Available);
         assert_eq!(caps.detached_viewer, Available);
         assert_eq!(caps.animation, Available);
@@ -170,7 +177,7 @@ mod tests {
         assert_eq!(caps.external_player, MissingExternalMpv);
         assert_eq!(caps.memory, Available);
         assert_eq!(
-            Capabilities::for_platform(false, false, false).memory,
+            Capabilities::for_platform(false, true, false, false).memory,
             UnsupportedPlatform
         );
     }

@@ -1,0 +1,255 @@
+use super::{Error, Reply, Result, SavedFile, verify_format};
+use std::{
+    fs::{File, OpenOptions},
+    os::windows::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+    },
+    path::{Component, Path, PathBuf, Prefix},
+};
+use windows_sys::Win32::{
+    Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ,
+    },
+    System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    },
+    UI::{
+        Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+        WindowsAndMessaging::SW_SHOWNORMAL,
+    },
+};
+
+pub(super) fn open_saved(saved: &SavedFile) -> Result<Reply> {
+    open_with(saved, launch)
+}
+
+fn open_with(saved: &SavedFile, launch: impl FnOnce(&Path) -> Result<Reply>) -> Result<Reply> {
+    let path = shell_path(&saved.path)?;
+    let expected = saved
+        .published_identity
+        .as_deref()
+        .ok_or(Error::FileChanged)?;
+    // Pin each directory from the root down. A file handle alone does not pin the
+    // names of its ancestors. Open each component itself, including reparse points.
+    let mut directories = Vec::new();
+    for parent in path
+        .ancestors()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let directory = locked(parent, FILE_FLAG_BACKUP_SEMANTICS)?;
+        if !directory
+            .metadata()
+            .map_err(|_| Error::FileChanged)?
+            .is_dir()
+        {
+            return Err(Error::FileChanged);
+        }
+        directories.push(directory);
+    }
+    let mut file = locked(&path, 0)?;
+    let metadata = file.metadata().map_err(|_| Error::FileChanged)?;
+    if !metadata.is_file()
+        || metadata.len() != saved.bytes_written
+        || &booru_storage::windows_file_identity(&file).map_err(|_| Error::FileChanged)? != expected
+    {
+        return Err(Error::FileChanged);
+    }
+    verify_format(&mut file, &path)?;
+    // The association runs in another application and receives a path. Keep every
+    // handle until the synchronous shell handoff has returned.
+    let result = launch(&path);
+    drop(file);
+    drop(directories);
+    result
+}
+
+fn locked(path: &Path, flags: u32) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | flags)
+        .open(path)
+        .map_err(|_| Error::FileChanged)?;
+    if file
+        .metadata()
+        .map_err(|_| Error::FileChanged)?
+        .file_attributes()
+        & FILE_ATTRIBUTE_REPARSE_POINT
+        != 0
+    {
+        return Err(Error::FileChanged);
+    }
+    Ok(file)
+}
+
+fn shell_path(saved: &Path) -> Result<PathBuf> {
+    let mut components = saved.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Err(Error::FileChanged);
+    };
+    let (Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix.kind() else {
+        return Err(Error::FileChanged);
+    };
+    if components.next() != Some(Component::RootDir) || saved.file_name().is_none() {
+        return Err(Error::FileChanged);
+    }
+    // The Windows shell expects a DOS path. Convert canonical disk paths only
+    // when DOS normalization cannot reinterpret any component.
+    let mut path = PathBuf::from(format!("{}:\\", char::from(drive)));
+    for component in components {
+        let Component::Normal(name) = component else {
+            return Err(Error::FileChanged);
+        };
+        let bytes = name.as_encoded_bytes();
+        if bytes.ends_with(b".")
+            || bytes.ends_with(b" ")
+            || bytes.iter().any(|b| matches!(b, b':' | b'/' | b'\\' | 0))
+        {
+            return Err(Error::FileChanged);
+        }
+        path.push(name);
+    }
+    Ok(path)
+}
+
+fn launch(path: &Path) -> Result<Reply> {
+    let target: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows_sys::w!("open"),
+        lpFile: target.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // This runs on the bridge's blocking worker. Balance even S_FALSE with
+    // CoUninitialize and keep the path buffer alive throughout the shell call.
+    unsafe {
+        if CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        ) < 0
+        {
+            return Err(Error::OpenFailed);
+        }
+        let launched = ShellExecuteExW(&mut request) != 0;
+        CoUninitialize();
+        if launched {
+            Ok(Reply::Done)
+        } else {
+            Err(Error::OpenFailed)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use booru_core::{PostId, SiteId};
+    use booru_storage::FileStore;
+    use std::{fs, process::Command};
+
+    const PNG: &[u8] = include_bytes!("../../../icons/icon.png");
+
+    fn save(dir: &Path, extension: &str, data: &[u8]) -> SavedFile {
+        let id = PostId {
+            site: SiteId::new("danbooru").unwrap(),
+            number: 1,
+        };
+        FileStore::in_directory(dir)
+            .save(&id, Some(extension), data)
+            .unwrap()
+    }
+
+    fn rejected(saved: &SavedFile) -> Error {
+        open_with(saved, |_| panic!("a rejected path reached the shell"))
+            .expect_err("an unsafe path was accepted")
+    }
+
+    #[test]
+    fn verified_unicode_path_stays_pinned_until_the_shell_returns() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = fs::canonicalize(root.path()).unwrap().join("Мои загрузки");
+        let saved = save(&dir, "png", PNG);
+        let replacement = save(root.path(), "png", PNG);
+        let new_dir = root.path().join("moved");
+        let error = open_with(&saved, |path| {
+            assert_eq!(path, shell_path(&saved.path).unwrap());
+            assert_eq!(fs::read(path).unwrap(), PNG);
+            assert!(fs::rename(&dir, &new_dir).is_err());
+            assert!(fs::rename(&replacement.path, path).is_err());
+            assert!(fs::OpenOptions::new().write(true).open(path).is_err());
+            assert!(fs::remove_file(path).is_err());
+            Err(Error::OpenFailed)
+        });
+        assert!(matches!(error, Err(Error::OpenFailed)));
+        assert!(matches!(
+            open_with(&saved, |_| Ok(Reply::Done)),
+            Ok(Reply::Done)
+        ));
+        fs::rename(&dir, &new_dir).unwrap();
+    }
+
+    #[test]
+    fn missing_replaced_and_edited_files_are_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let saved = save(root.path(), "png", PNG);
+        let edited = save(root.path(), "png", PNG);
+        let original = saved.path.with_extension("old");
+        fs::rename(&saved.path, &original).unwrap();
+        assert!(matches!(rejected(&saved), Error::FileChanged));
+        fs::copy(&original, &saved.path).unwrap();
+        assert!(matches!(rejected(&saved), Error::FileChanged));
+
+        let mut bytes = PNG.to_vec();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&edited.path, &bytes).unwrap();
+        assert!(matches!(rejected(&edited), Error::FileChanged));
+    }
+
+    #[test]
+    fn unsupported_extension_or_signature_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let wrong_extension = save(root.path(), "jpg", PNG);
+        let unknown_signature = save(root.path(), "png", b"unrecognized media");
+        assert!(matches!(
+            rejected(&wrong_extension),
+            Error::UnsupportedImage
+        ));
+        assert!(matches!(
+            rejected(&unknown_signature),
+            Error::UnsupportedImage
+        ));
+    }
+
+    #[test]
+    fn an_ancestor_junction_cannot_redirect_to_the_original_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("downloads");
+        let saved = save(&dir, "png", PNG);
+        let moved = root.path().join("moved");
+        fs::rename(&dir, &moved).unwrap();
+        let output = Command::new("powershell.exe")
+            .args([
+                "-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:BOORUR_TEST_JUNCTION -Target $env:BOORUR_TEST_TARGET -ErrorAction Stop",
+            ])
+            .env("BOORUR_TEST_JUNCTION", &dir)
+            .env("BOORUR_TEST_TARGET", &moved)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read(&saved.path).unwrap(), PNG);
+        assert!(matches!(rejected(&saved), Error::FileChanged));
+        fs::remove_dir(&dir).unwrap();
+    }
+}

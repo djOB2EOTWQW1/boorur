@@ -1,6 +1,12 @@
 use super::dto::{Error, Reply, Result};
 use booru_core::SavedFile;
+#[cfg(not(any(target_os = "linux", windows)))]
+use std::ffi::OsStr;
+#[cfg(any(target_os = "linux", windows))]
 use std::{ffi::OsStr, fs, io::Read, path::Path};
+
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "linux")]
 fn matches(saved: &SavedFile, metadata: &fs::Metadata) -> bool {
@@ -9,22 +15,18 @@ fn matches(saved: &SavedFile, metadata: &fs::Metadata) -> bool {
     metadata.is_file()
         && metadata.len() == saved.bytes_written
         && saved
-            .published_metadata
+            .published_identity
             .as_deref()
             .is_some_and(|original| identity(original) == identity(metadata))
 }
-#[cfg(not(target_os = "linux"))]
-fn matches(_: &SavedFile, _: &fs::Metadata) -> bool {
-    false
-}
 
+#[cfg(target_os = "linux")]
 pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
     let path = &saved.path;
     let metadata = fs::symlink_metadata(path).map_err(|_| Error::FileChanged)?;
     if !path.is_absolute() || !matches(saved, &metadata) {
         return Err(Error::FileChanged);
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o111 != 0 {
@@ -35,6 +37,12 @@ pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
     if !matches(saved, &file.metadata().map_err(|_| Error::FileChanged)?) {
         return Err(Error::FileChanged);
     }
+    verify_format(&mut file, path)?;
+    Ok(path)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn verify_format(file: &mut fs::File, path: &Path) -> Result<()> {
     let mut header = Vec::new();
     file.by_ref()
         .take(8192)
@@ -54,7 +62,19 @@ pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
     ) {
         return Err(Error::UnsupportedImage);
     }
-    Ok(path)
+    Ok(())
+}
+
+pub(super) fn saved_file(saved: &SavedFile) -> Result<Reply> {
+    #[cfg(target_os = "linux")]
+    return launch(verified(saved)?.as_os_str());
+    #[cfg(windows)]
+    return windows::open_saved(saved);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = saved;
+        Err(Error::OpenFailed)
+    }
 }
 
 pub(super) fn launch(target: &OsStr) -> Result<Reply> {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Details from '../search/Details.svelte';
-  import type { Client } from '../bridge/client';
+  import { BridgeFailure, type Client } from '../bridge/client';
   import type { Job } from '../bridge/types';
   import { availabilityReason, bridgeErrors } from '../text/bridge';
   import { t } from '../text/catalog';
@@ -26,7 +26,10 @@
     try {
       await api.openSaved(job.job_id);
     } catch (e) {
-      error = describe(e);
+      error =
+        e instanceof BridgeFailure && e.detail.code === 'unsupported_image'
+          ? t('downloads.unsupportedSavedFile')
+          : describe(e);
     } finally {
       busy = false;
     }
