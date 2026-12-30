@@ -1,28 +1,67 @@
 use super::{Error, Reply, Result, SavedFile, verify_format};
 use std::{
+    ffi::{OsStr, OsString},
     fs::{File, OpenOptions},
     os::windows::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
     },
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Component, Components, Path, PathBuf, Prefix},
 };
-use windows_sys::Win32::{
-    Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_READ,
+use windows_sys::{
+    Win32::{
+        Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_READ,
+        },
+        System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        },
+        UI::{
+            Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
     },
-    System::Com::{
-        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-    },
-    UI::{
-        Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
-        WindowsAndMessaging::SW_SHOWNORMAL,
-    },
+    core::PCWSTR,
 };
 
 pub(super) fn open_saved(saved: &SavedFile) -> Result<Reply> {
-    open_with(saved, launch)
+    open_with(saved, |path| {
+        launch(path.as_os_str(), windows_sys::w!("open"))
+    })
+}
+
+#[cfg(not(any(test, feature = "bridge-offline")))]
+pub(super) fn open_page(url: &str) -> Result<Reply> {
+    launch(url.as_ref(), windows_sys::w!("open"))
+}
+
+pub(super) fn open_folder(path: &Path) -> Result<Reply> {
+    let path = folder_shell_path(path)?;
+    launch(path.as_os_str(), windows_sys::w!("explore"))
+}
+
+fn folder_shell_path(path: &Path) -> Result<PathBuf> {
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return Err(Error::InvalidFolder);
+    };
+    let root = match prefix.kind() {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => disk_root(drive),
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            let mut root = OsString::from(r"\\");
+            root.push(server);
+            root.push("\\");
+            root.push(share);
+            root.push("\\");
+            root.into()
+        }
+        _ => return Err(Error::InvalidFolder),
+    };
+    if components.next() != Some(Component::RootDir) {
+        return Err(Error::InvalidFolder);
+    }
+    append_shell_components(root, components).ok_or(Error::InvalidFolder)
 }
 
 fn open_with(saved: &SavedFile, launch: impl FnOnce(&Path) -> Result<Reply>) -> Result<Reply> {
@@ -100,29 +139,36 @@ fn shell_path(saved: &Path) -> Result<PathBuf> {
     }
     // The Windows shell expects a DOS path. Convert canonical disk paths only
     // when DOS normalization cannot reinterpret any component.
-    let mut path = PathBuf::from(format!("{}:\\", char::from(drive)));
+    append_shell_components(disk_root(drive), components).ok_or(Error::FileChanged)
+}
+
+fn disk_root(drive: u8) -> PathBuf {
+    PathBuf::from(format!("{}:\\", char::from(drive)))
+}
+
+fn append_shell_components(mut path: PathBuf, components: Components<'_>) -> Option<PathBuf> {
     for component in components {
         let Component::Normal(name) = component else {
-            return Err(Error::FileChanged);
+            return None;
         };
         let bytes = name.as_encoded_bytes();
         if bytes.ends_with(b".")
             || bytes.ends_with(b" ")
             || bytes.iter().any(|b| matches!(b, b':' | b'/' | b'\\' | 0))
         {
-            return Err(Error::FileChanged);
+            return None;
         }
         path.push(name);
     }
-    Ok(path)
+    Some(path)
 }
 
-fn launch(path: &Path) -> Result<Reply> {
-    let target: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+fn launch(target: &OsStr, verb: PCWSTR) -> Result<Reply> {
+    let target: Vec<u16> = target.encode_wide().chain([0]).collect();
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-        lpVerb: windows_sys::w!("open"),
+        lpVerb: verb,
         lpFile: target.as_ptr(),
         nShow: SW_SHOWNORMAL,
         ..Default::default()
@@ -169,6 +215,27 @@ mod tests {
     fn rejected(saved: &SavedFile) -> Error {
         open_with(saved, |_| panic!("a rejected path reached the shell"))
             .expect_err("an unsafe path was accepted")
+    }
+
+    #[test]
+    fn folder_paths_preserve_unicode_and_normalize_canonical_locations_for_the_shell() {
+        for (input, expected) in [
+            (r"C:\", r"C:\"),
+            (r"\\?\C:\Профили\Мои загрузки", r"C:\Профили\Мои загрузки"),
+            (r"\\?\UNC\server\share\cache", r"\\server\share\cache"),
+            (r"\\server\share", r"\\server\share\"),
+        ] {
+            assert_eq!(
+                folder_shell_path(Path::new(input)).unwrap(),
+                Path::new(expected)
+            );
+        }
+        for input in [r"C:cache", r"\\.\C:\cache", r"\\?\C:\cache."] {
+            assert!(matches!(
+                folder_shell_path(Path::new(input)),
+                Err(Error::InvalidFolder)
+            ));
+        }
     }
 
     #[test]

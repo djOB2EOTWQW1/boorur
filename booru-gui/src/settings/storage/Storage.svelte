@@ -51,7 +51,9 @@
         e instanceof BridgeFailure && e.detail.code === 'post_active'
           ? t.busy
           : e instanceof BridgeFailure && e.detail.code === 'invalid_folder'
-            ? t.folder
+            ? action?.kind === 'open_folder'
+              ? t.openUnavailable
+              : t.folder
             : describe(e);
       if (action?.kind === 'policy') {
         const updated = await service({ kind: 'inventory' }).catch(() => undefined);

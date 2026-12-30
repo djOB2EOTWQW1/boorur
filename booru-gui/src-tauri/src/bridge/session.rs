@@ -19,6 +19,7 @@ use std::{
 
 use super::{
     dto::{self, Command, Error, Event, Reply, Result},
+    open::Page,
     preview::{MAX_VISIBLE, Registry},
 };
 #[cfg(not(feature = "bridge-offline"))]
@@ -901,7 +902,7 @@ impl Session {
             .session_bookmark_post(self.id()?, selected)
             .map_err(|_| Error::Stale)?;
         match field {
-            Field::Page => self.public_page(key),
+            Field::Page => self.public_page(key).map(|page| page.url()),
             Field::Image => image(
                 post.id.site.as_str(),
                 post.download_url().map_err(|_| Error::Unavailable)?,
@@ -915,15 +916,8 @@ impl Session {
             Field::Id => Ok(post.id.number.to_string()),
         }
     }
-    pub fn public_page(&self, key: &str) -> Result<String> {
-        let id = &self.downloadable(key)?.post().id;
-        let base = match id.site.as_str() {
-            "danbooru" => "https://danbooru.donmai.us/posts/",
-            "yande.re" => "https://yande.re/post/show/",
-            "gelbooru" => "https://gelbooru.com/index.php?page=post&s=view&id=",
-            _ => return Err(Error::UnknownSite),
-        };
-        Ok(format!("{base}{}", id.number))
+    pub(super) fn public_page(&self, key: &str) -> Result<Page> {
+        Page::post(&self.downloadable(key)?.post().id)
     }
     pub fn saved(&self, key: &str) -> Result<booru_core::SavedFile> {
         let id = self.job(key)?;

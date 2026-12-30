@@ -4,6 +4,7 @@ import { capabilitiesFixture } from './capabilities.fixture';
 import { feedActionAvailable } from '../actions/availability';
 import { resolveKey } from '../actions/keyboard';
 import { imageGesture } from '../actions/pointer';
+import { activate } from '../actions/registry';
 import { imageMenu } from '../menu/image';
 import { playbackReason } from '../video/state';
 import type { Capabilities, Command, SearchPost, Update, WireUpdate, Card } from './types';
@@ -350,6 +351,14 @@ it.each(['available', 'unsupported_platform'] as const)(
     };
     const enabled = feedActionAvailable(api.capabilities);
     expect(resolveKey(key, false, 'feed', enabled)).toBe(available ? 'feed.view' : undefined);
+    activate({ 'post.openPage': ['F8'] });
+    try {
+      expect(resolveKey({ ...key, key: 'F8' }, false, 'feed', enabled)).toBe(
+        available ? 'post.openPage' : undefined,
+      );
+    } finally {
+      activate({});
+    }
     expect(imageGesture({ ...key, button: 0, detail: 2 }, enabled)).toBe(
       available ? 'feed.view' : undefined,
     );
@@ -359,7 +368,7 @@ it.each(['available', 'unsupported_platform'] as const)(
     const operations = [
       ['viewer', () => api.viewer('a', false, rows, 0)],
       ['viewer', () => api.viewer('a', true, rows, 0)],
-      ['open_post', () => api.openPost('a')],
+      ['open_post', () => api.openPost('a'), { selection: 'a' }],
       ['copy_post', () => api.copyPost('a', 'id')],
       ['open_saved', () => api.openSaved('1')],
       [
@@ -373,17 +382,21 @@ it.each(['available', 'unsupported_platform'] as const)(
             false,
           ),
       ],
-      ['service', () => settings.service({ kind: 'open_folder', class: 'settings' })],
-      ['service', () => settings.service({ kind: 'github' })],
-      ['service', () => settings.service({ kind: 'issue' })],
+      [
+        'service',
+        () => settings.service({ kind: 'open_folder', class: 'settings' }),
+        { action: { kind: 'open_folder', class: 'settings' } },
+      ],
+      ['service', () => settings.service({ kind: 'github' }), { action: { kind: 'github' } }],
+      ['service', () => settings.service({ kind: 'issue' }), { action: { kind: 'issue' } }],
     ] as const;
-    for (const [op, call] of operations) {
+    for (const [op, call, fields] of operations) {
       invoke.mockClear();
       if (available) {
         await expect(call()).resolves.toBeNull();
         expect(invoke).toHaveBeenCalledWith(
           'bridge_call',
-          expect.objectContaining({ command: expect.objectContaining({ op }) }),
+          expect.objectContaining({ command: expect.objectContaining({ op, ...fields }) }),
         );
       } else {
         await expect(call()).rejects.toMatchObject({

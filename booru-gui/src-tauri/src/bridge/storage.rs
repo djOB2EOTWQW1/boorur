@@ -52,6 +52,17 @@ pub(in crate::bridge) enum Action {
     Github {},
     Issue {},
 }
+
+impl Action {
+    fn about_page(&self) -> Option<open::Page> {
+        match self {
+            Self::Github {} => Some(open::Page::Github),
+            Self::Issue {} => Some(open::Page::Issue),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::bridge) enum Class {
@@ -62,6 +73,16 @@ pub(in crate::bridge) enum Class {
     Images,
 }
 impl Class {
+    fn directory(self, paths: &AppPaths, images: Option<PathBuf>) -> Result<PathBuf> {
+        Ok(match self {
+            Self::Metadata => paths.data_dir().to_owned(),
+            Self::Settings => paths.config_dir().to_owned(),
+            Self::Cache => paths.cache_dir().to_owned(),
+            Self::Downloads => paths.downloads_dir(),
+            Self::Images => images.ok_or(Error::InvalidFolder)?,
+        })
+    }
+
     fn movable(self) -> Result<DataClass> {
         match self {
             Self::Metadata => Ok(DataClass::Metadata),
@@ -69,6 +90,89 @@ impl Class {
             Self::Cache => Ok(DataClass::CacheDatabase),
             _ => Err(Error::InvalidArguments),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path};
+
+    #[test]
+    fn about_actions_resolve_fixed_https_targets() {
+        for (kind, expected) in [
+            ("github", "https://github.com/djOB2EOTWQW1/boorur"),
+            ("issue", "https://github.com/djOB2EOTWQW1/boorur/issues/new"),
+        ] {
+            let action: Action = serde_json::from_value(json!({"kind":kind})).unwrap();
+            let record = |page: open::Page| assert_eq!(page.url(), expected);
+            record(action.about_page().unwrap());
+            assert!(
+                serde_json::from_value::<Action>(
+                    json!({"kind":kind,"url":"https://example.invalid/"})
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn open_folder_classes_pass_existing_directories_and_report_failures() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let paths = AppPaths::new(root.join("settings"), root.join("data"), root.join("cache"));
+        let images = root.join("Мои изображения");
+        for (class, expected) in [
+            ("metadata", root.join("data")),
+            ("settings", root.join("settings")),
+            ("cache", root.join("cache")),
+            ("downloads", root.join("data/downloads")),
+            ("images", images.clone()),
+        ] {
+            fs::create_dir_all(&expected).unwrap();
+            let action: Action =
+                serde_json::from_value(json!({"kind":"open_folder","class":class})).unwrap();
+            let Action::OpenFolder { class } = action else {
+                panic!("expected a folder action")
+            };
+            let path = class.directory(&paths, Some(images.clone())).unwrap();
+            assert!(matches!(
+                open::folder_with(&path, |target| {
+                    assert_eq!(target, expected);
+                    Ok(Reply::Done)
+                }),
+                Ok(Reply::Done)
+            ));
+        }
+        assert!(matches!(
+            Class::Images.directory(&paths, None),
+            Err(Error::InvalidFolder)
+        ));
+        assert!(matches!(
+            open::folder_with(&images, |_| Err(Error::OpenFailed)),
+            Err(Error::OpenFailed)
+        ));
+        fs::remove_dir(&images).unwrap();
+        let rejected = |_: &Path| panic!("an invalid folder reached the launcher");
+        assert!(matches!(
+            open::folder_with(&images, rejected),
+            Err(Error::InvalidFolder)
+        ));
+        fs::write(&images, b"not a directory").unwrap();
+        assert!(matches!(
+            open::folder_with(&images, rejected),
+            Err(Error::InvalidFolder)
+        ));
+        assert!(matches!(
+            open::folder_with(Path::new("."), rejected),
+            Err(Error::InvalidFolder)
+        ));
+        assert!(
+            serde_json::from_value::<Action>(
+                json!({"kind":"open_folder","class":"images","path":images})
+            )
+            .is_err()
+        );
     }
 }
 pub(in crate::bridge) fn cache(paths: &AppPaths) -> Result<(DiskThumbnailCache, PreferenceStore)> {
@@ -200,7 +304,7 @@ pub(in crate::bridge) async fn run(
         let caps = super::super::capabilities::Capabilities::current();
         match action {
             Action::OpenFolder { .. } => caps.open_folder.require(),
-            Action::Github {} | Action::Issue {} => caps.open_link.require(),
+            _ if action.about_page().is_some() => caps.open_link.require(),
             _ => Ok(()),
         }
     })?;
@@ -254,6 +358,9 @@ pub(in crate::bridge) async fn run(
     tokio::task::spawn_blocking(move || -> Result<Reply> {
         let state = app.state::<Bridge>();
         state.with_settings(&client, |_| Ok(()))?;
+        if let Some(page) = action.about_page() {
+            return open::page(page);
+        }
         match action {
             Action::Favorites { site } => state.with_settings(&client, |s| {
                 let site = super::preferences::site_id(&site)?;
@@ -285,8 +392,6 @@ pub(in crate::bridge) async fn run(
                 })?;
                 Ok(Reply::Service(json!({"text":text,"token":token})))
             }
-            Action::Github {} => open::page("https://github.com/djOB2EOTWQW1/boorur"),
-            Action::Issue {} => open::page("https://github.com/djOB2EOTWQW1/boorur/issues/new"),
             Action::Inventory {} => {
                 let rows = booru_storage::inventory(&paths)
                     .map_err(|_| Error::Unavailable)?
@@ -305,19 +410,7 @@ pub(in crate::bridge) async fn run(
                 "images":images.map(|p|p.display().to_string())
                 })))
             }
-            Action::OpenFolder { class } => {
-                let path = match class {
-                    Class::Metadata => paths.data_dir().to_owned(),
-                    Class::Settings => paths.config_dir().to_owned(),
-                    Class::Cache => paths.cache_dir().to_owned(),
-                    Class::Downloads => paths.downloads_dir(),
-                    Class::Images => images.ok_or(Error::InvalidFolder)?,
-                };
-                if !path.is_absolute() || !path.is_dir() {
-                    return Err(Error::InvalidFolder);
-                }
-                open::launch(path.as_os_str())
-            }
+            Action::OpenFolder { class } => open::folder(&class.directory(&paths, images)?),
             _ => cache.maintain(|store| {
                 match action {
                     Action::Policy { revision, cache } => {

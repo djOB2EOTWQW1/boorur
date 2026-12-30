@@ -45,6 +45,7 @@ impl Capabilities {
         let optional = |present: bool, missing| {
             if linux && !present { missing } else { native }
         };
+        let shell = if windows { Available } else { native };
         Self {
             viewer: native,
             detached_viewer: native,
@@ -52,9 +53,9 @@ impl Capabilities {
             animation: native,
             inline_playback: native,
             external_player: optional(external_mpv, MissingExternalMpv),
-            open_saved: if windows { Available } else { native },
-            open_folder: native,
-            open_link: native,
+            open_saved: shell,
+            open_folder: shell,
+            open_link: shell,
             copy_post: native,
             memory: native,
         }
@@ -149,7 +150,8 @@ mod tests {
                 Err(Error::Stale)
             ));
             let windows = Capabilities::for_platform(false, true, false, false);
-            let supported_on_windows = matches!(cmd, Command::OpenSaved { .. });
+            let supported_on_windows =
+                matches!(cmd, Command::OpenSaved { .. } | Command::OpenPost { .. });
             assert_eq!(
                 windows.check_main(&cmd, || Ok(())).is_ok(),
                 supported_on_windows
@@ -180,5 +182,19 @@ mod tests {
             Capabilities::for_platform(false, true, false, false).memory,
             UnsupportedPlatform
         );
+    }
+
+    #[test]
+    fn links_and_folders_are_available_on_linux_and_windows() {
+        use Availability::*;
+        for (linux, windows, expected) in [
+            (true, false, Available),
+            (false, true, Available),
+            (false, false, UnsupportedPlatform),
+        ] {
+            let caps = Capabilities::for_platform(linux, windows, false, false);
+            assert_eq!(caps.open_link, expected);
+            assert_eq!(caps.open_folder, expected);
+        }
     }
 }

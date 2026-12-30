@@ -1584,18 +1584,10 @@ async fn native_choice_rechecks_selection_revision_and_uses_the_confirmed_root()
 
 #[tokio::test]
 #[cfg(target_os = "linux")]
-async fn open_targets_are_resolved_by_rust_and_reject_replacement() {
+async fn saved_file_targets_are_resolved_by_rust_and_reject_replacement() {
     let mut c = Client::new();
     let page = c.page(&c.open().await, 1).await;
     let key = page["posts"][0]["selection"].as_str().unwrap();
-    let url = c
-        .bridge
-        .with_client(&c.scope(), |s| s.public_page(key))
-        .unwrap();
-    assert_eq!(
-        url,
-        format!("https://danbooru.donmai.us/posts/{}", u64::MAX)
-    );
     let file = || c.bridge.with_client(&c.scope(), |s| s.saved("1"));
     assert!(file().is_err());
     c.call(json!({"op":"enqueue","selection":key}))
@@ -1613,20 +1605,68 @@ async fn open_targets_are_resolved_by_rust_and_reject_replacement() {
     std::fs::remove_file(&saved.path).unwrap();
     std::fs::copy(&old, &saved.path).unwrap();
     assert!(open::verified(&saved).is_err());
-    c.call(json!({"op":"set_ratings","ratings":[]}))
-        .await
+}
+
+#[tokio::test]
+async fn opening_post_pages_resolves_only_current_selections() {
+    let c = Client::new();
+    let mut previous: Option<String> = None;
+    for (site, prefix) in [
+        ("danbooru", "https://danbooru.donmai.us/posts/"),
+        ("yande.re", "https://yande.re/post/show/"),
+        (
+            "gelbooru",
+            "https://gelbooru.com/index.php?page=post&s=view&id=",
+        ),
+    ] {
+        let opened = c.call(json!({"op":"open","site":site})).await.unwrap();
+        let page = c.page(&opened["context"], 1).await;
+        let key = page["posts"][0]["selection"].as_str().unwrap();
+        assert!(matches!(
+            c.bridge.open_post_page(&c.scope(), key, |page| {
+                assert_eq!(page.url(), format!("{prefix}{}", u64::MAX));
+                Ok(Reply::Done)
+            }),
+            Ok(Reply::Done)
+        ));
+        if let Some(old) = previous.replace(key.to_owned()) {
+            assert!(matches!(
+                c.bridge.open_post_page(&c.scope(), &old, |_| {
+                    panic!("a selection from the previous site reached the launcher")
+                }),
+                Err(Error::UnknownSelection)
+            ));
+        }
+    }
+    let key = previous.unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
         .unwrap();
     assert!(
         c.bridge
-            .with_client(&c.scope(), |s| s.public_page(key))
+            .open_post_page(&settings, &key, |_| {
+                panic!("a command from another window reached the launcher")
+            })
             .is_err()
     );
+    c.call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert!(matches!(
+        c.bridge.open_post_page(&c.scope(), &key, |_| {
+            panic!("a post excluded by the current ratings reached the launcher")
+        }),
+        Err(Error::UnknownSelection)
+    ));
 }
 
 #[test]
 fn offline_page_handler_never_launches_an_external_browser() {
     assert!(matches!(
-        open::page("https://example.invalid/"),
+        open::page(open::Page::Github),
         Err(Error::Unavailable)
     ));
 }

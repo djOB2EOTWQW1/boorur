@@ -31,7 +31,7 @@ Linux and Windows support search, thumbnails, the post preview panel, bookmarks,
 | Native animation and video playback in the feed, preview panel, and viewer | Available. Built-in video requires `libmpv.so.2` | Unavailable |
 | External video player | `/usr/bin/mpv`, launched explicitly in regular tabs | Unavailable |
 | Open a saved file from a completed download | Available through `gio` | Available through the system file association for verified local files |
-| Open folders or links from Boorur | Available through `gio` | Unavailable |
+| Open application folders and links from Boorur | Available through `gio` | Available through File Explorer and the default browser |
 | Copy post fields from the image menu | Available | Unavailable |
 | Unload idle tabs | Available | Available |
 | Unload tabs using a memory limit | Available with PSS measurements | Unavailable |

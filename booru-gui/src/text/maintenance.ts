@@ -1,3 +1,5 @@
+import { t } from './catalog';
+
 export const logText = {
   logs: 'Logs',
   diagnostics: 'Diagnostics',
@@ -23,6 +25,7 @@ export const storageText = {
   usage: 'Locations and usage',
   refresh: 'Refresh',
   open: 'Open folder',
+  openUnavailable: t('bridge.folder_unavailable'),
   move: 'Move…',
   unknown: 'Unavailable',
   memory: 'Memory only',

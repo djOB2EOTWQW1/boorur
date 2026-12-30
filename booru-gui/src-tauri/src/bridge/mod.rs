@@ -35,6 +35,16 @@ struct Bridge {
 }
 
 impl Bridge {
+    fn open_post_page(
+        &self,
+        scope: &str,
+        selection: &str,
+        launch: impl FnOnce(open::Page) -> Result<Reply>,
+    ) -> Result<Reply> {
+        let page = self.with_client(scope, |s| s.public_page(selection))?;
+        launch(page)
+    }
+
     // Restrict the lock to synchronous state transitions, even for long requests.
     fn with_client<T>(&self, client: &str, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
         let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
@@ -545,10 +555,13 @@ async fn bridge_call(
             recv.await.map_err(|_| Error::Unavailable)?
         }
         Command::OpenPost { selection } => {
-            let url = state.with_client(&scope, |s| s.public_page(&selection))?;
-            tokio::task::spawn_blocking(move || open::page(&url))
-                .await
-                .map_err(|_| Error::OpenFailed)?
+            let app = window.app_handle().clone();
+            tokio::task::spawn_blocking(move || {
+                app.state::<Bridge>()
+                    .open_post_page(&scope, &selection, open::page)
+            })
+            .await
+            .map_err(|_| Error::OpenFailed)?
         }
         Command::SaveAs {
             selection,

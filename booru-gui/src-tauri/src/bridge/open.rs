@@ -1,11 +1,44 @@
 use super::dto::{Error, Reply, Result};
-use booru_core::SavedFile;
+use booru_core::{PostId, SavedFile};
+#[cfg(target_os = "linux")]
 use std::ffi::OsStr;
+use std::path::Path;
 #[cfg(any(target_os = "linux", windows))]
-use std::{fs, io::Read, path::Path};
+use std::{fs, io::Read};
 
 #[cfg(windows)]
 mod windows;
+
+pub(super) enum Page {
+    Danbooru(u64),
+    Yandere(u64),
+    Gelbooru(u64),
+    Github,
+    Issue,
+}
+
+impl Page {
+    pub(super) fn post(id: &PostId) -> Result<Self> {
+        Ok(match id.site.as_str() {
+            "danbooru" => Self::Danbooru(id.number),
+            "yande.re" => Self::Yandere(id.number),
+            "gelbooru" => Self::Gelbooru(id.number),
+            _ => return Err(Error::UnknownSite),
+        })
+    }
+
+    pub(super) fn url(&self) -> String {
+        match self {
+            Self::Danbooru(id) => format!("https://danbooru.donmai.us/posts/{id}"),
+            Self::Yandere(id) => format!("https://yande.re/post/show/{id}"),
+            Self::Gelbooru(id) => {
+                format!("https://gelbooru.com/index.php?page=post&s=view&id={id}")
+            }
+            Self::Github => "https://github.com/djOB2EOTWQW1/boorur".into(),
+            Self::Issue => "https://github.com/djOB2EOTWQW1/boorur/issues/new".into(),
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn matches(saved: &SavedFile, metadata: &fs::Metadata) -> bool {
@@ -66,7 +99,7 @@ fn verify_format(file: &mut fs::File, path: &Path) -> Result<()> {
 
 pub(super) fn saved_file(saved: &SavedFile) -> Result<Reply> {
     #[cfg(target_os = "linux")]
-    return launch(verified(saved)?.as_os_str());
+    return gio_open(verified(saved)?.as_os_str());
     #[cfg(windows)]
     return windows::open_saved(saved);
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -76,8 +109,8 @@ pub(super) fn saved_file(saved: &SavedFile) -> Result<Reply> {
     }
 }
 
-pub(super) fn launch(target: &OsStr) -> Result<Reply> {
-    #[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
+fn gio_open(target: &OsStr) -> Result<Reply> {
     if std::process::Command::new("/usr/bin/gio")
         .arg("open")
         .arg(target)
@@ -89,17 +122,46 @@ pub(super) fn launch(target: &OsStr) -> Result<Reply> {
     {
         return Ok(Reply::Done);
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = target;
     Err(Error::OpenFailed)
 }
 
-pub(super) fn page(url: &str) -> Result<Reply> {
+pub(super) fn page(page: Page) -> Result<Reply> {
     #[cfg(any(test, feature = "bridge-offline"))]
     {
-        let _ = url;
+        let _ = page;
         Err(Error::Unavailable)
     }
-    #[cfg(not(any(test, feature = "bridge-offline")))]
-    launch(url.as_ref())
+    #[cfg(all(target_os = "linux", not(any(test, feature = "bridge-offline"))))]
+    return gio_open(page.url().as_ref());
+    #[cfg(all(windows, not(any(test, feature = "bridge-offline"))))]
+    return windows::open_page(&page.url());
+    #[cfg(not(any(test, feature = "bridge-offline", target_os = "linux", windows)))]
+    {
+        let _ = page;
+        Err(Error::OpenFailed)
+    }
+}
+
+pub(super) fn folder(path: &Path) -> Result<Reply> {
+    folder_with(path, |path| {
+        #[cfg(target_os = "linux")]
+        return gio_open(path.as_os_str());
+        #[cfg(windows)]
+        return windows::open_folder(path);
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = path;
+            Err(Error::OpenFailed)
+        }
+    })
+}
+
+pub(super) fn folder_with(
+    path: &Path,
+    launch: impl FnOnce(&Path) -> Result<Reply>,
+) -> Result<Reply> {
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(Error::InvalidFolder);
+    }
+    launch(path)
 }

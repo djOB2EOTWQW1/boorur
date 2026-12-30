@@ -333,6 +333,7 @@ export const english = {
   'bridge.missing_original_url': 'No original file is available.',
   'bridge.original_failed': 'Could not retrieve the requested file.',
   'bridge.invalid_folder': 'Choose a local folder with a valid UTF-8 path.',
+  'bridge.folder_unavailable': 'This folder is missing or unavailable.',
   'bridge.cleanup_failed':
     'Limits saved. Could not trim the cache. Check disk access and apply the limits again.',
   'bridge.file_failed': 'Could not save the file.',
