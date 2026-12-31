@@ -375,6 +375,11 @@ type Operations = {
     { added: boolean; download_failed: boolean },
   ];
   bookmark_list: [{ view: string; query: string; recent: boolean; offset: number }, LibraryPage];
+  bookmark_keys: [{ revision: string; view: string; query: string }, { keys: string[] }];
+  bookmark_remove: [
+    { revision: string; view: string; query: string; keys: string[]; from_folder: boolean },
+    null,
+  ];
   bookmark_visible: [{ revision: string; keys: string[] }, { images: (string | null)[] }];
   bookmark_release: [{}, null];
   bookmark_edit: [{ revision: string; edit: BookmarkEdit }, null];

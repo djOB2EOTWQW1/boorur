@@ -67,6 +67,18 @@ pub enum Command {
         recent: bool,
         offset: usize,
     },
+    BookmarkKeys {
+        revision: String,
+        view: String,
+        query: String,
+    },
+    BookmarkRemove {
+        revision: String,
+        view: String,
+        query: String,
+        keys: Vec<String>,
+        from_folder: bool,
+    },
     BookmarkVisible {
         revision: String,
         keys: Vec<String>,

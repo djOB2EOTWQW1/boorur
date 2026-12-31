@@ -247,6 +247,8 @@ impl Bridge {
             cmd @ (Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
             | Command::BookmarkList { .. }
+            | Command::BookmarkKeys { .. }
+            | Command::BookmarkRemove { .. }
             | Command::BookmarkVisible { .. }
             | Command::BookmarkEdit { .. }
             | Command::BookmarkRelease) => {
@@ -254,6 +256,8 @@ impl Bridge {
                     Command::BookmarkPrepare { .. } => "prepare",
                     Command::BookmarkSave { .. } => "save",
                     Command::BookmarkList { .. } => "list",
+                    Command::BookmarkKeys { .. } => "keys",
+                    Command::BookmarkRemove { .. } => "remove",
                     Command::BookmarkVisible { .. } => "preview",
                     Command::BookmarkEdit { .. } => "edit",
                     _ => "release",

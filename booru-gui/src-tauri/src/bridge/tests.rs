@@ -1966,6 +1966,91 @@ async fn account_rotation_does_not_invalidate_local_library() {
     assert_eq!(c.call(list).await.unwrap(), page);
 }
 
+#[tokio::test]
+async fn bulk_bookmark_selection_spans_pages_and_excludes_late_matches() {
+    use booru_core::{PostId, Rating, Tag};
+    use booru_storage::{AppPaths, MetadataStore};
+
+    let c = Client::new();
+    let root = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            Ok(s.offline_root.as_ref().unwrap().path().to_owned())
+        })
+        .unwrap();
+    let paths = AppPaths::new(root.join("config"), root.join("data"), root.join("cache"));
+    let mut db = MetadataStore::open(&paths).unwrap();
+    let sites = ["danbooru", "yande.re", "gelbooru"];
+    let make = |number, site: &str, rating| {
+        booru_core::Post::new(
+            PostId {
+                site: booru_core::SiteId::new(site).unwrap(),
+                number,
+            },
+            vec![Tag::new("batch").unwrap()],
+            rating,
+            None,
+            None,
+        )
+    };
+    for n in 0..5_000 {
+        let site = sites[n % sites.len()];
+        let number = (n / sites.len()) as u64 + 1;
+        let rating = if site == "yande.re" {
+            Rating::Safe
+        } else {
+            Rating::General
+        };
+        db.save_bookmark(&make(number, site, rating), &[], None)
+            .unwrap();
+    }
+    db.save_bookmark(&make(10_000, "danbooru", Rating::Explicit), &[], None)
+        .unwrap();
+
+    let list =
+        json!({"op":"bookmark_list","view":"unsorted","query":"batch","recent":true,"offset":0});
+    let page = c.call(list.clone()).await.unwrap();
+    assert_eq!(page["posts"].as_array().unwrap().len(), 200);
+    assert_eq!(page["total"], 5000);
+    let keys = c
+        .call(json!({
+            "op":"bookmark_keys","revision":page["revision"],"view":"unsorted","query":"batch"
+        }))
+        .await
+        .unwrap();
+    let mut selected = keys["keys"].as_array().unwrap().clone();
+    assert_eq!(selected.len(), 5000);
+    for site in sites {
+        assert!(selected.contains(&json!(format!("{site}:1"))));
+    }
+    selected.retain(|key| key != "yande.re:1");
+
+    // A late match never becomes part of the confirmed selection.
+    db.save_bookmark(&make(10_001, "danbooru", Rating::General), &[], None)
+        .unwrap();
+    let action = json!({
+        "op":"bookmark_remove","revision":page["revision"],"view":"unsorted","query":"batch",
+        "keys":selected,"from_folder":false
+    });
+    let mut stale_selection = action.clone();
+    stale_selection["keys"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("gelbooru:99999"));
+    assert!(matches!(c.call(stale_selection).await, Err(Error::Stale)));
+    let unchanged = c.call(list.clone()).await.unwrap();
+    assert_eq!(unchanged["total"], 5001);
+    assert!(matches!(c.call(action.clone()).await, Err(Error::Stale)));
+    let mut action = action;
+    action["revision"] = unchanged["revision"].clone();
+    c.call(action.clone()).await.unwrap();
+    assert!(matches!(c.call(action).await, Err(Error::Stale)));
+    let remaining = c.call(list).await.unwrap();
+    assert_eq!(remaining["total"], 2);
+    assert_eq!(remaining["posts"][0]["key"], "danbooru:10001");
+    assert_eq!(remaining["posts"][1]["key"], "yande.re:1");
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_view_is_independent_of_focus_and_expires_on_reset() {

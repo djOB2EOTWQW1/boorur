@@ -24,6 +24,19 @@
     site = $state<Site | ''>(''),
     chosen = $state(''),
     target = $state('');
+  let selecting = $state(false);
+  let selected = $state.raw(new Set<string>());
+  let confirmation = $state.raw<{
+    revision: string;
+    view: string;
+    query: string;
+    keys: string[];
+    from_folder: boolean;
+    folderName: string;
+  }>();
+  let cancelButton = $state<HTMLButtonElement>();
+  let selectionButton = $state<HTMLButtonElement>();
+  let selectionScope = '';
   let scroll = $state<HTMLDivElement>(),
     dialog: HTMLDialogElement;
   let width = $state(0),
@@ -66,8 +79,11 @@
   }
   let request = 0;
   $effect(() => {
-    void revision;
-    void refresh;
+    const scope = JSON.stringify([view, query, revision, refresh]);
+    if (scope !== selectionScope) {
+      selectionScope = scope;
+      selected = new Set();
+    }
     const id = ++request;
     const params = { view, query, recent };
     const previous = restore?.view === view ? restore : undefined;
@@ -98,6 +114,8 @@
                   scroll?.querySelectorAll<HTMLButtonElement>('[data-bookmark]') ?? [],
                 ).find((node) => node.dataset.bookmark === previous.focus);
                 item?.focus({ preventScroll: true });
+              } else if (selecting && id === request) {
+                selectionButton?.focus({ preventScroll: true });
               }
             }
             if (showRules) {
@@ -117,6 +135,67 @@
       clearTimeout(timer);
     };
   });
+  function toggleSelectionMode() {
+    selecting = !selecting;
+    selected = new Set();
+  }
+  function toggleBookmark(key: string) {
+    const next = new Set(selected);
+    if (!next.delete(key)) next.add(key);
+    selected = next;
+  }
+  async function selectAll() {
+    if (!page?.total || busy) return;
+    const id = request;
+    busy = true;
+    error = '';
+    try {
+      const result = await api.bookmarks({
+        op: 'bookmark_keys',
+        revision: page.revision,
+        view,
+        query,
+      });
+      if (request === id) selected = new Set(result.keys);
+    } catch (e) {
+      if (request === id) error = describe(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function confirmRemoval(fromFolder: boolean) {
+    if (!page || busy || !selected.size || (fromFolder && !current)) return;
+    confirmation = {
+      revision: page.revision,
+      view,
+      query,
+      keys: [...selected],
+      from_folder: fromFolder,
+      folderName: current?.name ?? '',
+    };
+    open('remove_selected');
+    await tick();
+    cancelButton?.focus();
+  }
+  async function removeSelected() {
+    if (!confirmation || busy) return;
+    const { revision, view, query, keys, from_folder } = confirmation;
+    busy = true;
+    try {
+      await api.bookmarks({ op: 'bookmark_remove', revision, view, query, keys, from_folder });
+      rememberView();
+      dialog.close();
+      refresh++;
+    } catch (e) {
+      rememberView();
+      dialog.close();
+      refresh++;
+      await tick();
+      error = describe(e);
+    } finally {
+      busy = false;
+    }
+  }
   async function exchange() {
     if (!page || busy) return;
     busy = true;
@@ -311,12 +390,38 @@
             •••
           </button>{/if}
         <small>{page.total}</small>
+        <button
+          bind:this={selectionButton}
+          disabled={busy || (!selecting && !page.total)}
+          onclick={toggleSelectionMode}
+        >
+          {t(selecting ? 'bmDoneSelecting' : 'bmSelect')}
+        </button>
         <select aria-label={t('bmPosts')} bind:value={recent}>
           <option value={true}>{t('bmRecent')}</option><option value={false}>
             {t('bmManual')}
           </option>
         </select>
       </header>
+      {#if selecting}
+        <div class="selection">
+          <span role="status">{t('bmCount', { count: selected.size })}</span>
+          <button disabled={busy || !page.total} onclick={selectAll}>
+            {t('bmSelectAll', { count: page.total })}
+          </button>
+          <button disabled={busy || !selected.size} onclick={() => (selected = new Set())}>
+            {t('bmClearSelection')}
+          </button>
+          {#if current}
+            <button disabled={busy || !selected.size} onclick={() => confirmRemoval(true)}>
+              {t('bmRemoveLink')}
+            </button>
+          {/if}
+          <button disabled={busy || !selected.size} onclick={() => confirmRemoval(false)}>
+            {t('bmDeleteSelected')}
+          </button>
+        </div>
+      {/if}
       {#if error}<span role="alert">
           {error}<button onclick={() => refresh++}>{t('settings.retry')}</button>
         </span>{/if}
@@ -338,15 +443,19 @@
               {@const uri = images.get(item.key)}
               <button
                 class:folder={!!item.folder}
+                class:selected={selecting && selected.has(item.key)}
+                aria-pressed={selecting && !item.folder ? selected.has(item.key) : undefined}
+                disabled={selecting && busy && !item.folder}
                 class="bookmark"
                 data-bookmark={item.key}
                 style:height={range.size - 6 + 'px'}
                 title={item.label}
                 onclick={() => {
                   if (item.folder) view = item.folder;
+                  else if (selecting) toggleBookmark(item.key);
                   else open('post', item.key);
                 }}
-                draggable="true"
+                draggable={!selecting}
                 ondragstart={(e) =>
                   start(e, item.folder ? 'folder' : 'post', item.folder ?? item.key)}
                 ondragend={() => (drag = undefined)}
@@ -377,7 +486,16 @@
       {error}<button onclick={() => refresh++}>{t('settings.retry')}</button>
     </span>{:else}{t('settings.loading')}{/if}
 </div>
-<dialog bind:this={dialog} aria-label={t('settings.startup.bookmarks')}>
+<dialog
+  bind:this={dialog}
+  aria-label={t('settings.startup.bookmarks')}
+  oncancel={(event) => {
+    if (mode === 'remove_selected' && busy) event.preventDefault();
+  }}
+  onclose={() => {
+    if (!dialog.open) confirmation = undefined;
+  }}
+>
   {#if page}
     <div class="actions">
       {#if mode === 'create' || mode === 'rename'}
@@ -509,6 +627,17 @@
             </button>
           </div>{/if}
         <button onclick={() => (mode = 'delete')}>{t('bmDeletePost')}</button>
+      {:else if mode === 'remove_selected' && confirmation}
+        <h3>
+          {t(confirmation.from_folder ? 'bmConfirmRemoveSelected' : 'bmConfirmDeleteSelected', {
+            count: confirmation.keys.length,
+            folder: confirmation.folderName,
+          })}
+        </h3>
+        {#if !confirmation.from_folder}<p>{t('bmKeepDownloads')}</p>{/if}
+        <button disabled={busy} onclick={removeSelected}>
+          {t(confirmation.from_folder ? 'bmRemoveLink' : 'bmDeleteSelected')}
+        </button>
       {:else if mode === 'delete' || mode === 'delete_folder'}
         <h3>
           {mode === 'delete'
@@ -528,7 +657,13 @@
           {t('bmConfirm')}
         </button>
       {/if}
-      <button onclick={() => dialog.close()}>{t('ruleCancel')}</button>
+      <button
+        bind:this={cancelButton}
+        disabled={mode === 'remove_selected' && busy}
+        onclick={() => dialog.close()}
+      >
+        {t('ruleCancel')}
+      </button>
     </div>
   {/if}
 </dialog>
@@ -643,6 +778,18 @@
   .bookmark span {
     font-size: 0.8rem;
     padding: 0 0.5rem;
+  }
+  .selection {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding-bottom: 0.45rem;
+  }
+  .bookmark.selected {
+    background: var(--surface-active);
+    color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
   .bookmark.folder {
     background: var(--surface);

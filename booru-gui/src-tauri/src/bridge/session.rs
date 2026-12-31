@@ -1100,6 +1100,8 @@ impl Session {
             Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
             | Command::BookmarkList { .. }
+            | Command::BookmarkKeys { .. }
+            | Command::BookmarkRemove { .. }
             | Command::BookmarkVisible { .. }
             | Command::BookmarkEdit { .. }
             | Command::BookmarkRelease

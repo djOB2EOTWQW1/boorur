@@ -333,6 +333,57 @@ impl Bridge {
                 recent,
                 offset,
             } => worker(move || list(&db, &p, &view, &query, recent, offset)).await?,
+            Command::BookmarkKeys {
+                revision,
+                view: scope,
+                query,
+            } if revision == rev => {
+                let scope = view(&scope)?;
+                worker(move || {
+                    let keys = db
+                        .bookmark_keys(scope, |s| ratings(&p, s), &query)?
+                        .iter()
+                        .map(post_key)
+                        .collect::<Vec<_>>();
+                    Ok(json!({ "keys": keys }))
+                })
+                .await?
+            }
+            Command::BookmarkRemove {
+                revision,
+                view: scope,
+                query,
+                keys,
+                from_folder,
+            } if revision == rev => {
+                let scope = view(&scope)?;
+                let keys = keys
+                    .iter()
+                    .map(|key| post_id(key))
+                    .collect::<Result<Vec<_>>>()?;
+                let (permit, preferences) = self.with_client(client, |s| {
+                    check(s)?;
+                    Ok((s.begin_bookmark_commit(), s.directory_writer()))
+                })?;
+                worker(move || {
+                    db.remove_bookmarks_checked(
+                        scope,
+                        |site| ratings(&p, site),
+                        &query,
+                        &keys,
+                        from_folder,
+                        || {
+                            let guard = permit.lock().unwrap();
+                            let prefs = preferences.try_lock().ok()?;
+                            (*guard && prefs.snapshot().revision == p.revision)
+                                .then_some((guard, prefs))
+                        },
+                    )?;
+                    Ok(())
+                })
+                .await?;
+                return Ok(Reply::Done);
+            }
             Command::BookmarkVisible { revision, keys } if revision == rev => {
                 if keys.len() > MAX_VISIBLE {
                     return Err(Error::PreviewCapacity);
