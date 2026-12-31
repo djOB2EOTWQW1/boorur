@@ -834,21 +834,49 @@ impl AppFacade {
         id: SessionId,
         selection: &VisiblePost,
     ) -> Result<Option<impl Future<Output = FilteredSample> + Send + use<>>, HiddenSelection> {
+        Ok(self
+            .session_panel_previews(id, selection, crate::PanelPreviewQuality::Sample)?
+            .next()
+            .map(|(_, load)| load))
+    }
+
+    pub fn session_panel_previews(
+        &self,
+        id: SessionId,
+        selection: &VisiblePost,
+        quality: crate::PanelPreviewQuality,
+    ) -> Result<
+        impl Iterator<
+            Item = (
+                crate::ViewerStep,
+                impl Future<Output = FilteredSample> + Send + use<>,
+            ),
+        > + use<>,
+        HiddenSelection,
+    > {
         let (session, post) = self.tab_selection(id, selection)?;
-        let mut focus = session.focus_lease(selection)?;
-        let mut revoked = selection.revoked();
-        Ok(self.sample(&post).map(|sample| async move {
-            tokio::select! {
-                biased;
-                _ = focus.changed() => None,
-                _ = revoked.changed() => None,
-                result = sample => {
-                    let current = matches!(focus.has_changed(), Ok(false))
-                        && matches!(revoked.has_changed(), Ok(false));
-                    current.then_some(result)
-                },
-            }
-        }))
+        let focus = session.focus_lease(selection)?;
+        let revoked = selection.revoked();
+        let candidates = quality.renditions(post.post()).collect::<Vec<_>>();
+        let mut loads = Vec::with_capacity(candidates.len());
+        for (step, url) in candidates {
+            let load = self.fetch_panel_image(url.to_owned());
+            let mut focus = focus.clone();
+            let mut revoked = revoked.clone();
+            loads.push((step, async move {
+                tokio::select! {
+                    biased;
+                    _ = focus.changed() => None,
+                    _ = revoked.changed() => None,
+                    result = load => {
+                        let current = matches!(focus.has_changed(), Ok(false))
+                            && matches!(revoked.has_changed(), Ok(false));
+                        current.then_some(result)
+                    },
+                }
+            }));
+        }
+        Ok(loads.into_iter())
     }
 
     pub fn site(&mut self) -> Option<&mut SiteSession> {
@@ -907,10 +935,16 @@ impl AppFacade {
         &self,
         selected: &SelectedPost,
     ) -> Option<impl Future<Output = Result<Vec<u8>, crate::ThumbnailError>> + Send + use<>> {
-        let url = selected.post().sample_url()?.to_owned();
+        Some(self.fetch_panel_image(selected.post().sample_url()?.to_owned()))
+    }
+
+    fn fetch_panel_image(
+        &self,
+        url: String,
+    ) -> impl Future<Output = Result<Vec<u8>, crate::ThumbnailError>> + Send + use<> {
         let source = self.thumbnail_source.clone();
         let budget = self.preview_budget.clone();
-        Some(async move {
+        async move {
             let _slot = budget.acquire().await.expect("preview budget stays open");
             match source.fetch(&url).await? {
                 bytes if bytes.is_empty() => Err(crate::ThumbnailError::Empty),
@@ -919,7 +953,7 @@ impl AppFacade {
                 }
                 bytes => Ok(bytes),
             }
-        })
+        }
     }
 
     /// A started download owns its selection and can outlive the site session.

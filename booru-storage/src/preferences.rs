@@ -271,6 +271,11 @@ pub struct GuiPreferences {
     )]
     pub viewer: ViewerPreferences,
     #[serde(
+        with = "StoredPanelPreviewQuality",
+        skip_serializing_if = "default_panel_preview_quality"
+    )]
+    pub panel_preview_quality: booru_core::PanelPreviewQuality,
+    #[serde(
         deserialize_with = "settings_object",
         skip_serializing_if = "PlaybackPreferences::is_default"
     )]
@@ -282,6 +287,18 @@ pub struct GuiPreferences {
     pub downloads: DownloadPreferences,
     #[serde(deserialize_with = "read_ratings")]
     ratings: BTreeMap<String, Vec<StoredRating>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "booru_core::PanelPreviewQuality", rename_all = "snake_case")]
+pub enum StoredPanelPreviewQuality {
+    Thumbnail,
+    Sample,
+    Original,
+}
+
+fn default_panel_preview_quality(value: &booru_core::PanelPreviewQuality) -> bool {
+    *value == booru_core::PanelPreviewQuality::default()
 }
 
 fn is_enabled(value: &bool) -> bool {
@@ -309,6 +326,7 @@ impl Default for GuiPreferences {
             welcome_completed: false,
             bookmark_original: false,
             viewer: Default::default(),
+            panel_preview_quality: Default::default(),
             playback: Default::default(),
             downloads: DownloadPreferences::default(),
             ratings: BTreeMap::new(),

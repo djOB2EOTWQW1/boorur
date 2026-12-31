@@ -33,7 +33,7 @@ pub use preferences::personalization;
 pub use preferences::{
     CacheSettings, Density, DownloadPreferences, GuiPreferences, HistoryPolicy, InterfaceScale,
     Language, PlaybackPreferences, PreferenceError, PreferenceSnapshot, PreferenceStore, Startup,
-    Theme, ViewerMode, ViewerPreferences,
+    StoredPanelPreviewQuality, Theme, ViewerMode, ViewerPreferences,
 };
 
 mod rules;

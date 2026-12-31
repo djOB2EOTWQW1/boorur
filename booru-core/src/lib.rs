@@ -33,6 +33,8 @@ pub use facade::{
     AppFacade, FilteredPage, FilteredPageSummary, FilteredSample, FilteredSearchError,
     HiddenSelection, SearchPage, SelectedPost, SessionDownloadError, SiteSession,
 };
+mod panel_preview;
+pub use panel_preview::PanelPreviewQuality;
 pub use post::{DownloadUnavailable, MediaFormat, MediaKind, MediaMetadata, Post, PostId};
 pub use provider::{
     PageRequest, PostPage, Provider, ProviderError, SkipReason, SkippedPost, TagSuggestion,
