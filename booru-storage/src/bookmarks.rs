@@ -340,65 +340,86 @@ impl MetadataStore {
         offset: usize,
         limit: usize,
     ) -> Result<(Vec<Post>, usize), BookmarkError> {
-        let (join, filter, folder, order) = match view {
-            BookmarkView::All => ("", "", None, "p.position"),
-            BookmarkView::Unsorted => (
-                "",
-                "WHERE NOT EXISTS(SELECT 1 FROM bookmark_members m WHERE m.site=p.site AND m.number=p.number)",
-                None,
-                "p.position",
-            ),
-            BookmarkView::Folder(f) => (
-                "JOIN bookmark_members m USING(site,number)",
-                "WHERE m.folder=?1",
-                Some(f.to_string()),
-                "m.position",
-            ),
-        };
-        let (serial, order) = if recent {
-            ("JOIN bookmark_added a USING(site,number)", "a.serial DESC")
-        } else {
-            ("", order)
-        };
-        let sql = format!(
-            "SELECT p.site,p.number,p.rating FROM bookmark_posts p {join} {serial} {filter} ORDER BY {order},p.site,p.number"
-        );
-        let needle = query.trim().to_lowercase();
-        let mut keys = self.connection.prepare(&sql)?;
-        let mut snapshots = self
-            .connection
-            .prepare("SELECT metadata FROM bookmark_posts WHERE site=?1 AND number=?2")?;
-        let mut rows = keys.query(rusqlite::params_from_iter(folder))?;
         let mut posts = Vec::new();
-        let mut total = 0;
-        while let Some(row) = rows.next()? {
-            let id = post_key(row.get(0)?, row.get(1)?)?;
-            let rating = parse_rating(&row.get::<_, String>(2)?)?;
-            if !ratings(&id.site).allows(rating) {
-                continue;
-            }
-            let include = total >= offset && posts.len() < limit;
-            if include || !needle.is_empty() {
-                let raw: String = snapshots
-                    .query_row((id.site.as_str(), id.number.to_be_bytes()), |r| r.get(0))?;
-                let metadata: BookmarkMetadata = serde_json::from_str(&raw)?;
-                let post = metadata.into_post(id, rating)?;
-                if !needle.is_empty()
-                    && !format!("{}:{}", post.id.site, post.id.number).contains(&needle)
-                    && !post
-                        .tags
-                        .iter()
-                        .any(|tag| tag.as_str().to_lowercase().contains(&needle))
-                {
-                    continue;
-                }
-                if include {
-                    posts.push(post)
-                }
-            }
-            total += 1;
-        }
+        let total = scan_bookmarks(
+            &self.connection,
+            view,
+            ratings,
+            recent,
+            query,
+            offset..offset.saturating_add(limit),
+            |_, post| posts.extend(post),
+        )?;
         Ok((posts, total))
+    }
+
+    pub fn bookmark_keys(
+        &self,
+        view: BookmarkView,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+        query: &str,
+    ) -> Result<Vec<PostId>, BookmarkError> {
+        let mut keys = Vec::new();
+        scan_bookmarks(
+            &self.connection,
+            view,
+            ratings,
+            false,
+            query,
+            0..0,
+            |id, _| {
+                keys.push(id);
+            },
+        )?;
+        Ok(keys)
+    }
+
+    /// Apply a frozen selection only while all entries still match its scope.
+    pub fn remove_bookmarks_checked<A>(
+        &mut self,
+        view: BookmarkView,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+        query: &str,
+        keys: &[PostId],
+        from_folder: bool,
+        authorize: impl FnOnce() -> Option<A>,
+    ) -> Result<(), BookmarkError> {
+        let folder = match (from_folder, view) {
+            (true, BookmarkView::Folder(folder)) => Some(folder.to_string()),
+            (true, _) => return Err(BookmarkError::InvalidData),
+            (false, _) => None,
+        };
+        let mut pending: HashSet<_> = keys.iter().collect();
+        if pending.is_empty() || pending.len() != keys.len() {
+            return Err(BookmarkError::InvalidData);
+        }
+        let tx = self.bookmark_write()?;
+        scan_bookmarks(&tx, view, ratings, false, query, 0..0, |id, _| {
+            pending.remove(&id);
+        })?;
+        if !pending.is_empty() {
+            return Err(BookmarkError::Missing);
+        }
+        {
+            let sql = if folder.is_some() {
+                "DELETE FROM bookmark_members WHERE site=?1 AND number=?2 AND folder=?3"
+            } else {
+                "DELETE FROM bookmark_posts WHERE site=?1 AND number=?2"
+            };
+            let mut statement = tx.prepare(sql)?;
+            for id in keys {
+                let key = (id.site.as_str(), id.number.to_be_bytes());
+                let count = if let Some(folder) = &folder {
+                    statement.execute((key.0, key.1, folder))?
+                } else {
+                    statement.execute(key)?
+                };
+                changed(count)?;
+            }
+        }
+        let _authorization = authorize().ok_or(BookmarkError::Revoked)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Reorder within the selected library view.
@@ -484,6 +505,76 @@ impl MetadataStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?)
     }
+}
+
+fn scan_bookmarks(
+    conn: &Connection,
+    view: BookmarkView,
+    ratings: impl Fn(&SiteId) -> RatingSelection,
+    recent: bool,
+    query: &str,
+    page: std::ops::Range<usize>,
+    mut visit: impl FnMut(PostId, Option<Post>),
+) -> Result<usize, BookmarkError> {
+    let (join, filter, folder, order) = match view {
+        BookmarkView::All => ("", "", None, "p.position"),
+        BookmarkView::Unsorted => (
+            "",
+            "WHERE NOT EXISTS(SELECT 1 FROM bookmark_members m WHERE m.site=p.site AND m.number=p.number)",
+            None,
+            "p.position",
+        ),
+        BookmarkView::Folder(f) => (
+            "JOIN bookmark_members m USING(site,number)",
+            "WHERE m.folder=?1",
+            Some(f.to_string()),
+            "m.position",
+        ),
+    };
+    let (serial, order) = if recent {
+        ("JOIN bookmark_added a USING(site,number)", "a.serial DESC")
+    } else {
+        ("", order)
+    };
+    let sql = format!(
+        "SELECT p.site,p.number,p.rating FROM bookmark_posts p {join} {serial} {filter} ORDER BY {order},p.site,p.number"
+    );
+    let needle = query.trim().to_lowercase();
+    let mut keys = conn.prepare(&sql)?;
+    let mut snapshots =
+        conn.prepare("SELECT metadata FROM bookmark_posts WHERE site=?1 AND number=?2")?;
+    let mut rows = keys.query(rusqlite::params_from_iter(folder))?;
+    let mut total = 0;
+    while let Some(row) = rows.next()? {
+        let id = post_key(row.get(0)?, row.get(1)?)?;
+        let rating = parse_rating(&row.get::<_, String>(2)?)?;
+        if !ratings(&id.site).allows(rating) {
+            continue;
+        }
+        let include = page.contains(&total);
+        let mut item = None;
+        if include || !needle.is_empty() {
+            let raw: String =
+                snapshots.query_row((id.site.as_str(), id.number.to_be_bytes()), |r| r.get(0))?;
+            let metadata: BookmarkMetadata = serde_json::from_str(&raw)?;
+            let post = metadata.into_post(id.clone(), rating)?;
+            if !needle.is_empty()
+                && !format!("{}:{}", id.site, id.number).contains(&needle)
+                && !post
+                    .tags
+                    .iter()
+                    .any(|tag| tag.as_str().to_lowercase().contains(&needle))
+            {
+                continue;
+            }
+            if include {
+                item = Some(post);
+            }
+        }
+        visit(id, item);
+        total += 1;
+    }
+    Ok(total)
 }
 
 fn has_memberships(conn: &Connection, id: &PostId) -> Result<bool, BookmarkError> {

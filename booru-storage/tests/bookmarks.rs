@@ -554,3 +554,87 @@ fn local_page_filters_before_offset_and_reads_only_returned_metadata() {
         .unwrap();
     assert_eq!((rows[0].id.number, total), (1, 202));
 }
+
+#[test]
+fn bulk_removal_rolls_back_and_keeps_originals_and_other_memberships() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let source = store.create_bookmark_folder(None, "Source").unwrap();
+    let other = store.create_bookmark_folder(None, "Other").unwrap();
+    let a = post("a", Rating::Safe);
+    let b = post("b", Rating::Safe);
+    let hidden = post("hidden", Rating::Explicit);
+    store
+        .save_bookmark(&a, &[source, other], Some(PREVIEW))
+        .unwrap();
+    store.save_bookmark(&b, &[source], Some(PREVIEW)).unwrap();
+    store.save_bookmark(&hidden, &[source], None).unwrap();
+    store.set_bookmark_cover(source, Some(&a.id)).unwrap();
+    store.set_bookmark_cover(other, Some(&a.id)).unwrap();
+    store.save_post(&a).unwrap();
+    let original = root.path().join("original.gif");
+    std::fs::write(&original, PREVIEW).unwrap();
+
+    let scope = BookmarkView::Folder(source);
+    let keys = store.bookmark_keys(scope, defaults, "one").unwrap();
+    assert_eq!(keys, [a.id.clone(), b.id.clone()]);
+    assert!(matches!(
+        store.remove_bookmarks_checked(scope, defaults, "one", &keys, true, || None::<()>),
+        Err(booru_storage::BookmarkError::Revoked)
+    ));
+    let db = rusqlite::Connection::open(paths.metadata_file()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_b BEFORE DELETE ON bookmark_members WHEN OLD.site='b'
+         BEGIN SELECT RAISE(ABORT, 'test IO failure'); END;",
+    )
+    .unwrap();
+    assert!(matches!(
+        store.remove_bookmarks_checked(scope, defaults, "one", &keys, true, || Some(())),
+        Err(booru_storage::BookmarkError::Sqlite(_))
+    ));
+    assert_eq!(store.bookmark_keys(scope, defaults, "").unwrap(), keys);
+    assert!(store.bookmark_cover(source, defaults).unwrap().is_some());
+    db.execute_batch("DROP TRIGGER reject_b").unwrap();
+
+    store
+        .remove_bookmarks_checked(scope, defaults, "one", &keys, true, || Some(()))
+        .unwrap();
+    assert!(store.bookmark_keys(scope, defaults, "").unwrap().is_empty());
+    assert_eq!(store.bookmark_memberships(&a.id).unwrap(), [other]);
+    assert!(store.bookmark_cover(source, defaults).unwrap().is_none());
+    assert!(store.bookmark_cover(other, defaults).unwrap().is_some());
+    assert_eq!(
+        store
+            .bookmark_keys(BookmarkView::Unsorted, defaults, "")
+            .unwrap(),
+        std::slice::from_ref(&b.id)
+    );
+    assert!(store.bookmark_thumbnail(&a.id, defaults).unwrap().is_some());
+
+    store
+        .remove_bookmarks_checked(BookmarkView::All, defaults, "", &keys, false, || Some(()))
+        .unwrap();
+    drop(store);
+    let mut store = MetadataStore::open(&paths).unwrap();
+    assert!(
+        store
+            .bookmark_keys(BookmarkView::All, defaults, "")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .bookmark_keys(
+                scope,
+                |_| RatingSelection::Explicit([Rating::Explicit].into()),
+                ""
+            )
+            .unwrap(),
+        [hidden.id]
+    );
+    assert!(store.bookmark_memberships(&a.id).unwrap().is_empty());
+    assert!(store.bookmark_cover(other, defaults).unwrap().is_none());
+    assert!(store.get_post(&a.id).unwrap().is_some());
+    assert_eq!(std::fs::read(original).unwrap(), PREVIEW);
+}
