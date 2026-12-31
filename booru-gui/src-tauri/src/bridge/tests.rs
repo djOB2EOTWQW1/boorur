@@ -1944,6 +1944,83 @@ fn copy_only_canonical_public_image_hosts() {
     assert!(clipboard::image("gelbooru", ok).is_err());
 }
 
+#[tokio::test]
+async fn copy_post_writes_only_current_nonempty_public_fields() {
+    use clipboard::Field;
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c
+        .call(json!({"op":"search","tags":["clipboard"],"page":1,"size":50,"context":context,"revision":1}))
+        .await
+        .unwrap();
+    let key = page["posts"][0]["selection"].as_str().unwrap();
+    let no_original = page["posts"][1]["selection"].as_str().unwrap();
+    let scope = c.scope();
+    for (field, expected) in [
+        (Field::Id, "18446744073709551615"),
+        (Field::Tags, "небо 星𠮷"),
+        (
+            Field::Page,
+            "https://danbooru.donmai.us/posts/18446744073709551615",
+        ),
+        (Field::Image, "https://cdn.donmai.us/original/clipboard.png"),
+    ] {
+        let mut writes = 0;
+        let result = c.bridge.copy_post(&scope, key, field, |text| {
+            writes += 1;
+            assert_eq!(text, expected);
+            Ok(())
+        });
+        assert!(matches!(result, Ok(Reply::Done)));
+        assert_eq!(writes, 1);
+    }
+
+    for (error, code) in [
+        (Error::ClipboardBusy, "clipboard_busy"),
+        (Error::ClipboardFailed, "clipboard_failed"),
+    ] {
+        let error = c
+            .bridge
+            .copy_post(&scope, key, Field::Id, |_| Err(error))
+            .unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), json!({"code":code}));
+    }
+    let never_write = |_: &str| panic!("the clipboard was reached");
+    assert!(matches!(
+        c.bridge
+            .copy_post(&scope, no_original, Field::Tags, never_write),
+        Err(Error::ClipboardEmpty)
+    ));
+    assert!(matches!(
+        c.bridge
+            .copy_post(&scope, no_original, Field::Image, never_write),
+        Err(Error::MissingOriginalUrl)
+    ));
+    assert!(matches!(
+        c.bridge
+            .copy_post("different-client:0", key, Field::Id, never_write),
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
+        clipboard::validate("first\0second"),
+        Err(Error::ClipboardFailed)
+    ));
+
+    c.call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert!(
+        c.bridge
+            .copy_post(&scope, key, Field::Id, never_write)
+            .is_err()
+    );
+    assert!(
+        c.bridge
+            .copy_post(&c.scope(), key, Field::Id, never_write)
+            .is_err()
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_view_loses_access_on_rating_change_and_never_queues() {

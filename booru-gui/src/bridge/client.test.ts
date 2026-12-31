@@ -408,6 +408,21 @@ it.each(['available', 'unsupported_platform'] as const)(
   },
 );
 
+it('reports clipboard failures from Rust through the image menu error formatter', async () => {
+  const { describe } = await import('../text/search');
+  const api = await connect(() => {});
+  for (const [code, message] of [
+    ['clipboard_busy', 'The clipboard is busy. Try again.'],
+    ['clipboard_empty', 'There is nothing to copy.'],
+    ['clipboard_failed', 'Could not copy to the clipboard. Try again.'],
+  ]) {
+    invoke.mockRejectedValueOnce({ code });
+    const report = vi.fn();
+    await api.copyPost('a', 'id').catch((error: unknown) => report(describe(error)));
+    expect(report).toHaveBeenCalledExactlyOnceWith(message);
+  }
+});
+
 it('shows missing dependencies separately from missing media and private playback', () => {
   const post = { has_original: true, playback_kind: 'video' } as SearchPost;
   const noPlayers = {

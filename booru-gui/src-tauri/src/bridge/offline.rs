@@ -142,6 +142,31 @@ impl Provider for GalleryProvider {
             tokio::time::sleep(Duration::from_millis(650)).await;
         }
         let n = page.number.get();
+        if tag == "clipboard" && self.site_id().as_str() == "danbooru" {
+            let mut result = PostPage::default();
+            if n == 1 && query.ratings.allows(Rating::General) {
+                for (number, tags, original) in [
+                    (
+                        u64::MAX,
+                        vec![Tag::new("небо").unwrap(), Tag::new("星𠮷").unwrap()],
+                        Some("https://cdn.donmai.us/original/clipboard.png".into()),
+                    ),
+                    (3, vec![], None),
+                ] {
+                    result.posts.push(Post::new(
+                        PostId {
+                            site: self.site_id().clone(),
+                            number,
+                        },
+                        tags,
+                        Rating::General,
+                        Some(format!("fixture://gallery/{number}")),
+                        original,
+                    ));
+                }
+            }
+            return Ok(result);
+        }
         let pages = match tag {
             "" => 200,
             "overlap" => 2,

@@ -45,6 +45,23 @@ it('opens confirmed moving media', () => {
     expect(imageMenu(post, false).find((i) => i.action === 'viewer')?.enabled).toBe(true);
   }
 });
+it('enables all four copy items only when the platform and the post supply them', () => {
+  const post = { has_original: true, tags: [{ name: 'небо', category: null }] } as SearchPost;
+  const copy = (rows: ReturnType<typeof imageMenu>) => rows.filter((row) => row.parent === 'Copy');
+  expect(copy(imageMenu(post, false)).map(({ action, enabled }) => [action, enabled])).toEqual([
+    ['page', true],
+    ['image', true],
+    ['tags', true],
+    ['id', true],
+  ]);
+  expect(
+    copy(imageMenu({ ...post, has_original: false, tags: [] }, false))
+      .filter((row) => row.enabled)
+      .map((row) => row.action),
+  ).toEqual(['page', 'id']);
+  const unsupported = { ...capabilitiesFixture(), copy_post: 'unsupported_platform' } as const;
+  expect(copy(menu(post, false, unsupported)).filter((row) => row.enabled)).toEqual([]);
+});
 it('limits the displayed hint without losing the shortcuts in the profile', async () => {
   const { activate, lookup } = await import('../actions/registry');
   activate({ 'post.saveAs': Array.from({ length: 10 }, (_, i) => 'Ctrl+Shift+F' + (i + 1)) });

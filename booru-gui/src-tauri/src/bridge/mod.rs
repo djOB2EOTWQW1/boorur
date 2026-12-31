@@ -45,6 +45,21 @@ impl Bridge {
         launch(page)
     }
 
+    fn copy_post(
+        &self,
+        scope: &str,
+        selection: &str,
+        field: clipboard::Field,
+        write: impl FnOnce(&str) -> Result<()>,
+    ) -> Result<Reply> {
+        self.with_client(scope, |s| {
+            let text = s.copy_post(selection, field)?;
+            clipboard::validate(&text)?;
+            write(&text)?;
+            Ok(Reply::Done)
+        })
+    }
+
     // Restrict the lock to synchronous state transitions, even for long requests.
     fn with_client<T>(&self, client: &str, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
         let mut guard = self.session.get().ok_or(Error::Stale)?.lock().unwrap();
@@ -541,18 +556,20 @@ async fn bridge_call(
                 .map_err(|_| Error::OpenFailed)?
         }
         Command::CopyPost { selection, field } => {
-            let app = window.app_handle().clone();
+            let owner = window.clone();
             let (send, recv) = tokio::sync::oneshot::channel();
             window
                 .run_on_main_thread(move || {
-                    let result = app.state::<Bridge>().with_client(&scope, |s| {
-                        clipboard::write(&s.copy_post(&selection, field)?)?;
-                        Ok(Reply::Done)
-                    });
+                    let result =
+                        owner
+                            .state::<Bridge>()
+                            .copy_post(&scope, &selection, field, |text| {
+                                clipboard::write(&owner, text)
+                            });
                     let _ = send.send(result);
                 })
-                .map_err(|_| Error::Unavailable)?;
-            recv.await.map_err(|_| Error::Unavailable)?
+                .map_err(|_| Error::ClipboardFailed)?;
+            recv.await.map_err(|_| Error::ClipboardFailed)?
         }
         Command::OpenPost { selection } => {
             let app = window.app_handle().clone();

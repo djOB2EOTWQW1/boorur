@@ -905,7 +905,7 @@ impl Session {
             Field::Page => self.public_page(key).map(|page| page.url()),
             Field::Image => image(
                 post.id.site.as_str(),
-                post.download_url().map_err(|_| Error::Unavailable)?,
+                post.download_url().map_err(|_| Error::MissingOriginalUrl)?,
             ),
             Field::Tags => Ok(post
                 .tags

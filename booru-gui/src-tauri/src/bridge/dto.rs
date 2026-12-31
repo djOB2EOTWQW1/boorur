@@ -455,6 +455,9 @@ pub enum Error {
     DirectoryRequired,
     InvalidTemplate,
     OpenFailed,
+    ClipboardBusy,
+    ClipboardEmpty,
+    ClipboardFailed,
     FileChanged,
     MetadataFailed {
         details: Box<Detail>,

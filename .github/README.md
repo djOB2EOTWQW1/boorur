@@ -32,7 +32,7 @@ Linux and Windows support search, thumbnails, the post preview panel, bookmarks,
 | External video player | `/usr/bin/mpv`, launched explicitly in regular tabs | Unavailable |
 | Open a saved file from a completed download | Available through `gio` | Available through the system file association for verified local files |
 | Open application folders and links from Boorur | Available through `gio` | Available through File Explorer and the default browser |
-| Copy post fields from the image menu | Available | Unavailable |
+| Copy post fields from the image menu | Available | Available |
 | Unload idle tabs | Available | Available |
 | Unload tabs using a memory limit | Available with PSS measurements | Unavailable |
 

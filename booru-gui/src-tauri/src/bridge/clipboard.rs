@@ -1,5 +1,8 @@
 use super::dto::{Error, Result};
 
+#[cfg(windows)]
+mod windows;
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Field {
@@ -10,8 +13,8 @@ pub(super) enum Field {
 }
 
 pub(super) fn image(site: &str, raw: &str) -> Result<String> {
-    let url = tauri::Url::parse(raw).map_err(|_| Error::Unavailable)?;
-    let host = url.host_str().ok_or(Error::Unavailable)?;
+    let url = tauri::Url::parse(raw).map_err(|_| Error::ClipboardFailed)?;
+    let host = url.host_str().ok_or(Error::ClipboardFailed)?;
     let trusted = match site {
         "danbooru" => matches!(host, "cdn.donmai.us" | "danbooru.donmai.us"),
         "yande.re" => matches!(host, "yande.re" | "files.yande.re" | "assets.yande.re"),
@@ -29,17 +32,36 @@ pub(super) fn image(site: &str, raw: &str) -> Result<String> {
     {
         Ok(url.to_string())
     } else {
+        Err(Error::ClipboardFailed)
+    }
+}
+
+pub(super) fn write(window: &tauri::WebviewWindow, text: &str) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = window;
+        let display = gtk::gdk::Display::default().ok_or(Error::ClipboardFailed)?;
+        gtk::Clipboard::for_display(&display, &gtk::gdk::SELECTION_CLIPBOARD).set_text(text);
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let owner = window.hwnd().map_err(|_| Error::ClipboardFailed)?;
+        windows::write(owner.0, text)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (window, text);
         Err(Error::Unavailable)
     }
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn write(text: &str) -> Result<()> {
-    let display = gtk::gdk::Display::default().ok_or(Error::Unavailable)?;
-    gtk::Clipboard::for_display(&display, &gtk::gdk::SELECTION_CLIPBOARD).set_text(text);
-    Ok(())
-}
-#[cfg(not(target_os = "linux"))]
-pub(super) fn write(_: &str) -> Result<()> {
-    Err(Error::Unavailable)
+pub(super) fn validate(text: &str) -> Result<()> {
+    if text.is_empty() {
+        Err(Error::ClipboardEmpty)
+    } else if text.contains('\0') {
+        Err(Error::ClipboardFailed)
+    } else {
+        Ok(())
+    }
 }

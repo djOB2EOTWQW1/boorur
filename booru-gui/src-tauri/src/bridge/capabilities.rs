@@ -56,7 +56,7 @@ impl Capabilities {
             open_saved: shell,
             open_folder: shell,
             open_link: shell,
-            copy_post: native,
+            copy_post: shell,
             memory: native,
         }
     }
@@ -150,8 +150,10 @@ mod tests {
                 Err(Error::Stale)
             ));
             let windows = Capabilities::for_platform(false, true, false, false);
-            let supported_on_windows =
-                matches!(cmd, Command::OpenSaved { .. } | Command::OpenPost { .. });
+            let supported_on_windows = matches!(
+                cmd,
+                Command::OpenSaved { .. } | Command::OpenPost { .. } | Command::CopyPost { .. }
+            );
             assert_eq!(
                 windows.check_main(&cmd, || Ok(())).is_ok(),
                 supported_on_windows
