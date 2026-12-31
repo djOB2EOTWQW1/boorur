@@ -2,8 +2,8 @@ use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
 
 use booru_core::{
-    MediaMetadata, Post, PostId, PostPage, ProviderError, SiteId, SkipReason, SkippedPost, Tag,
-    TagSuggestion,
+    MediaFormat, MediaKind, MediaMetadata, Post, PostId, PostPage, ProviderError, SiteId,
+    SkipReason, SkippedPost, Tag, TagSuggestion,
 };
 use reqwest::{Response, StatusCode, header::RETRY_AFTER};
 use serde::{Deserialize, Deserializer};
@@ -86,6 +86,19 @@ pub(crate) struct PostFields {
     pub sample_url: Option<String>,
     pub file_url: Option<String>,
     pub media: MediaMetadata,
+}
+
+pub(crate) fn video_metadata_from_file_ext(row: &Value) -> MediaMetadata {
+    let format = match row.get("file_ext").and_then(Value::as_str) {
+        Some("mp4") => MediaFormat::Mp4,
+        Some("webm") => MediaFormat::WebM,
+        _ => return MediaMetadata::default(),
+    };
+    MediaMetadata {
+        format: Some(format),
+        kind: Some(MediaKind::Video),
+        ..MediaMetadata::default()
+    }
 }
 
 pub(crate) fn json_error(error: serde_json::Error) -> ProviderError {

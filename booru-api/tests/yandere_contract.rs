@@ -423,6 +423,25 @@ async fn separate_sample_is_available_for_display() {
 }
 
 #[tokio::test]
+async fn search_identifies_video_from_the_original_file_format() {
+    use booru_core::{MediaFormat, MediaKind};
+
+    let response = json!([
+        {"id": 1, "rating": "s", "tags": "", "file_ext": "webm",
+         "preview_url": "https://example.test/preview.jpg", "file_url": "https://example.test/1"},
+        {"id": 2, "rating": "s", "tags": "video animation",
+         "preview_url": "https://example.test/preview.jpg", "file_url": "https://example.test/2.mp4"}
+    ]);
+    let result = replay(POST_URL, response.to_string().into_bytes())
+        .search(&search(), page(1, 2))
+        .await
+        .unwrap();
+    assert_eq!(result.posts[0].media.kind, Some(MediaKind::Video));
+    assert_eq!(result.posts[0].media.format, Some(MediaFormat::WebM));
+    assert_eq!(result.posts[1].media.kind, None);
+}
+
+#[tokio::test]
 async fn malformed_field_never_leaves_response_data_in_the_error() {
     let mut rows: Value = serde_json::from_slice(POSTS).unwrap();
     rows[0]["id"] = "https://example.test/secret?tags=private".into();

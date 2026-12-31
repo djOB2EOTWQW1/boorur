@@ -20,6 +20,7 @@ pub(super) fn posts(
     size: NonZeroU32,
 ) -> Result<PostPage, ProviderError> {
     response::posts(site, bytes, size, super::map_rating, |row| {
+        let media = response::video_metadata_from_file_ext(&row);
         let row: PostRow = serde_json::from_value(row)?;
         Ok(PostFields {
             id: row.id,
@@ -27,7 +28,7 @@ pub(super) fn posts(
             preview_url: row.preview_url,
             sample_url: row.sample_url,
             file_url: row.file_url,
-            media: Default::default(),
+            media,
         })
     })
 }
