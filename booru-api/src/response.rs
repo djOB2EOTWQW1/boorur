@@ -2,7 +2,8 @@ use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
 
 use booru_core::{
-    Post, PostId, PostPage, ProviderError, SiteId, SkipReason, SkippedPost, Tag, TagSuggestion,
+    MediaMetadata, Post, PostId, PostPage, ProviderError, SiteId, SkipReason, SkippedPost, Tag,
+    TagSuggestion,
 };
 use reqwest::{Response, StatusCode, header::RETRY_AFTER};
 use serde::{Deserialize, Deserializer};
@@ -84,6 +85,7 @@ pub(crate) struct PostFields {
     pub preview_url: Option<String>,
     pub sample_url: Option<String>,
     pub file_url: Option<String>,
+    pub media: MediaMetadata,
 }
 
 pub(crate) fn json_error(error: serde_json::Error) -> ProviderError {
@@ -159,10 +161,10 @@ pub(crate) fn post_rows(
             site: site.clone(),
             number: fields.id,
         };
-        page.posts.push(
-            Post::new(id, tags, rating, fields.preview_url, fields.file_url)
-                .with_sample(fields.sample_url),
-        );
+        let mut post = Post::new(id, tags, rating, fields.preview_url, fields.file_url)
+            .with_sample(fields.sample_url);
+        post.media = fields.media;
+        page.posts.push(post);
     }
     Ok(page)
 }

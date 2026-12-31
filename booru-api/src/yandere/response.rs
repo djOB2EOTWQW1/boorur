@@ -27,6 +27,7 @@ pub(super) fn posts(
             preview_url: row.preview_url,
             sample_url: row.sample_url,
             file_url: row.file_url,
+            media: Default::default(),
         })
     })
 }

@@ -546,6 +546,46 @@ async fn separate_large_file_is_available_for_display() {
 }
 
 #[tokio::test]
+async fn search_identifies_video_from_the_original_file_format() {
+    use booru_core::{MediaFormat, MediaKind};
+    use serde_json::json;
+
+    let response = json!([
+        {"id": 1, "rating": "g", "tag_string": "", "file_ext": "mp4",
+         "preview_file_url": "https://example.test/preview.jpg", "file_url": "https://example.test/1"},
+        {"id": 2, "rating": "g", "tag_string": "animation", "file_ext": "webm"},
+        {"id": 3, "rating": "g", "tag_string": "video animation", "file_ext": "gif",
+         "preview_file_url": "https://example.test/preview.jpg", "file_url": "https://example.test/3.mp4"},
+        {"id": 4, "rating": "g", "tag_string": "video", "file_url": "https://example.test/4.webm"},
+        {"id": 5, "rating": "g", "tag_string": "", "file_ext": "jpg",
+         "preview_file_url": "https://example.test/preview.jpg"},
+        {"id": 6, "rating": "g", "tag_string": "", "file_ext": "future-format"},
+        {"id": 7, "rating": "g", "tag_string": "", "file_ext": null},
+        {"id": 8, "rating": "g", "tag_string": "", "file_ext": 42}
+    ]);
+    let result = adapter([ok(
+        "/posts.json?tags=landscape+rating%3Ag&page=1&limit=10",
+        &response.to_string(),
+    )])
+    .search(&query(&["landscape"]), page(1, 10))
+    .await
+    .unwrap();
+
+    assert_eq!(result.posts.len(), 8);
+    for (post, expected) in result
+        .posts
+        .iter()
+        .zip([Some(MediaFormat::Mp4), Some(MediaFormat::WebM)])
+    {
+        assert_eq!(post.media.kind, Some(MediaKind::Video));
+        assert_eq!(post.media.format, expected);
+    }
+    for post in &result.posts[2..] {
+        assert_ne!(post.media.kind, Some(MediaKind::Video), "{:?}", post.id);
+    }
+}
+
+#[tokio::test]
 async fn required_fields_are_distinct_from_invalid_values() {
     use booru_core::ResponseIssue;
     let mut posts: serde_json::Value = serde_json::from_str(POSTS).unwrap();

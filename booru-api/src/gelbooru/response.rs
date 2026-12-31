@@ -71,6 +71,7 @@ pub(super) fn posts(
             preview_url: media(row.preview_url),
             sample_url: media(row.sample_url).filter(|_| row.sample != Some(0)),
             file_url: media(row.file_url),
+            media: Default::default(),
         })
     })?;
     result.has_next = offset.saturating_add(len) < count;

@@ -273,6 +273,7 @@
   <div class="space" style:height={total + 'px'}>
     {#each showing as item (view.posts[item.index]!.selection)}
       {@const post = view.posts[item.index]!}
+      {@const video = post.media?.kind === 'video'}
       <article
         data-index={item.index}
         style:width={item.width + 'px'}
@@ -281,7 +282,7 @@
       >
         <button
           class="tile"
-          aria-label={text.post(post.post.number, post.rating)}
+          aria-label={text.post(post.post.number, post.rating, video)}
           aria-pressed={post.selection === focus}
           oncontextmenu={(e) => {
             e.preventDefault();
@@ -313,7 +314,7 @@
             />{/key}
         </button>
         {#if messages.has(post.selection) || broken.has(post.selection)}
-          <div class="problem">
+          <div class="problem" class:video>
             <span>{messages.get(post.selection) ?? text.broken}</span>
             <button onclick={() => retry(post.selection)}>{text.retry}</button>
             {#if broken.has(post.selection)}<Details
@@ -325,6 +326,9 @@
                 source="media"
               />{/if}
           </div>
+        {/if}
+        {#if video}
+          <span class="video-label" aria-hidden="true">{text.video}</span>
         {/if}
       </article>
     {/each}
@@ -364,6 +368,22 @@
     background: var(--surface);
     text-align: center;
     font-size: var(--text-sm);
+  }
+  .problem.video {
+    padding-block-start: var(--space-8);
+  }
+  .video-label {
+    position: absolute;
+    inset-block-start: var(--space-1);
+    inset-inline-end: var(--space-1);
+    padding: 0.125rem var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1.25;
+    pointer-events: none;
   }
   .space {
     position: relative;

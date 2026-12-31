@@ -170,7 +170,7 @@ impl Provider for GalleryProvider {
         let pages = match tag {
             "" => 200,
             "overlap" => 2,
-            "networkdown" | "playback" => 1,
+            "networkdown" | "playback" | "video_marker" => 1,
             "sky" | "skyline" | "blue_sky" | "clouds" | "retry" | "gap" => 3,
             _ => 0,
         };
@@ -201,6 +201,60 @@ impl Provider for GalleryProvider {
             has_next: n < pages,
             ..Default::default()
         };
+        if tag == "video_marker" {
+            use booru_core::MediaKind::{Animation, Image, Video};
+            for (index, (kind, tags, preview, original)) in [
+                (
+                    Some(Video),
+                    "",
+                    "fixture://gallery/1",
+                    "fixture://playback/1",
+                ),
+                (
+                    Some(Image),
+                    "video",
+                    "fixture://gallery/1",
+                    "fixture://gallery/1",
+                ),
+                (
+                    Some(Animation),
+                    "animation",
+                    "fixture://gallery/1",
+                    "fixture://playback/3",
+                ),
+                (
+                    None,
+                    "video animation",
+                    "fixture://gallery/1",
+                    "fixture://playback/unknown.webm",
+                ),
+                (
+                    Some(Video),
+                    "animation",
+                    "fixture://offline",
+                    "fixture://playback/2",
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut post = Post::new(
+                    PostId {
+                        site: self.site_id().clone(),
+                        number: index as u64 + 1,
+                    },
+                    tags.split_whitespace()
+                        .map(|tag| Tag::new(tag).unwrap())
+                        .collect(),
+                    allowed[0],
+                    Some(preview.into()),
+                    Some(original.into()),
+                );
+                post.media.kind = kind;
+                result.posts.push(post);
+            }
+            return Ok(result);
+        }
         if tag == "gap" && n == 2 {
             return Ok(result);
         }

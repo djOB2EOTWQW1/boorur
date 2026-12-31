@@ -43,7 +43,9 @@ export const text = {
   broken: t('search.broken'),
   cache: t('search.cache'),
   results: t('search.results'),
-  post: (n: string, r: Rating) => t('search.post', { number: n, rating: labels[r] }),
+  video: t('search.video'),
+  post: (n: string, r: Rating, video = false) =>
+    t(video ? 'search.videoPost' : 'search.post', { number: n, rating: labels[r] }),
   fullscreen: t('search.fullscreen'),
   noNew: t('search.noNew'),
   nextFailed: t('search.nextFailed'),

@@ -413,6 +413,8 @@ export const english = {
   'downloads.prompt': 'Quitting will cancel unfinished downloads. Saved files will be kept.',
   'errors.fullscreen': 'Could not change fullscreen mode.',
   'search.post': 'Post #{number} · {rating}',
+  'search.video': 'Video',
+  'search.videoPost': 'Post #{number} · {rating} · Video',
   'search.count': { one: '{count} post', other: '{count} posts' },
   'search.skipped': '{count} skipped',
   'search.limit': '{message} Maximum: {maximum}.',
