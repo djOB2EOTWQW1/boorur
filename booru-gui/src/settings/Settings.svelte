@@ -930,7 +930,7 @@
     top: 0;
     z-index: 1;
     background: var(--surface);
-    padding: var(--space-3);
+    padding: var(--space-3) var(--space-2);
   }
   input[type='search'] {
     width: 100%;
