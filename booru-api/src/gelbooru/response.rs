@@ -49,6 +49,16 @@ fn media(value: Option<String>) -> Option<String> {
     })
 }
 
+// DAPI's image field names the original file, independently of preview and sample URLs.
+fn original_extension(row: &Value) -> Option<&str> {
+    let name = row.get("image")?.as_str()?;
+    if name.contains(['/', '\\', ':', '?', '#']) {
+        return None;
+    }
+    let (stem, extension) = name.rsplit_once('.')?;
+    (!stem.is_empty()).then_some(extension)
+}
+
 pub(super) fn posts(
     site: &SiteId,
     bytes: &[u8],
@@ -64,6 +74,7 @@ pub(super) fn posts(
         return Err(invalid());
     }
     let mut result = response::post_rows(site, post, page.size, super::map_rating, |row| {
+        let extension = original_extension(&row).map(str::to_ascii_lowercase);
         let row: PostRow = serde_json::from_value(row)?;
         Ok(PostFields {
             id: row.id,
@@ -71,7 +82,7 @@ pub(super) fn posts(
             preview_url: media(row.preview_url),
             sample_url: media(row.sample_url).filter(|_| row.sample != Some(0)),
             file_url: media(row.file_url),
-            media: Default::default(),
+            media: response::video_metadata_from_extension(extension.as_deref()),
         })
     })?;
     result.has_next = offset.saturating_add(len) < count;

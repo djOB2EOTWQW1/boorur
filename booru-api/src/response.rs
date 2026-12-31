@@ -89,7 +89,11 @@ pub(crate) struct PostFields {
 }
 
 pub(crate) fn video_metadata_from_file_ext(row: &Value) -> MediaMetadata {
-    let format = match row.get("file_ext").and_then(Value::as_str) {
+    video_metadata_from_extension(row.get("file_ext").and_then(Value::as_str))
+}
+
+pub(crate) fn video_metadata_from_extension(extension: Option<&str>) -> MediaMetadata {
+    let format = match extension {
         Some("mp4") => MediaFormat::Mp4,
         Some("webm") => MediaFormat::WebM,
         _ => return MediaMetadata::default(),

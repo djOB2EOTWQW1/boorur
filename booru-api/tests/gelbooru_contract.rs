@@ -291,3 +291,49 @@ async fn feed_retries_the_same_id_boundary_and_advances_past_filtered_posts() {
     assert!(!site.finish_filtered(last).unwrap().has_next);
     assert_eq!(visible_ids(site), [100, 60]);
 }
+
+#[tokio::test]
+async fn video_metadata_uses_only_the_original_image_filename() {
+    use booru_core::{MediaFormat, MediaKind};
+    let body = serde_json::json!({
+        "@attributes": {"count": 10, "offset": 0},
+        "post": [
+            {"id": 1, "rating": "general", "tags": "", "image": "clip.webm"},
+            {"id": 2, "rating": "general", "tags": "animation", "image": "clip.v2.MP4"},
+            {"id": 3, "rating": "general", "tags": "video", "image": "clip.webm.jpg"},
+            {"id": 4, "rating": "general", "tags": "video", "image": "clip.gif"},
+            {"id": 5, "rating": "general", "tags": "video", "file_url": "https://img3.gelbooru.com/images/clip.webm"},
+            {"id": 6, "rating": "general", "tags": "", "image": null},
+            {"id": 7, "rating": "general", "tags": "", "image": 42},
+            {"id": 8, "rating": "general", "tags": "", "image": "https://example.org/clip.mp4"},
+            {"id": 9, "rating": "general", "tags": "", "image": ".webm"},
+            {"id": 10, "rating": "general", "tags": "", "image": "clip.jpg?x=.mp4"}
+        ]
+    });
+    let provider = replay(
+        "s=post&limit=10&pid=0&tags=landscape+rating%3Ageneral",
+        &body.to_string(),
+    );
+    let result = search_posts(
+        &provider,
+        &query(),
+        PageRequest {
+            number: n(1),
+            size: n(10),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.posts.len(), 10);
+    for (post, format) in result
+        .posts
+        .iter()
+        .zip([MediaFormat::WebM, MediaFormat::Mp4])
+    {
+        assert_eq!(post.media.kind, Some(MediaKind::Video));
+        assert_eq!(post.media.format, Some(format));
+    }
+    for post in &result.posts[2..] {
+        assert_eq!(post.media, Default::default(), "{:?}", post.id);
+    }
+}
