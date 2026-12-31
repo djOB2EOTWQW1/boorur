@@ -132,6 +132,9 @@ impl Provider for GalleryProvider {
             return self.fixture.search(query, page).await;
         }
         let tag = query.tags.first().map(Tag::as_str).unwrap_or("");
+        if tag == "panelquality" {
+            return booru_api::fake::panel_preview_posts(self.site_id(), page);
+        }
         if tag == "service503" {
             return Err(ProviderError::Http {
                 status: 503,
@@ -348,6 +351,25 @@ fn large(number: usize) -> &'static [u8] {
 #[async_trait]
 impl ThumbnailSource for Media {
     async fn fetch(&self, url: &str) -> std::result::Result<Vec<u8>, ThumbnailError> {
+        if let Some(path) = url.strip_prefix("https://img4.gelbooru.com/panel-fixture/") {
+            let (kind, file) = path.split_once('/').unwrap();
+            let number: usize = file.split_once('.').unwrap().0.parse().unwrap();
+            return match kind {
+                "original" => match number {
+                    4 => Ok(PNG[..32].to_vec()),
+                    5 => Ok(vec![0; booru_core::MAX_THUMBNAIL_BYTES + 1]),
+                    7 | 8 => panic!("a known video original is not a still preview"),
+                    10 => Err(ThumbnailError::InvalidResponse(
+                        booru_core::ResponseIssue::Html,
+                    )),
+                    _ => Ok(PNG.to_vec()),
+                },
+                "sample" if number == 2 => panic!("the absent sample must not be fetched"),
+                "sample" => Ok(large(number).to_vec()),
+                "thumbnail" => Ok(include_bytes!("samples/wide.webp").to_vec()),
+                _ => panic!("unknown panel preview rendition"),
+            };
+        }
         if let Some(number) = url
             .strip_prefix("fixture://large/")
             .and_then(|v| v.parse::<usize>().ok())

@@ -1,4 +1,7 @@
 //! An offline provider with repeatable, request-specific responses.
+mod panel_preview;
+pub use panel_preview::panel_preview_posts;
+
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 

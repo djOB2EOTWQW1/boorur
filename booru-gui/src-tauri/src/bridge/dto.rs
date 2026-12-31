@@ -11,6 +11,10 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    PanelPreviewDecoded {
+        uri: String,
+        success: bool,
+    },
     RetryThumbnail {
         selection: String,
     },
@@ -393,6 +397,8 @@ pub enum Event {
         revision: u32,
         selection: String,
         uri: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pending: bool,
     },
     ConfirmQuit,
     Suggestions {

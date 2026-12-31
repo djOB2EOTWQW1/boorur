@@ -125,6 +125,7 @@ export type Card = {
   cache_errors: ('read' | 'write')[];
 };
 export type Quality = 'original' | 'sample';
+export type PanelPreviewQuality = 'thumbnail' | 'sample' | 'original';
 export type Job = {
   quality: Quality;
   job_id: string;
@@ -195,6 +196,7 @@ export type Preferences = {
   download_folder: string | null;
   system_folder: boolean;
   download_quality: Quality;
+  panel_preview_quality: PanelPreviewQuality;
   playback: {
     video: boolean[];
     animation: boolean[];
@@ -224,6 +226,7 @@ export type PreferenceEdit =
   | { kind: 'unload'; minutes: number | null; mib: number | null }
   | { kind: 'playback'; playback: Preferences['playback'] }
   | { kind: 'viewer'; viewer: Preferences['viewer'] }
+  | { kind: 'panel_preview_quality'; quality: PanelPreviewQuality }
   | { kind: 'bookmark_original'; enabled: boolean }
   | { kind: 'startup'; mode: Startup }
   | { kind: 'theme'; theme: Theme }
@@ -267,7 +270,14 @@ export type Update =
   | PreferencesEvent
   | { kind: 'switch_site'; site: Site }
   | { kind: 'account_saved' }
-  | { kind: 'sample'; context: string; revision: number; selection: string; uri: string | null }
+  | {
+      kind: 'sample';
+      context: string;
+      revision: number;
+      selection: string;
+      uri: string | null;
+      pending?: boolean;
+    }
   | { kind: 'save_failed' }
   | { kind: 'confirm_quit' }
   | { kind: 'queue'; jobs: Job[] }
@@ -353,6 +363,7 @@ export type BookmarkEdit =
   | { kind: 'move'; key: string; from: string; to: string | null }
   | { kind: 'order'; key: string; view: string; target: string };
 type Operations = {
+  panel_preview_decoded: [{ uri: string; success: boolean }, null];
   retry_thumbnail: [{ selection: string }, null];
   service: [
     { action: import('./service').ServiceAction },

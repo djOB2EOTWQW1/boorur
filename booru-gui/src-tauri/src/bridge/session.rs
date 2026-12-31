@@ -132,6 +132,7 @@ struct Tab {
     selected: HashMap<String, VisiblePost>,
     focus: Option<String>,
     sample: Option<Subscription>,
+    focus_revision: u32,
     suggestions: Option<Subscription>,
     thumbnails: Option<Subscription>,
 }
@@ -732,6 +733,88 @@ impl Session {
         })
     }
 
+    fn refresh_panel_preview(&mut self) {
+        let version = self.previews.lock().unwrap().reset_panel();
+        self.start_panel_preview(version, true);
+    }
+
+    fn start_panel_preview(&mut self, version: u64, refresh: bool) {
+        self.tab.sample = None;
+        let (Some(selection), Some(events), Some(id)) =
+            (self.tab.focus.clone(), self.events.clone(), self.tab.id)
+        else {
+            return;
+        };
+        let quality = self
+            .preferences
+            .snapshot()
+            .preferences
+            .panel_preview_quality;
+        let context = self.tab.context.to_string();
+        let revision = self.tab.focus_revision;
+        let update = move |uri, pending| {
+            events.send(Event::Sample {
+                context: context.clone(),
+                revision,
+                selection: selection.clone(),
+                uri,
+                pending,
+            })
+        };
+        let Some(requests) = self
+            .tab
+            .focus
+            .as_ref()
+            .and_then(|focus| self.tab.selected.get(focus))
+            .and_then(|post| self.facade.session_panel_previews(id, post, quality).ok())
+        else {
+            let _ = update(None, false);
+            return;
+        };
+        let mut requests = requests.peekable();
+        if requests.peek().is_none() {
+            let _ = update(None, false);
+            return;
+        }
+        if refresh {
+            let _ = update(None, true);
+        }
+        let previews = self.previews.clone();
+        self.tab.sample = Some(Subscription(tokio::spawn(async move {
+            for (step, request) in requests {
+                let bytes = match request.await {
+                    Some(Ok(bytes)) => bytes,
+                    Some(Err(error)) => {
+                        crate::diagnostics::record(error.diagnostic());
+                        continue;
+                    }
+                    None => return,
+                };
+                let decoded = {
+                    let mut registry = previews.lock().unwrap();
+                    if !registry.panel_current(version) {
+                        return;
+                    }
+                    let Ok((uri, decoded)) = registry.panel_image(step, bytes.into()) else {
+                        continue;
+                    };
+                    if update(Some(uri), false).is_err() {
+                        return;
+                    }
+                    decoded
+                };
+                match decoded.await {
+                    Ok(false) => continue,
+                    Ok(true) | Err(_) => return,
+                }
+            }
+            let registry = previews.lock().unwrap();
+            if registry.panel_current(version) {
+                let _ = update(None, false);
+            }
+        })));
+    }
+
     fn visible(
         &mut self,
         revision: u32,
@@ -786,39 +869,9 @@ impl Session {
         };
         if let Some(version) = change {
             self.windows.revoke();
-            self.tab.focus = focus.clone();
-            self.tab.sample = None;
-            if let Some(selection) = focus {
-                let request = self
-                    .facade
-                    .session_sample(self.id()?, &self.tab.selected[&selection])
-                    .map_err(|_| Error::UnknownSelection)?;
-                let registry = previews.clone();
-                let context = context.clone();
-                let channel = events.clone();
-                self.tab.sample = Some(Subscription(tokio::spawn(async move {
-                    // A missing URL, fetch failure or rejected image ends the loading state too.
-                    let uri = match request {
-                        Some(request) => match request.await {
-                            Some(Ok(bytes)) => {
-                                registry.lock().unwrap().sample(version, bytes.into())
-                            }
-                            Some(Err(error)) => {
-                                crate::diagnostics::record(error.diagnostic());
-                                None
-                            }
-                            None => None,
-                        },
-                        None => None,
-                    };
-                    let _ = channel.send(Event::Sample {
-                        context,
-                        revision,
-                        selection,
-                        uri,
-                    });
-                })));
-            }
+            self.tab.focus = focus;
+            self.tab.focus_revision = revision;
+            self.start_panel_preview(version, false);
         }
         let site = self.site()?;
 
@@ -1205,6 +1258,10 @@ impl Session {
                 self.visible(revision, selections, focus, retain_hidden)?;
                 Ok(Reply::Done)
             }
+            Command::PanelPreviewDecoded { uri, success } => {
+                self.previews.lock().unwrap().panel_decoded(&uri, success);
+                Ok(Reply::Done)
+            }
             Command::RetryThumbnail { selection } => {
                 let post = self
                     .tab
@@ -1273,6 +1330,174 @@ impl Session {
 mod tests {
     use super::*;
     use crate::bridge::offline;
+
+    #[tokio::test]
+    async fn panel_quality_from_every_site_reaches_the_internal_image_protocol() {
+        use booru_core::PanelPreviewQuality::{Original, Sample, Thumbnail};
+        use serde_json::Value;
+
+        async fn next(
+            events: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+            kind: &str,
+        ) -> Value {
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let event = events.recv().await.unwrap();
+                    if event["kind"] == kind {
+                        return event;
+                    }
+                }
+            })
+            .await
+            .expect("missing panel event")
+        }
+
+        for site in ["danbooru", "yande.re", "gelbooru"] {
+            let previews = Previews::default();
+            let mut s = offline::start(previews.clone()).unwrap();
+            let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+            s.connect(Channel::new(move |body| {
+                let _ = send.send(body.deserialize::<Value>().unwrap());
+                Ok(())
+            }));
+            s.open((s.provider)(site).unwrap(), s.account_generation())
+                .unwrap();
+            let context = s.tab.context.to_string();
+            let result = s
+                .search(
+                    &context,
+                    1,
+                    vec!["panelquality".into()],
+                    PageRequest {
+                        number: 1.try_into().unwrap(),
+                        size: 50.try_into().unwrap(),
+                    },
+                )
+                .unwrap()
+                .await;
+            let Reply::Page { posts, .. } = s.finish(&context, 1, result).unwrap() else {
+                panic!()
+            };
+            let selections: HashMap<_, _> = posts
+                .into_iter()
+                .map(|row| {
+                    (
+                        s.tab.selected[&row.selection].post().id.number,
+                        row.selection,
+                    )
+                })
+                .collect();
+            let response = |uri: &str| {
+                let key = uri.rsplit('/').next().unwrap();
+                let request = tauri::http::Request::get(format!("booru-preview://localhost/{key}"))
+                    .body(vec![])
+                    .unwrap();
+                previews.lock().unwrap().response("main", &request)
+            };
+            let first = selections[&1].clone();
+            s.visible(1, vec![first.clone()], Some(first.clone()), false)
+                .unwrap();
+            let sample = next(&mut events, "sample").await;
+            let sample = sample["uri"].as_str().unwrap();
+            assert_eq!(response(sample).headers()["content-type"], "image/webp");
+            assert_eq!(
+                s.preferences.snapshot().preferences.panel_preview_quality,
+                Sample
+            );
+            s.previews.lock().unwrap().panel_decoded(sample, true);
+
+            let revision = s.preferences.snapshot().revision;
+            let saved = s
+                .preferences
+                .apply(revision, |prefs| prefs.welcome_completed = true)
+                .unwrap();
+            s.preference_edit(
+                "settings",
+                false,
+                &saved.revision.to_string(),
+                preferences::PreferenceEdit::PanelPreviewQuality { quality: Original },
+            )
+            .unwrap();
+
+            assert_eq!(response(sample).status(), 404);
+            assert_eq!(next(&mut events, "sample").await["pending"], true);
+            let image = next(&mut events, "sample").await;
+            let uri = image["uri"].as_str().unwrap();
+            assert_eq!(image["revision"], 1);
+            assert_eq!(response(uri).body(), include_bytes!("../../icons/icon.png"));
+            s.previews.lock().unwrap().panel_decoded(uri, true);
+
+            for (number, expected) in [
+                (2, "image/png"),
+                (3, "image/webp"),
+                (4, "image/png"),
+                (5, "image/webp"),
+                (6, ""),
+                (7, "image/webp"),
+                (8, "image/webp"),
+                (9, "image/png"),
+                (10, "image/webp"),
+            ] {
+                if site == "yande.re" && matches!(number, 7 | 8) {
+                    continue;
+                }
+                let key = selections[&u64::from(number)].clone();
+                s.visible(number, vec![key.clone()], Some(key), false)
+                    .unwrap();
+                let chosen = next(&mut events, "sample").await;
+                let Some(uri) = chosen["uri"].as_str() else {
+                    assert_eq!(expected, "", "{site} #{number}");
+                    continue;
+                };
+                assert_eq!(
+                    response(uri).headers()["content-type"],
+                    expected,
+                    "{site} #{number}"
+                );
+                if matches!(number, 4 | 9) {
+                    s.previews.lock().unwrap().panel_decoded(uri, false);
+                    let fallback = next(&mut events, "sample").await;
+                    assert_eq!(response(uri).status(), 404);
+                    if number == 9 {
+                        assert!(fallback["uri"].is_null());
+                        continue;
+                    }
+                    let fallback = fallback["uri"].as_str().unwrap();
+                    assert_eq!(response(fallback).headers()["content-type"], "image/webp");
+                    s.previews.lock().unwrap().panel_decoded(uri, false);
+                    assert_eq!(response(fallback).status(), 200);
+                    s.previews.lock().unwrap().panel_decoded(fallback, true);
+                } else {
+                    s.previews.lock().unwrap().panel_decoded(uri, true);
+                }
+            }
+
+            s.preference_edit(
+                "settings",
+                false,
+                &s.preferences.snapshot().revision.to_string(),
+                preferences::PreferenceEdit::PanelPreviewQuality { quality: Thumbnail },
+            )
+            .unwrap();
+            let event = next(&mut events, "sample").await;
+            assert_eq!(event["revision"], 10);
+            assert!(event["uri"].is_null());
+            assert!(s.tab.sample.is_none());
+            assert_eq!(
+                s.preferences.snapshot().preferences.downloads.quality(),
+                booru_core::DownloadQuality::Original
+            );
+            assert_eq!(
+                s.preferences.snapshot().preferences.viewer.quality,
+                booru_storage::ViewerMode::OnDemand
+            );
+            let saved: Value = serde_json::from_slice(
+                &std::fs::read(s.paths.config_dir().join("gui.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(saved["preferences"]["panel_preview_quality"], "thumbnail");
+        }
+    }
 
     #[tokio::test]
     async fn leaving_the_viewport_releases_the_sample_task() {

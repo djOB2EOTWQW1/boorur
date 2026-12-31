@@ -657,7 +657,9 @@
         quitting = false;
         quit.close();
       } else if (event.kind === 'sample') {
-        if (!downloads && event.selection === selected?.selection) sample = event.uri;
+        if (!downloads && !library && event.selection === selected?.selection) {
+          sample = event.pending ? undefined : event.uri;
+        }
       } else if (event.kind === 'confirm_quit') {
         if (!quit.open) quit.showModal();
       } else if (event.kind === 'switch_site') {

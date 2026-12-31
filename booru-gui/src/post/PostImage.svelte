@@ -34,6 +34,14 @@
   } = $props();
   let decoded = $state<string>();
   let failed = $state<string>();
+  function report(image: Element, success: boolean) {
+    const uri = image.getAttribute('src');
+    if (!uri || uri !== sample) return;
+    if (success) decoded = uri;
+    else failed = uri;
+    void api.panelPreviewDecoded(uri, success).catch(() => {});
+  }
+
   const loaded = $derived(!!sample && sample === decoded);
   // Undefined is pending. Null means the bridge has no larger image.
   const fallback = $derived(sample === null || (!!sample && sample === failed));
@@ -65,16 +73,18 @@
     <Preview {api} {post} {message} measure={() => {}} />
   </div>
   {#if sample}
-    <img
-      class="sample"
-      class:hidden={!loaded}
-      src={sample}
-      draggable="false"
-      alt=""
-      onload={(event) => (decoded = event.currentTarget.getAttribute('src') ?? undefined)}
-      onerror={(event) => (failed = event.currentTarget.getAttribute('src') ?? undefined)}
-      use:revoke
-    />
+    {#key sample}
+      <img
+        class="sample"
+        class:hidden={!loaded}
+        src={sample}
+        draggable="false"
+        alt=""
+        onload={(event) => report(event.currentTarget, true)}
+        onerror={(event) => report(event.currentTarget, false)}
+        use:revoke
+      />
+    {/key}
   {/if}
 </div>
 

@@ -9,7 +9,7 @@
   import { ui } from '../text/personalization';
   import { current, swapWheel, wheelMode } from './keybindings/profile';
   import Keybindings from './keybindings/Keybindings.svelte';
-  import type { Personalization } from '../bridge/types';
+  import type { PanelPreviewQuality, Personalization } from '../bridge/types';
   function personalize(value: Personalization) {
     void edit({ kind: 'personalize', value });
   }
@@ -429,6 +429,24 @@
                 >
                   {startupNames.empty}
                 </option>
+              </select>
+            </label>
+            <label class="row">
+              <span>{t('panelPreviewQuality')}<small>{t('panelPreviewHint')}</small></span>
+              <select
+                value={preferences.panel_preview_quality}
+                onchange={(e) =>
+                  edit({
+                    kind: 'panel_preview_quality',
+                    quality: resetChoice(
+                      e,
+                      preferences!.panel_preview_quality,
+                    ) as PanelPreviewQuality,
+                  })}
+              >
+                <option value="thumbnail">{t('panelPreviewThumbnail')}</option>
+                <option value="sample">{t('panelPreviewSample')}</option>
+                <option value="original">{t('panelPreviewOriginal')}</option>
               </select>
             </label>
             {#each ['minutes', 'mib'] as const as unit}

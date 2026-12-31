@@ -19,7 +19,7 @@ pub fn map_rating(code: &str) -> Result<Rating, RatingMappingError> {
 }
 
 mod request;
-mod response;
+pub(super) mod response;
 
 use std::num::NonZeroU32;
 use std::time::Duration;

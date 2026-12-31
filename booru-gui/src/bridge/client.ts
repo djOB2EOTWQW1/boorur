@@ -352,6 +352,8 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
         throw error;
       }
     },
+    panelPreviewDecoded: (uri: string, success: boolean) =>
+      order(() => send({ op: 'panel_preview_decoded', uri, success })),
     retryThumbnail: (selection: string) => order(() => send({ op: 'retry_thumbnail', selection })),
     visible(selections: string[], focus?: string, retain_hidden = false) {
       const revision = ++viewport;

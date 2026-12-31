@@ -59,7 +59,7 @@ fn original_extension(row: &Value) -> Option<&str> {
     (!stem.is_empty()).then_some(extension)
 }
 
-pub(super) fn posts(
+pub(crate) fn posts(
     site: &SiteId,
     bytes: &[u8],
     page: PageRequest,

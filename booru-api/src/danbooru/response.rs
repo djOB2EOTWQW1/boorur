@@ -14,7 +14,7 @@ struct PostRow {
     file_url: Option<String>,
 }
 
-pub(super) fn posts(
+pub(crate) fn posts(
     site: &SiteId,
     bytes: &[u8],
     size: NonZeroU32,

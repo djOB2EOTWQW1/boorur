@@ -29,6 +29,8 @@ pub(in crate::bridge) struct Preferences {
     default_site: String,
     startup: Startup,
     viewer: booru_storage::ViewerPreferences,
+    #[serde(with = "booru_storage::StoredPanelPreviewQuality")]
+    panel_preview_quality: booru_core::PanelPreviewQuality,
     playback: booru_storage::PlaybackPreferences,
     bookmark_original: bool,
     unload_minutes: Option<u32>,
@@ -66,6 +68,10 @@ pub(in crate::bridge) enum PreferenceEdit {
     },
     Viewer {
         viewer: booru_storage::ViewerPreferences,
+    },
+    PanelPreviewQuality {
+        #[serde(with = "booru_storage::StoredPanelPreviewQuality")]
+        quality: booru_core::PanelPreviewQuality,
     },
     BookmarkOriginal {
         enabled: bool,
@@ -184,6 +190,7 @@ impl Session {
             default_site: p.default_site.as_str().into(),
             startup: p.startup,
             viewer: p.viewer,
+            panel_preview_quality: p.panel_preview_quality,
             playback: p.playback,
             bookmark_original: p.bookmark_original,
             unload_minutes: p.unload_minutes.map(|v| v.get()),
@@ -328,6 +335,7 @@ impl Session {
             }
             PreferenceEdit::DefaultSite { site } => next.default_site = site_id(&site)?,
             PreferenceEdit::Viewer { viewer } => next.viewer = viewer,
+            PreferenceEdit::PanelPreviewQuality { quality } => next.panel_preview_quality = quality,
             PreferenceEdit::Playback { playback } => next.playback = playback,
             PreferenceEdit::BookmarkOriginal { enabled } => next.bookmark_original = enabled,
             PreferenceEdit::Startup { mode } => next.startup = mode,
@@ -485,6 +493,9 @@ impl Session {
         before: &PreferenceSnapshot,
         after: &PreferenceSnapshot,
     ) -> Result<()> {
+        if before.preferences.panel_preview_quality != after.preferences.panel_preview_quality {
+            self.refresh_panel_preview();
+        }
         if before.preferences.unload_memory_bytes != after.preferences.unload_memory_bytes {
             self.layout.reset_pressure();
         }

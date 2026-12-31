@@ -34,6 +34,8 @@ pub struct Registry {
     entries: HashMap<String, Entry>,
     next_key: u64,
     failures: HashMap<String, crate::diagnostics::Entry>,
+    panel_step: Option<booru_core::ViewerStep>,
+    panel_decode: Option<tokio::sync::oneshot::Sender<bool>>,
 }
 
 impl Registry {
@@ -95,27 +97,59 @@ impl Registry {
             return None;
         }
         self.focus = focus;
+        Some(self.reset_panel())
+    }
+
+    pub fn reset_panel(&mut self) -> u64 {
         self.focus_version += 1;
         self.entries.remove(SAMPLE);
-        Some(self.focus_version)
+        self.panel_step = None;
+        self.panel_decode = None;
+        self.focus_version
+    }
+
+    pub fn panel_current(&self, version: u64) -> bool {
+        self.focus_version == version && self.focus.is_some()
     }
 
     #[cfg(target_os = "linux")]
     pub fn cached(&self, key: &str, sample: bool) -> Option<Arc<[u8]>> {
-        if sample && self.focus.as_deref() != Some(key) {
+        if sample
+            && (self.focus.as_deref() != Some(key)
+                || self.panel_step != Some(booru_core::ViewerStep::Sample))
+        {
             return None;
         }
         self.entries
             .get(if sample { SAMPLE } else { key })
             .map(|e| e.source.clone())
     }
-    pub fn sample(&mut self, version: u64, bytes: Arc<[u8]>) -> Option<String> {
-        if self.focus_version != version || self.focus.is_none() {
-            return None;
+    pub fn panel_image(
+        &mut self,
+        step: booru_core::ViewerStep,
+        bytes: Arc<[u8]>,
+    ) -> Result<(String, tokio::sync::oneshot::Receiver<bool>)> {
+        let uri = preview_uri(&self.register(SAMPLE, &bytes)?);
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.panel_step = Some(step);
+        self.panel_decode = Some(send);
+        Ok((uri, receive))
+    }
+
+    pub fn panel_decoded(&mut self, uri: &str, success: bool) {
+        let Some(entry) = self.entries.get(SAMPLE) else {
+            return;
+        };
+        if uri != preview_uri(&entry.key) {
+            return;
         }
-        self.register(SAMPLE, &bytes)
-            .ok()
-            .map(|key| preview_uri(&key))
+        if let Some(send) = self.panel_decode.take() {
+            if !success {
+                self.entries.remove(SAMPLE);
+                self.panel_step = None;
+            }
+            let _ = send.send(success);
+        }
     }
 
     fn register(&mut self, selection: &str, bytes: &Arc<[u8]>) -> Result<String> {

@@ -41,7 +41,7 @@ pub fn map_rating(code: &str) -> Result<Rating, RatingMappingError> {
 }
 
 mod request;
-mod response;
+pub(super) mod response;
 mod session;
 
 use async_trait::async_trait;

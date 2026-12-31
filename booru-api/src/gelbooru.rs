@@ -1,6 +1,6 @@
 //! Authenticated Gelbooru DAPI. Media use the separate anonymous sources.
 mod request;
-mod response;
+pub(super) mod response;
 
 use std::{num::NonZeroU32, time::Duration};
 

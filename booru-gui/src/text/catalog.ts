@@ -63,6 +63,12 @@ export const english = {
   viewerNoLink: 'No original image link.',
   viewerTitle: 'Viewer',
   viewerQuality: 'Image quality',
+  panelPreviewQuality: 'Panel preview quality',
+  panelPreviewHint:
+    'If the selected image is unavailable, the panel uses the next smaller version.',
+  panelPreviewThumbnail: 'Thumbnail',
+  panelPreviewSample: 'Sample',
+  panelPreviewOriginal: 'Original',
   viewerOnDemand: 'On demand',
   viewerSampleFirst: 'Sample first',
   viewerOriginal: 'Original',
