@@ -452,7 +452,7 @@
                     onchange={(e) =>
                       change(e.currentTarget.checked ? (unit === 'minutes' ? 15 : 768) : null)}
                   />
-                  {label}{#if unavailable}<small>{unavailable}</small>{/if}
+                  {label}{#if unit === 'mib'}<small>{unavailable ?? text.memoryMetric}</small>{/if}
                 </label>
                 <input
                   aria-label={label}

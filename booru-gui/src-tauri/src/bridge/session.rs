@@ -976,12 +976,12 @@ impl Session {
         self.jobs.clone()
     }
 
-    pub fn measure(&self) -> bool {
+    pub fn measure(&self) -> Option<u64> {
         self.preferences
             .snapshot()
             .preferences
             .unload_memory_bytes
-            .is_some()
+            .map(|_| self.layout.memory_generation)
     }
     pub fn account_generation(&self) -> u64 {
         self.account

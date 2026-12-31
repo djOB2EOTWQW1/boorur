@@ -9,6 +9,7 @@ pub(super) struct Layout {
     pub(super) order: Vec<String>,
     pub(super) last: Option<String>,
     pressure: u8,
+    pub(super) memory_generation: u64,
     initialized: bool,
 }
 impl Layout {
@@ -16,6 +17,11 @@ impl Layout {
         self.serial += 1;
         self.order.push(self.serial.to_string());
         self.serial
+    }
+
+    pub(super) fn reset_pressure(&mut self) {
+        self.pressure = 0;
+        self.memory_generation += 1;
     }
 }
 impl Session {

@@ -8,6 +8,8 @@ pub enum Availability {
     UnsupportedPlatform,
     MissingLibmpv,
     MissingExternalMpv,
+    #[cfg(windows)]
+    MemoryMeasurementUnavailable,
 }
 
 impl Availability {
@@ -57,7 +59,7 @@ impl Capabilities {
             open_folder: shell,
             open_link: shell,
             copy_post: shell,
-            memory: native,
+            memory: shell,
         }
     }
 
@@ -182,6 +184,10 @@ mod tests {
         assert_eq!(caps.memory, Available);
         assert_eq!(
             Capabilities::for_platform(false, true, false, false).memory,
+            Available
+        );
+        assert_eq!(
+            Capabilities::for_platform(false, false, false, false).memory,
             UnsupportedPlatform
         );
     }

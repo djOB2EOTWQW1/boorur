@@ -1,5 +1,9 @@
 export type Availability =
-  'available' | 'unsupported_platform' | 'missing_libmpv' | 'missing_external_mpv';
+  | 'available'
+  | 'unsupported_platform'
+  | 'missing_libmpv'
+  | 'missing_external_mpv'
+  | 'memory_measurement_unavailable';
 
 export type Capabilities = Readonly<{
   viewer: Availability;

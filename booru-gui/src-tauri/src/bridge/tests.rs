@@ -1252,6 +1252,8 @@ async fn pressure_requires_three_complete_samples_and_protects_active() {
     c.page(&ctx, 1).await;
     let original = c.call(json!({"op":"resume"})).await.unwrap();
     c.call(json!({"op":"duplicate_tab"})).await.unwrap();
+    let second = c.call(json!({"op":"resume"})).await.unwrap();
+    c.call(json!({"op":"duplicate_tab"})).await.unwrap();
     c.call(
         json!({"op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}}),
     )
@@ -1263,21 +1265,86 @@ async fn pressure_requires_three_complete_samples_and_protects_active() {
             s.attach("settings", Channel::new(|_| Ok(())))
         })
         .unwrap();
-    c.bridge.aux("settings",&settings,serde_json::from_value(json!({"op":"edit_preferences","revision":"1","edit":{"kind":"unload","minutes":null,"mib":1}})).unwrap()).unwrap();
+    let set_limit = |revision: &str, mib| {
+        let cmd = json!({"op":"edit_preferences","revision":revision,"edit":{"kind":"unload","minutes":null,"mib":mib}});
+        c.bridge
+            .aux("settings", &settings, serde_json::from_value(cmd).unwrap())
+            .unwrap();
+    };
+    let sweep = async |used| {
+        let reply = c
+            .bridge
+            .sweep(&c.scope(), std::future::ready(used))
+            .await
+            .unwrap();
+        serde_json::to_value(reply).unwrap()["tab"].clone()
+    };
+    set_limit("1", 1);
     let high = Some(2 * 1024 * 1024);
-    for (i, used) in [high, high, None, high, high, high].into_iter().enumerate() {
-        let r = c.bridge.with_client(&c.scope(), |s| s.sweep(used)).unwrap();
-        let data = serde_json::to_value(r).unwrap();
-        if i < 5 {
-            assert!(data["tab"].is_null());
-        } else {
-            assert_eq!(data["tab"], original["tab"]);
-        }
+    let at_limit = Some(1024 * 1024);
+    for used in [high, high, None, high, high, at_limit, high, high] {
+        assert!(sweep(used).await.is_null());
     }
+
+    // Discard a reading started before the settings were changed, even when
+    // both edits leave the limit at its original value.
+    let changed = async {
+        set_limit("2", 3);
+        set_limit("3", 1);
+        high
+    };
+    let reply = c.bridge.sweep(&c.scope(), changed).await.unwrap();
+    assert!(matches!(reply, Reply::Swept { tab: None }));
+    for _ in 0..2 {
+        assert!(sweep(high).await.is_null());
+    }
+    assert_eq!(sweep(high).await, original["tab"]);
+    for _ in 0..2 {
+        assert!(sweep(high).await.is_null());
+    }
+    assert_eq!(sweep(high).await, second["tab"]);
     let now = c.call(json!({"op":"resume"})).await.unwrap();
     assert_eq!(now["entries"][0]["unloaded"], true);
-    assert_eq!(now["entries"][1]["unloaded"], false);
+    assert_eq!(now["entries"][1]["unloaded"], true);
+    assert_eq!(now["entries"][2]["unloaded"], false);
     assert_eq!(now["hidden"], 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sweep_serializes_samples_and_unloads_idle_tabs_without_a_measurement() {
+    let c = Client::new();
+    let ctx = c.open().await;
+    c.page(&ctx, 1).await;
+    let first = c.call(json!({"op":"resume"})).await.unwrap();
+    c.call(json!({"op":"duplicate_tab"})).await.unwrap();
+    c.call(
+        json!({"op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}}),
+    )
+    .await
+    .unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    let edit = json!({"op":"edit_preferences","revision":"1","edit":{"kind":"unload","minutes":1,"mib":768}});
+    c.bridge
+        .aux("settings", &settings, serde_json::from_value(edit).unwrap())
+        .unwrap();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let scope = c.scope();
+    let sample = async {
+        let duplicate = c
+            .bridge
+            .sweep(&scope, async { panic!("overlapping sample") })
+            .await
+            .unwrap();
+        assert!(matches!(duplicate, Reply::Swept { tab: None }));
+        None
+    };
+    let reply = c.bridge.sweep(&scope, sample).await.unwrap();
+    assert_eq!(serde_json::to_value(reply).unwrap()["tab"], first["tab"]);
 }
 
 #[tokio::test]

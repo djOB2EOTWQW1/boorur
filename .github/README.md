@@ -34,9 +34,11 @@ Linux and Windows support search, thumbnails, the post preview panel, bookmarks,
 | Open application folders and links from Boorur | Available through `gio` | Available through File Explorer and the default browser |
 | Copy post fields from the image menu | Available | Available |
 | Unload idle tabs | Available | Available |
-| Unload tabs using a memory limit | Available with PSS measurements | Unavailable |
+| Unload tabs using a memory limit | Uses PSS | Uses the private working set of Boorur and its WebView2 process group |
 
 Boorur uses WebKitGTK on Linux and WebView2 on Windows. The installer can install WebView2. The standalone EXE requires it to be installed already. Restart Boorur after installing a Linux player or library to refresh playback availability.
+
+On Windows, the memory limit requires the private working set counter and WebView2 process enumeration. Settings explains when these measurements are unavailable. Idle tab unloading works independently of either measurement.
 
 ## Install
 

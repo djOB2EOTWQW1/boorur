@@ -211,6 +211,7 @@ export const english = {
   noClosed: 'No recently closed tabs.',
   idle: 'Unload inactive tabs after (minutes)',
   memory: 'Unload above (MiB)',
+  unloadMemoryMetric: 'Linux: PSS. Windows: private working set.',
   saveFailed: 'Could not save your tabs. Check storage and try closing again.',
   restoreFailed: 'Could not restore the session. Starting with an empty tab.',
   next: 'Next suggestion',
@@ -311,6 +312,8 @@ export const english = {
   'search.noNew': 'No new matches on this page.',
   'bridge.command_unavailable': 'This action is unavailable.',
   'bridge.unsupported_platform': 'Unavailable on this platform.',
+  'bridge.memory_measurement_unavailable':
+    'Memory measurements require a supported version of Windows and WebView2.',
   'bridge.missing_libmpv': 'Built-in video requires libmpv.so.2.',
   'bridge.missing_external_mpv': 'External playback requires /usr/bin/mpv.',
   'bridge.invalid_arguments': 'Check the request parameters.',

@@ -1,3 +1,17 @@
+#[cfg(windows)]
+mod windows;
+
+pub async fn sample(_window: &tauri::WebviewWindow) -> Option<u64> {
+    #[cfg(windows)]
+    return windows::sample(_window).await;
+
+    #[cfg(not(windows))]
+    tokio::task::spawn_blocking(pss).await.ok().flatten()
+}
+
+#[cfg(windows)]
+pub use windows::supported;
+
 #[cfg(target_os = "linux")]
 pub fn pss() -> Option<u64> {
     use std::{collections::HashSet, fs};

@@ -29,12 +29,33 @@ use tokio::sync::OnceCell;
 #[derive(Default)]
 struct Bridge {
     library: tokio::sync::Mutex<()>,
+    sweep: tokio::sync::Mutex<()>,
     session: OnceCell<Mutex<Option<Session>>>,
     previews: Previews,
     credentials: tokio::sync::Mutex<()>,
 }
 
 impl Bridge {
+    async fn sweep(
+        &self,
+        client: &str,
+        sample: impl Future<Output = Option<u64>>,
+    ) -> Result<Reply> {
+        let generation = self.with_client(client, |s| Ok(s.measure()))?;
+        let Ok(_sweep) = self.sweep.try_lock() else {
+            return Ok(Reply::Swept { tab: None });
+        };
+        let used = if generation.is_some() {
+            sample.await
+        } else {
+            None
+        };
+        self.with_client(client, |s| {
+            let used = used.filter(|_| s.measure() == generation);
+            s.sweep(used)
+        })
+    }
+
     fn open_post_page(
         &self,
         scope: &str,
@@ -248,20 +269,6 @@ impl Bridge {
                 }
                 result
             }
-            Command::Sweep => {
-                let used = if self.with_client(client, |s| Ok(s.measure()))?
-                    && capabilities::Capabilities::current().memory
-                        == capabilities::Availability::Available
-                {
-                    tokio::task::spawn_blocking(crate::memory::pss)
-                        .await
-                        .ok()
-                        .flatten()
-                } else {
-                    None
-                };
-                self.with_client(client, |s| s.sweep(used))
-            }
             Command::Open { site } => {
                 #[cfg(not(feature = "bridge-offline"))]
                 let _guard = if site == "gelbooru" {
@@ -340,6 +347,16 @@ async fn bridge_connect(
     let capabilities = tokio::task::spawn_blocking(capabilities::Capabilities::current)
         .await
         .map_err(|_| Error::Unavailable)?;
+    #[cfg(windows)]
+    let capabilities = {
+        let mut capabilities = capabilities;
+        if let Some(main) = window.get_webview_window("main")
+            && crate::memory::supported(&main).await == Some(false)
+        {
+            capabilities.memory = capabilities::Availability::MemoryMeasurementUnavailable;
+        }
+        capabilities
+    };
     let mut guard = session.lock().unwrap();
     let session = guard.as_mut().ok_or(Error::Stale)?;
     let client = session.attach(window.label(), events)?;
@@ -465,6 +482,7 @@ async fn bridge_call(
     capabilities::Capabilities::current()
         .check_main(&command, || state.with_client(&scope, |_| Ok(())))?;
     match command {
+        Command::Sweep => state.sweep(&scope, crate::memory::sample(&window)).await,
         #[cfg(target_os = "linux")]
         Command::Viewer {
             selection,

@@ -485,6 +485,9 @@ impl Session {
         before: &PreferenceSnapshot,
         after: &PreferenceSnapshot,
     ) -> Result<()> {
+        if before.preferences.unload_memory_bytes != after.preferences.unload_memory_bytes {
+            self.layout.reset_pressure();
+        }
         #[cfg(target_os = "linux")]
         if before.preferences.viewer != after.preferences.viewer
             || before.preferences.personalization != after.preferences.personalization

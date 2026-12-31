@@ -7,6 +7,7 @@ import { imageGesture } from '../actions/pointer';
 import { activate } from '../actions/registry';
 import { imageMenu } from '../menu/image';
 import { playbackReason } from '../video/state';
+import { availabilityReason } from '../text/bridge';
 import type { Capabilities, Command, SearchPost, Update, WireUpdate, Card } from './types';
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -421,6 +422,24 @@ it('reports clipboard failures from Rust through the image menu error formatter'
     await api.copyPost('a', 'id').catch((error: unknown) => report(describe(error)));
     expect(report).toHaveBeenCalledExactlyOnceWith(message);
   }
+});
+
+it('explains unavailable memory measurements while Settings can edit the idle timeout', async () => {
+  capabilities = { ...capabilities, memory: 'memory_measurement_unavailable' };
+  handle = () => ({ preferences: { unload_minutes: 1, unload_mib: 768 } });
+  const api = await connectSettings(() => {});
+  expect(availabilityReason(api.capabilities.memory)).toContain('Windows and WebView2');
+  await api.editPreferences('1', { kind: 'unload', minutes: 1, mib: 768 });
+  expect(invoke).toHaveBeenLastCalledWith(
+    'bridge_call',
+    expect.objectContaining({
+      command: {
+        op: 'edit_preferences',
+        revision: '1',
+        edit: { kind: 'unload', minutes: 1, mib: 768 },
+      },
+    }),
+  );
 });
 
 it('shows missing dependencies separately from missing media and private playback', () => {

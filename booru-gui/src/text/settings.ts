@@ -21,6 +21,7 @@ export const sectionText = {
 export const settingsText = {
   idle: t('idle'),
   memory: t('memory'),
+  memoryMetric: t('unloadMemoryMetric'),
   title: t('settings.title'),
   search: t('settings.search'),
   noMatches: t('settings.noMatches'),
