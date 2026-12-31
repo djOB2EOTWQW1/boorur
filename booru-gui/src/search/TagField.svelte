@@ -1,6 +1,6 @@
 <script lang="ts">
   import Lock from '../tabs/Lock.svelte';
-  import { tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { resolveKey } from '../actions/keyboard';
   import type { Suggestions } from '../bridge/types';
   import { text } from '../text/search';
@@ -8,10 +8,12 @@
   import { bridgeErrors } from '../text/bridge';
   import { t } from '../text/catalog';
   import type { Client } from '../bridge/client';
+  import { SearchChoices } from './search-choices.svelte';
   import { token, syntax, complete, splitTags } from './tags';
 
   let {
     choices,
+    choicesRevision,
     locked = false,
     value = $bindable(''),
     disabled,
@@ -20,6 +22,7 @@
     submit,
   }: {
     choices: Client['searchChoices'];
+    choicesRevision: number;
     locked?: boolean;
     value?: string;
     disabled: boolean;
@@ -31,10 +34,11 @@
 
   let active = $state(-1);
   let prefix = $state('');
-  let local = $state.raw<Awaited<ReturnType<Client['searchChoices']>>>();
-  let sequence = 0;
+  const searchChoices = new SearchChoices();
+  let local = $derived(searchChoices.data);
+  let issue = $derived(searchChoices.failed);
+  let retryOnClick = false;
   let scroll = $state(0);
-  let issue = $state(false);
   let items = $derived(
     prefix && suggestions?.status === 'ready'
       ? suggestions.items
@@ -49,24 +53,33 @@
           ]
         : [],
   );
-  async function load() {
-    const request = ++sequence;
-    try {
-      const data = await choices();
-      if (request === sequence && !input.value && document.activeElement === input) local = data;
-    } catch {
-      if (request === sequence) issue = true;
-    }
+  $effect.pre(() => {
+    choicesRevision;
+    untrack(clearLocal);
+  });
+  $effect.pre(() => {
+    if (value || disabled) untrack(clearLocal);
+  });
+  onDestroy(() => searchChoices.clear());
+
+  function load() {
+    const revision = choicesRevision;
+    void searchChoices.open(
+      choices,
+      () =>
+        revision === choicesRevision &&
+        !disabled &&
+        !input.value &&
+        document.activeElement === input,
+    );
   }
-  function sync() {
-    issue = false;
+  function sync(openEmpty = false) {
     if (!input.value) {
-      dismiss();
-      void load();
+      if (prefix) dismiss();
+      if (openEmpty) load();
       return;
     }
-    local = undefined;
-    sequence++;
+    clearLocal();
     if (input.selectionStart !== input.selectionEnd) {
       dismiss();
       return;
@@ -77,10 +90,13 @@
     active = -1;
     suggest(next);
   }
+  function clearLocal() {
+    searchChoices.clear();
+    retryOnClick = false;
+    if (!prefix) active = -1;
+  }
   function dismiss() {
-    local = undefined;
-    sequence++;
-    issue = false;
+    clearLocal();
     if (prefix) suggest('');
     prefix = '';
     active = -1;
@@ -125,7 +141,7 @@
       (id) =>
         id.startsWith('tags.') &&
         (id === 'tags.submit' ||
-          (id === 'tags.dismiss' ? !!prefix || items.length > 0 || issue : items.length > 0)),
+          (id === 'tags.dismiss' ? !!prefix || searchChoices.opened : items.length > 0)),
     );
     if (!action) return;
     if (action === 'tags.submit') {
@@ -174,13 +190,22 @@
       aria-expanded={items.length > 0}
       aria-autocomplete="list"
       aria-activedescendant={active >= 0 ? 'tag-' + active : undefined}
-      onfocus={() => {
-        if (!input.value) void load();
-      }}
+      onfocus={load}
       onscroll={() => (scroll = input.scrollLeft)}
-      oninput={sync}
-      onclick={sync}
-      onselect={sync}
+      oninput={() => {
+        if (!input.value) clearLocal();
+        sync(true);
+      }}
+      onpointerdown={(event) => {
+        // A click can retry an error that was already present when the gesture started.
+        retryOnClick = event.button === 0 && issue;
+      }}
+      onclick={(event) => {
+        if (issue && (retryOnClick || event.detail === 0)) clearLocal();
+        retryOnClick = false;
+        sync(true);
+      }}
+      onselect={() => sync()}
       onkeyup={(event) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) sync();
       }}

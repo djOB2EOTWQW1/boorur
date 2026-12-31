@@ -153,6 +153,7 @@
   const drafts = new Map<string, string>();
   let entries = $state.raw<Entry[]>([]);
   let currentTab = $state('');
+  let choicesRevision = $state(0);
   let gallery = $state<Gallery>();
   let transitioning = $state(false);
   let config = $derived(preferences?.personalization?.layout ?? {});
@@ -315,6 +316,7 @@
   let position = $state.raw<{ anchor: string | null; offset: number }>();
   function present(result: Resumed) {
     entries = result.entries;
+    choicesRevision++;
     operation++;
     suggestionRequest++;
     warming = undefined;
@@ -665,6 +667,7 @@
         if (library && site === 'gelbooru') deferred = site;
         else if (site === 'gelbooru') void configure(site, requestedFeed);
       } else if (event.kind === 'reset') {
+        choicesRevision++;
         filterSerial++;
         filtering = false;
         filterError = '';
@@ -844,6 +847,7 @@
               {#key currentTab}<TagField
                   {locked}
                   choices={api.searchChoices}
+                  {choicesRevision}
                   bind:value={input}
                   disabled={transitioning || !currentTab || busy || !!error}
                   suggestions={preferences?.suggestions === false ? undefined : suggestions}
