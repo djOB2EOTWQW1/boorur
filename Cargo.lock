@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "booru-api"
-version = "0.1.9"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "booru-core",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "booru-cli"
-version = "0.1.9"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "booru-api",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "booru-core"
-version = "0.1.9"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "thiserror 2.0.21",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "booru-gui"
-version = "0.1.9"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "booru-api",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "booru-storage"
-version = "0.1.9"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
