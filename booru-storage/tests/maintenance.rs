@@ -529,7 +529,12 @@ fn portable_local_media_accepts_only_verified_files_inside_downloads() {
     fs::write(&replaced.path, b"new!").unwrap();
 
     let backup = root.path().join("backup");
-    Maintenance::open(&paths).unwrap().backup(&backup).unwrap();
+    let mut admin = Maintenance::open(&paths).unwrap();
+    let moved = root.path().join("moved");
+    admin.relocate(DataClass::Downloads, &moved).unwrap();
+    fs::remove_dir_all(paths.downloads_dir()).unwrap();
+    admin.backup(&backup).unwrap();
+    drop(admin);
     let backup_db = fs::read(backup.join("data/metadata.sqlite3")).unwrap();
     assert!(
         !backup_db

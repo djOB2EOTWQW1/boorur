@@ -138,7 +138,21 @@ impl Maintenance {
         }
         stage.publish(&destination)?;
         // A failed activation leaves the old pointer and a complete inactive copy.
-        next.save(&paths)?;
+        if matches!(class, DataClass::Downloads) && entry(&paths.metadata_file())?.is_some() {
+            let mut db = Connection::open_with_flags(
+                paths.metadata_file(),
+                OpenFlags::SQLITE_OPEN_READ_WRITE,
+            )?;
+            let tx = db.transaction()?;
+            crate::backup::copy_bindings(&tx, &paths, &destination.canonicalize()?, false)?;
+            next.save(&paths)?;
+            if let Err(error) = tx.commit() {
+                self.locations.save(&paths)?;
+                return Err(error.into());
+            }
+        } else {
+            next.save(&paths)?;
+        }
         self.locations = next;
         Ok(())
     }

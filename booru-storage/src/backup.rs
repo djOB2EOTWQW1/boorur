@@ -116,7 +116,7 @@ fn copy_portable_metadata(source: &AppPaths, output: &AppPaths) -> Result<(), Ma
     {
         let db = rusqlite::Connection::open(&sanitized)?;
         if version(&db)? == 7 {
-            export_bindings(&db, source, output)?;
+            copy_bindings(&db, source, &output.downloads_dir(), true)?;
         }
         db.execute_batch(
             "UPDATE posts SET preview_url = NULL, original_url = NULL
@@ -215,11 +215,15 @@ fn digest(mut file: &fs::File) -> std::io::Result<(u64, [u8; 32])> {
 
 // The portable database stores a UTF-8 relative path and a content digest.
 // File IDs only have meaning on the volume on which they were captured.
-fn export_bindings(
+pub(crate) fn copy_bindings(
     db: &rusqlite::Connection,
     source: &AppPaths,
-    output: &AppPaths,
+    destination: &Path,
+    portable: bool,
 ) -> Result<(), MaintenanceError> {
+    if version(db)? < 7 {
+        return Ok(());
+    }
     let root = source.downloads_dir().canonicalize().ok();
     let mut stmt = db.prepare("SELECT id, path, size, identity FROM local_media")?;
     let entries = stmt
@@ -241,29 +245,36 @@ fn export_bindings(
         let relative = root
             .as_ref()
             .and_then(|base| media.path.strip_prefix(base).ok());
-        let Some(relative) = relative.filter(|path| output.downloads_dir().join(path).is_file())
+        let Some((relative, file)) = relative
+            .filter(|path| destination.join(path).is_file())
+            .and_then(|path| media.open_matching().ok().map(|file| (path, file)))
         else {
-            db.execute("DELETE FROM local_media WHERE id = ?1", [id])?;
+            // Moving downloads must leave external and unavailable entries intact.
+            if portable {
+                db.execute("DELETE FROM local_media WHERE id = ?1", [id])?;
+            }
             continue;
         };
-        let Ok(file) = media.open_matching() else {
-            db.execute("DELETE FROM local_media WHERE id = ?1", [id])?;
-            continue;
-        };
+        let path = destination.join(relative);
+        let copied = open_regular(&path)?;
+        let target = LocalMediaFile::capture(path, &copied)?;
         let (_, hash) = digest(&file)?;
-        if !media.matches(&file)?
-            || digest(&open_regular(&output.downloads_dir().join(relative))?)?.1 != hash
-        {
+        if digest(&copied)?.1 != hash || !media.matches(&file)? || !target.matches(&copied)? {
             return Err(MaintenanceError::Changed(media.path));
         }
-        let portable = relative
-            .iter()
-            .map(|part| part.to_str().ok_or(MaintenanceError::InvalidBackup))
-            .collect::<Result<Vec<_>, _>>()?
-            .join("/");
+        let (path, identity) = if portable {
+            let path = relative
+                .iter()
+                .map(|part| part.to_str().ok_or(MaintenanceError::InvalidBackup))
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/");
+            (path.into_bytes(), hash.to_vec())
+        } else {
+            (encode_path(&target.path), target.identity)
+        };
         db.execute(
             "UPDATE local_media SET path = ?1, identity = ?2 WHERE id = ?3",
-            (portable.as_bytes(), hash, id),
+            (path, identity, id),
         )?;
     }
     Ok(())
