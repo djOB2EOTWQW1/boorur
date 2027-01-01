@@ -1,7 +1,9 @@
-//! Bounded, seekable in-memory buffer fed by the existing anonymous HTTP transport.
+//! Seekable anonymous file fed by the existing anonymous HTTP transport.
 use booru_api::playback::Video;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
+    fs::File,
+    os::unix::fs::FileExt,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -14,12 +16,13 @@ const UNSUPPORTED: i64 = -18;
 
 #[derive(Default)]
 struct Buffer {
-    bytes: Vec<u8>,
+    available: usize,
     finished: bool,
     failed: bool,
 }
 
 pub(super) struct Shared {
+    file: File,
     buffer: Mutex<Buffer>,
     changed: Condvar,
     size: Option<u64>,
@@ -32,8 +35,9 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub fn new(video: Video) -> Self {
+    pub fn new(video: Video, file: File) -> Self {
         let shared = Arc::new(Shared {
+            file,
             buffer: Mutex::default(),
             changed: Condvar::new(),
             size: video.content_length(),
@@ -41,9 +45,20 @@ impl Stream {
         });
         let writer = shared.clone();
         let task = tokio::spawn(async move {
+            let mut offset = 0;
             let result = video
                 .receive(|part| {
-                    writer.buffer.lock().unwrap().bytes.extend_from_slice(part);
+                    if writer.stopped.load(Ordering::Acquire) {
+                        return Err(booru_core::ViewerError::Invalid);
+                    }
+                    // Publish only completed writes. Readers never hold the
+                    // condition-variable lock across filesystem operations.
+                    writer
+                        .file
+                        .write_all_at(part, offset)
+                        .map_err(|_| booru_core::ViewerError::Invalid)?;
+                    offset += part.len() as u64;
+                    writer.buffer.lock().unwrap().available = offset as usize;
                     writer.changed.notify_all();
                     Ok(())
                 })
@@ -138,7 +153,7 @@ unsafe extern "C" fn read(cookie: *mut c_void, dest: *mut c_char, len: u64) -> i
     let shared = &reader.shared;
     let offset = reader.offset.load(Ordering::Relaxed);
     let available = |b: &mut Buffer| {
-        offset >= b.bytes.len() && !b.finished && !shared.stopped.load(Ordering::Acquire)
+        offset >= b.available && !b.finished && !shared.stopped.load(Ordering::Acquire)
     };
     let b = shared
         .changed
@@ -147,11 +162,18 @@ unsafe extern "C" fn read(cookie: *mut c_void, dest: *mut c_char, len: u64) -> i
     if b.failed || shared.stopped.load(Ordering::Acquire) {
         return FAILED;
     }
-    let count = b.bytes.len().saturating_sub(offset).min(len as usize);
+    let count = b.available.saturating_sub(offset).min(len as usize);
+    drop(b);
     if count > 0 {
-        // SAFETY: mpv provides len writable bytes, separate from the buffer.
-        unsafe { std::ptr::copy_nonoverlapping(b.bytes.as_ptr().add(offset), dest.cast(), count) };
-        reader.offset.store(offset + count, Ordering::Relaxed);
+        // SAFETY: libmpv supplies a writable destination of at least len bytes.
+        // pread initializes the returned prefix without sharing a seek cursor.
+        use std::os::fd::AsRawFd;
+        let n = unsafe { libc::pread(shared.file.as_raw_fd(), dest.cast(), count, offset as i64) };
+        if n <= 0 {
+            return FAILED;
+        }
+        reader.offset.store(offset + n as usize, Ordering::Relaxed);
+        return n as i64;
     }
     count as i64
 }
@@ -163,7 +185,7 @@ unsafe extern "C" fn seek(cookie: *mut c_void, offset: i64) -> i64 {
     };
     let shared = &reader.shared;
     let b = shared.buffer.lock().unwrap();
-    let end = shared.size.unwrap_or(b.bytes.len() as u64);
+    let end = shared.size.unwrap_or(b.available as u64);
     if b.failed || shared.stopped.load(Ordering::Acquire) || position as u64 > end {
         return FAILED;
     }
@@ -177,7 +199,7 @@ unsafe extern "C" fn size(cookie: *mut c_void) -> i64 {
     let b = shared.buffer.lock().unwrap();
     shared
         .size
-        .or_else(|| b.finished.then_some(b.bytes.len() as u64))
+        .or_else(|| b.finished.then_some(b.available as u64))
         .map_or(UNSUPPORTED, |size| size as i64)
 }
 

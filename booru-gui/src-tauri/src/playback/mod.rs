@@ -122,7 +122,7 @@ async fn playback_stream_starts_before_eof() {
     else {
         panic!("expected a video");
     };
-    let stream = Stream::new(video);
+    let stream = Stream::new(video, tempfile::tempfile().unwrap());
     tokio::task::spawn_blocking(move || {
         let mut player = mpv::Player::new(Default::default()).unwrap();
         player.init_render().unwrap();

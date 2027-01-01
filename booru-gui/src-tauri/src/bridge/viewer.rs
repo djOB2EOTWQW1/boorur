@@ -474,21 +474,31 @@ pub(in crate::bridge) async fn open(
                         Err("missing_libmpv".into())
                     }
                     Ok(Media::Video(video)) if !playback.external => {
-                        let stream = playback::Stream::new(video);
-                        let current = active.clone();
-                        gtk::glib::idle_add_once(move || {
-                            surface::play(
-                                &current,
-                                step,
-                                Input::Movie(stream),
-                                playback,
-                                private,
-                                !explicit && !auto && !playback.video[index],
-                            )
-                        });
-                        ready = true;
-                        failed = None;
-                        continue;
+                        let buffer = if private {
+                            playback::memory()
+                        } else {
+                            tempfile::tempfile()
+                        };
+                        match buffer {
+                            Err(_) => Err("stream_storage".into()),
+                            Ok(file) => {
+                                let stream = playback::Stream::new(video, file);
+                                let current = active.clone();
+                                gtk::glib::idle_add_once(move || {
+                                    surface::play(
+                                        &current,
+                                        step,
+                                        Input::Movie(stream),
+                                        playback,
+                                        private,
+                                        !explicit && !auto && !playback.video[index],
+                                    )
+                                });
+                                ready = true;
+                                failed = None;
+                                continue;
+                            }
+                        }
                     }
                     Ok(Media::Video(_))
                         if explicit
@@ -499,7 +509,7 @@ pub(in crate::bridge) async fn open(
                     }
                     Ok(Media::Video(video)) if explicit && !private => {
                         use std::io::Write;
-                        let file = match playback::memory() {
+                        let file = match tempfile::tempfile() {
                             Ok(mut file) => video
                                 .receive(|part| {
                                     file.write_all(part).map_err(|_| ViewerError::Invalid)

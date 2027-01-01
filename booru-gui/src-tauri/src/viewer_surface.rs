@@ -286,6 +286,27 @@ use crate::bridge::media::{Bounds, Item, Labels, Menu};
 #[path = "playback/surface.rs"]
 mod video;
 pub(crate) use video::{animated, configure, play, resize};
+#[derive(Clone)]
+enum RenderedFrame {
+    Image(Pixbuf),
+    Movie(gtk::cairo::ImageSurface),
+}
+
+impl RenderedFrame {
+    fn width(&self) -> i32 {
+        match self {
+            Self::Image(p) => p.width(),
+            Self::Movie(s) => s.width(),
+        }
+    }
+    fn height(&self) -> i32 {
+        match self {
+            Self::Image(p) => p.height(),
+            Self::Movie(s) => s.height(),
+        }
+    }
+}
+
 struct Canvas {
     player: Option<crate::playback::Transport>,
     decoder_failed: Option<ViewerStep>,
@@ -293,7 +314,7 @@ struct Canvas {
     details: String,
     expanded: bool,
     zoom: Zoom,
-    frame: Option<Pixbuf>,
+    frame: Option<RenderedFrame>,
     step: Option<ViewerStep>,
     drag: Option<Point>,
     pin: bool,
@@ -397,7 +418,7 @@ pub fn update(
                     c.details.clear();
                     c.expanded = false;
                 }
-                c.frame = Some(Pixbuf::from_mut_slice(
+                c.frame = Some(RenderedFrame::Image(Pixbuf::from_mut_slice(
                     f.pixels,
                     Colorspace::Rgb,
                     f.alpha,
@@ -405,7 +426,7 @@ pub fn update(
                     f.width,
                     f.height,
                     f.stride,
-                ));
+                )));
             }
             Err(reason) => {
                 let l = &c.labels;
@@ -622,7 +643,12 @@ pub fn show(
             let _ = cr.save();
             cr.translate(x, y);
             cr.scale(c.zoom.scale, c.zoom.scale);
-            cr.set_source_pixbuf(&frame, 0., 0.);
+            match &frame {
+                RenderedFrame::Image(image) => cr.set_source_pixbuf(image, 0., 0.),
+                RenderedFrame::Movie(surface) => {
+                    let _ = cr.set_source_surface(surface, 0., 0.);
+                }
+            }
             let _ = cr.paint();
             let _ = cr.restore();
         }
