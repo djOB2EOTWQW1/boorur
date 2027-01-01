@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Preferences } from '../bridge/types';
+import { setLanguage } from '../text/locale.svelte';
 import { acceptPreferences, findSettings, historyPrunes } from './preferences';
 
 it('keeps the newest committed revision across window events and replies', () => {
@@ -55,4 +56,16 @@ it('locates theme and profile commands', () => {
   expect(findSettings('Create theme')).toContain('appearance');
   for (const query of ['New profile', 'Reset profile', 'Add shortcut'])
     expect(findSettings(query)).toContain('keybindings');
+});
+
+it('searches current settings labels after a language change', () => {
+  setLanguage('ru');
+  try {
+    expect(findSettings('аккаунт gelbooru')).toEqual(['sites']);
+    expect(findSettings('русский')).toEqual(['general']);
+    expect(findSettings('история поиска')).toEqual(['privacy']);
+  } finally {
+    setLanguage('en');
+  }
+  expect(findSettings('gelbooru account')).toEqual(['sites']);
 });

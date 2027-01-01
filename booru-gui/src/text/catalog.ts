@@ -1,5 +1,9 @@
+import type { Language } from '../bridge/types';
+import { currentLanguage } from './locale.svelte';
+import { russian } from './ru';
+
 type PluralMessage = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
-type Message = string | PluralMessage;
+export type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
@@ -253,7 +257,7 @@ export const english = {
   'settings.welcome': 'Welcome',
   'settings.customize': 'Customize',
   'settings.getStarted': 'Get started',
-  'settings.english': 'English',
+  'settings.version': 'Version',
   'settings.language': 'Language',
   'settings.defaultSite': 'Default site',
   'settings.startup': 'On startup',
@@ -463,6 +467,158 @@ export const english = {
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
   toggleVideoControls: 'Toggle video controls',
+
+  'logText.logs': 'Logs',
+  'logText.diagnostics': 'Diagnostics',
+  'logText.metrics': 'RAM (PSS), disk cache, HTTP requests, system and versions',
+  'logText.search': 'Search messages',
+  'logText.all': 'All levels',
+  'logText.sources': 'All subsystems',
+  'logText.pause': 'Pause auto-scroll',
+  'logText.clear': 'Clear log',
+  'logText.confirm': 'Clear all events in memory?',
+  'logText.preview': 'Refresh preview',
+  'logText.save': 'Export snapshot',
+  'logText.copy': 'Copy',
+  'logText.copied': 'Copied',
+  'logText.memory': 'In memory only · up to 5,000 events or 4 MiB',
+  'logText.empty': 'No matching events',
+  'logText.safe': 'Preview includes all retained events. Nothing is sent automatically.',
+  'logText.failed': 'Could not complete the operation.',
+  'logText.wait': 'Loading…',
+  'storageText.storage': 'Storage',
+  'storageText.usage': 'Locations and usage',
+  'storageText.refresh': 'Refresh',
+  'storageText.open': 'Open folder',
+  'storageText.move': 'Move…',
+  'storageText.unknown': 'Unavailable',
+  'storageText.memory': 'Memory only',
+  'storageText.included': 'Included above',
+  'storageText.images': 'Default destination for new downloads',
+  'storageText.limit': 'Cache limit (MiB)',
+  'storageText.ttl': 'New thumbnail lifetime (days)',
+  'storageText.apply': 'Apply limits',
+  'storageText.policy':
+    'Lowering the limit can evict cached entries. Existing expiry dates stay unchanged.',
+  'storageText.confirm': 'Continue with this change?',
+  'storageText.backup': 'Create backup…',
+  'storageText.restore': 'Restore to new profile…',
+  'storageText.restart':
+    'Choose a parent folder for a new directory. Maintenance restarts boorur. Finish downloads first. Move keeps the original files. Metadata moves together with history and saved tabs.',
+  'storageText.contents':
+    'Backups contain settings, rules, favorite tags, bookmarks, metadata and managed downloads. Copy external downloads separately. Backups exclude credentials, search history, tabs, caches and logs.',
+  'storageText.restoreHelp':
+    'To restore, select a backup and then a destination parent. The restored profile stays separate. Your current profile remains active.',
+  'storageText.busy': 'Finish active downloads before maintenance.',
+  'storageText.folder':
+    'Choose a writable folder without an existing destination of the same name.',
+  'storageText.clean': 'Cache maintenance',
+  'storageText.cleanHelp':
+    'Clearing the cache keeps bookmarks and downloaded images. Compact to return unused space to the system.',
+  'cacheActions.clear_thumbnails': 'Clear thumbnails',
+  'cacheActions.clear_named': 'Clear named data',
+  'cacheActions.expire': 'Remove expired',
+  'cacheActions.clear_cache': 'Clear entire cache',
+  'cacheActions.compact': 'Compact database',
+  'usageNames.Metadata': 'Metadata and bookmarks',
+  'usageNames.Bookmarks': 'Bookmark thumbnails',
+  'usageNames.Downloads': 'Managed downloads',
+  'usageNames.Settings': 'Settings and rules',
+  'usageNames.History': 'History and favorite tags',
+  'usageNames.TabState': 'Saved tabs',
+  'usageNames.CacheDatabase': 'Disk cache',
+  'usageNames.Thumbnails': 'Cached thumbnails',
+  'usageNames.NamedCache': 'Named cache entries',
+  'usageNames.Logs': 'Logs',
+  'otherText.search': 'Search',
+  'otherText.suggestions': 'Show tag suggestions while typing',
+  'otherText.favorites': 'Favorite tags',
+  'otherText.remove': 'Remove',
+  'otherText.confirm': 'Remove this favorite tag?',
+  'otherText.none': 'No favorite tags for this site.',
+  'otherText.private':
+    'Private tabs skip search history, session restore and persistent app cache. Explicit downloads and bookmarks are kept. Child tabs inherit privacy.',
+  'otherText.about': 'About',
+  'otherText.github': 'GitHub',
+  'otherText.issue': 'Report a bug',
+  'otherText.manual': 'Attach a reviewed diagnostic report manually if needed.',
+  'otherText.export': 'Export settings…',
+  'otherText.help':
+    'Includes themes, shortcuts, layout and templates. Excludes accounts, local paths, site policies, history and lists.',
+  'ui.profile': 'Profile',
+  'ui.theme': 'Theme',
+  'ui.name': 'Name',
+  'ui.copy': 'Duplicate',
+  'ui.rename': 'Rename',
+  'ui.remove': 'Remove',
+  'ui.load': 'Import',
+  'ui.save': 'Export',
+  'ui.reset': 'Restore defaults',
+  'ui.all': 'Reset personalization',
+  'ui.confirm': 'Restore defaults for this selection?',
+  'ui.delete': 'Delete this copy?',
+  'ui.context': 'All contexts',
+  'ui.filter': 'Find action or shortcut',
+  'ui.record': 'Add shortcut',
+  'ui.cancel': 'Cancel',
+  'ui.capture': 'Press a key or use the mouse here',
+  'ui.conflict': 'Conflict',
+  'ui.keepExit': 'Keep a shortcut for Exit viewer or Image menu to return to Settings.',
+  'ui.invalid': 'Unsupported shortcut or invalid profile.',
+  'ui.custom': 'Custom',
+  'ui.replace': 'Replace custom wheel bindings?',
+  'ui.mouse': 'Mouse shortcuts profiles',
+  'ui.bindings': 'Keybindings',
+  'ui.duplicate': 'This name is in use.',
+  'ui.layout': 'Buttons and Alt menu',
+  'ui.up': 'Move up',
+  'ui.down': 'Move down',
+  'ui.system': 'System font',
+  'ui.size': 'Text size',
+  'ui.gap': 'Card spacing',
+  'ui.density': 'Density (%)',
+  'ui.scroll': 'Scrollbar width',
+  'ui.contrast': 'Increase contrast against all three backgrounds.',
+  'ui.newTheme': 'Create theme',
+  'ui.newProfile': 'New profile',
+  'ui.wheel': 'Wheel',
+  'ui.hint':
+    'Settings stays visible. Reset personalization restores the default toolbar, themes and shortcuts.',
+  'ui.resetKeys': 'Reset profile',
+  'ui.empty': 'Unassigned',
+  'ui.drag': 'Drag',
+  'ui.double': 'Double click',
+  'ui.left': 'Click',
+  'ui.right': 'Right click',
+  'ui.show': 'Show',
+  'ui.selectAll': 'Select search text',
+  'ui.help': 'Help',
+  'ui.edit': 'Edit',
+  'ui.toolbar': 'Toolbar',
+  'ui.post': 'Post actions',
+  'ui.sections': 'Menu sections',
+  'ui.sites': 'New tab by site',
+  'ui.color.canvas': 'Canvas',
+  'ui.color.surface': 'Surface',
+  'ui.color.field': 'Field',
+  'ui.color.text': 'Text',
+  'ui.color.secondary_text': 'Secondary text',
+  'ui.color.accent': 'Accent',
+  'ui.color.artist': 'Artist',
+  'ui.color.character': 'Character',
+  'ui.color.copyright': 'Copyright',
+  'ui.color.general': 'General',
+  'ui.color.meta': 'Meta',
+  'ui.color.other': 'Other',
+  'context.global': 'global',
+  'context.tags': 'tags',
+  'context.feed': 'feed',
+  'context.panel': 'panel',
+  'context.divider': 'divider',
+  'context.menu': 'menu',
+  'context.viewer': 'viewer',
+  'context.video': 'video',
+  'context.modal': 'modal',
 } satisfies Record<string, Message>;
 
 export type MessageKey = keyof typeof english;
@@ -487,4 +643,12 @@ export function createCatalog(translation?: Translation, extended = false, local
   };
 }
 
-export const t = createCatalog(undefined, import.meta.env.MODE === 'long-labels');
+const extended = import.meta.env.MODE === 'long-labels';
+const catalogs: Record<Language, ReturnType<typeof createCatalog>> = {
+  en: createCatalog(undefined, extended),
+  ru: createCatalog(russian, extended, 'ru'),
+};
+
+export function t(key: MessageKey, parameters?: Parameters) {
+  return catalogs[currentLanguage()](key, parameters);
+}

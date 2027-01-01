@@ -28,7 +28,7 @@ it('includes a glyph for each top level command and a retry hint in the viewer',
     if (row.parent && rows.findIndex((r) => r.parent === row.parent) !== i) continue;
     expect(icons[row.action]).toBeTruthy();
   }
-  expect(viewerText.retry).toContain('Retry');
+  expect(viewerText().retry).toContain('Retry');
 });
 
 it('explains unavailable actions when moving media has no source', () => {

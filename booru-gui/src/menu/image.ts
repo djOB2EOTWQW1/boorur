@@ -111,21 +111,23 @@ export function imageMenu(
   return rows;
 }
 
-export const viewerText = {
-  keys: Object.fromEntries(
-    actions.filter((a) => a.context === 'video').flatMap((a) => a.bindings.map((k) => [k, a.id])),
-  ),
-  loading: t('search.loading'),
-  retry: t('search.retry'),
-  details: t('errorDetails'),
-  original: t('viewerOriginal'),
-  failed: t('bridge.original_failed'),
-  decode: t('bridge.unsupported_image'),
-  limit: t('viewerLimit'),
-  missing: t('viewerMissing'),
-  missing_libmpv: t('bridge.missing_libmpv'),
-  missing_external_mpv: t('bridge.missing_external_mpv'),
-};
+export function viewerText() {
+  return {
+    keys: Object.fromEntries(
+      actions.filter((a) => a.context === 'video').flatMap((a) => a.bindings.map((k) => [k, a.id])),
+    ),
+    loading: t('search.loading'),
+    retry: t('search.retry'),
+    details: t('errorDetails'),
+    original: t('viewerOriginal'),
+    failed: t('bridge.original_failed'),
+    decode: t('bridge.unsupported_image'),
+    limit: t('viewerLimit'),
+    missing: t('viewerMissing'),
+    missing_libmpv: t('bridge.missing_libmpv'),
+    missing_external_mpv: t('bridge.missing_external_mpv'),
+  };
+}
 export const icons: Record<string, string> = {
   preview: 'M3 4h18v16H3zM14 4v16',
   viewer: 'M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6',

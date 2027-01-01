@@ -1,4 +1,6 @@
 import { t } from './catalog';
 export const errors = {
-  fullscreen: t('errors.fullscreen'),
+  get fullscreen() {
+    return t('errors.fullscreen');
+  },
 } as const;

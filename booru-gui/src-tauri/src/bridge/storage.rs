@@ -230,7 +230,10 @@ async fn restart(
     client: &str,
     action: Action,
 ) -> Result<Reply> {
-    state.with_settings(client, |s| s.maintenance_ready())?;
+    let language = state.with_settings(client, |s| {
+        s.maintenance_ready()?;
+        Ok(s.preferences.snapshot().preferences.language)
+    })?;
     if let Action::Move { class } = action {
         class.movable()?;
     }
@@ -260,7 +263,30 @@ async fn restart(
         return Err(Error::InvalidFolder);
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    window.dialog().message(format!("Restart boorur and write to {}? Existing data will be kept. Private tabs and queue history will close.",destination.display())).buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel).show(move|ok|{let _=tx.send(ok);});
+    let path = destination.display();
+    use booru_storage::Language;
+    use tauri_plugin_dialog::MessageDialogButtons;
+    let (prompt, buttons) = match language {
+        Language::English => (
+            format!(
+                "Restart boorur and write to {path}? Existing data will be kept. Private tabs and queue history will close."
+            ),
+            MessageDialogButtons::OkCancel,
+        ),
+        Language::Russian => (
+            format!(
+                "Перезапустить boorur и записать данные в {path}? Существующие данные сохранятся. Приватные вкладки и история очереди закроются."
+            ),
+            MessageDialogButtons::OkCancelCustom("Продолжить".into(), "Отмена".into()),
+        ),
+    };
+    window
+        .dialog()
+        .message(prompt)
+        .buttons(buttons)
+        .show(move |ok| {
+            let _ = tx.send(ok);
+        });
     if !rx.await.unwrap_or(false) {
         return Ok(Reply::Done);
     }
@@ -290,7 +316,20 @@ async fn restart(
         crate::diagnostics::note(crate::diagnostics::Activity::Failure);
     }
     let app = window.app_handle().clone();
-    window.dialog().message(if ok{"Operation complete. Restarting boorur."}else{"Operation failed. Close other clients and check the destination. Restarting with the existing profile."}).show(move |_|app.request_restart());
+    let message = match (language, ok) {
+        (Language::English, true) => "Operation complete. Restarting boorur.",
+        (Language::English, false) => {
+            "Operation failed. Close other clients and check the destination. Restarting with the existing profile."
+        }
+        (Language::Russian, true) => "Операция завершена. boorur перезапускается.",
+        (Language::Russian, false) => {
+            "Операция не удалась. Закройте другие экземпляры приложения и проверьте папку назначения. boorur перезапускается с текущим профилем."
+        }
+    };
+    window
+        .dialog()
+        .message(message)
+        .show(move |_| app.request_restart());
     Ok(Reply::Done)
 }
 pub(in crate::bridge) async fn run(

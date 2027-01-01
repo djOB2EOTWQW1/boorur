@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { setLanguage, languageNames } from '../text/locale.svelte';
+  import type { Language } from '../bridge/types';
   import Storage from './storage/Storage.svelte';
   import { otherText as more, logText } from '../text/maintenance';
   import Logs from './logs/Logs.svelte';
@@ -107,6 +109,9 @@
   let busy = $state(false);
   let welcome = $state(false);
   let preview = $state<Appearance>();
+  let languagePreview = $state<Language>();
+
+  $effect(() => setLanguage(languagePreview ?? preferences?.language ?? 'en'));
   let userId = $state('');
   let key = $state('');
   let disposed = false;
@@ -242,6 +247,7 @@
   function finishWelcome() {
     welcome = false;
     preview = undefined;
+    languagePreview = undefined;
   }
 
   function account(event: SubmitEvent) {
@@ -265,6 +271,7 @@
     pickFolder={api.pickPreferenceFolder}
     cancel={finishWelcome}
     preview={(draft) => (preview = draft)}
+    previewLanguage={(draft) => (languagePreview = draft)}
     save={async (revision, change) => {
       await save(revision, change);
       finishWelcome();
@@ -397,7 +404,21 @@
             </div>
             <p>{more.manual}</p>
           {:else if shown === 'logs'}<Logs service={api.service} />{:else if shown === 'general'}
-            <div class="row"><span>{text.language}</span><span>{text.english}</span></div>
+            <label class="row">
+              <span>{text.language}</span>
+              <select
+                value={preferences.language}
+                onchange={(e) => {
+                  const language = resetChoice(e, preferences!.language) as Language;
+                  query = '';
+                  void edit({ kind: 'language', language });
+                }}
+              >
+                {#each Object.entries(languageNames) as [id, name] (id)}
+                  <option value={id} lang={id}>{name}</option>
+                {/each}
+              </select>
+            </label>
             <label class="row">
               <span>{text.defaultSite}</span>
               <select

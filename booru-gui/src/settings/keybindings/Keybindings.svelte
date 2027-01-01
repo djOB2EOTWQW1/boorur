@@ -3,6 +3,7 @@
   import { bindingAvailability } from '../../actions/availability';
   import { availabilityReason } from '../../text/bridge';
   import type { Capabilities, Personalization } from '../../bridge/types';
+  import { t } from '../../text/catalog';
   import { ui } from '../../text/personalization';
   import { conflict, supported } from './profile';
   let {
@@ -142,7 +143,9 @@
   >
     <option value="">
       {ui.context}
-    </option>{#each [...new Set(actions.map((a) => a.context))] as c}<option>{c}</option>{/each}
+    </option>{#each [...new Set(actions.map((a) => a.context))] as c}<option value={c}>
+        {t(`context.${c}`)}
+      </option>{/each}
   </select>
 </div>
 <p>{ui.hint}</p>
@@ -157,7 +160,7 @@
     <details>
       <summary>
         <kbd>{keys.map(display).join(' / ') || ui.empty}</kbd>{actionLabel(a)}
-        <small>{unavailable ?? a.context}</small>
+        <small>{unavailable ?? t(`context.${a.context}`)}</small>
       </summary>
       <div class="bar">
         {#each keys as key}<button

@@ -188,19 +188,23 @@ pub fn open_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
         bounds.width = 800;
         bounds.height = 500;
     }
-    let builder =
-        WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("index.html".into()))
-            .title("Settings — boorur")
-            .inner_size(bounds.width.into(), bounds.height.into())
-            .min_inner_size(800., 500.)
-            .disable_drag_drop_handler();
-    #[cfg(feature = "bridge-offline")]
-    let builder = if std::env::var_os("BOORU_SETTINGS_REPORT").is_some() {
-        builder.on_document_title_changed(report)
-    } else {
-        builder
-    };
-    builder.build().map(|_| ())
+    WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("index.html".into()))
+        .title("boorur")
+        .inner_size(bounds.width.into(), bounds.height.into())
+        .min_inner_size(800., 500.)
+        .disable_drag_drop_handler()
+        .on_document_title_changed(|window, title| {
+            #[cfg(feature = "bridge-offline")]
+            if std::env::var_os("BOORU_SETTINGS_REPORT").is_some()
+                && title.starts_with("BRIDGE_TEST ")
+            {
+                report(window, title);
+                return;
+            }
+            let _ = window.set_title(&title);
+        })
+        .build()
+        .map(|_| ())
 }
 
 pub fn record(window: &Window, event: &WindowEvent) {

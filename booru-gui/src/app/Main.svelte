@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { setLanguage } from '../text/locale.svelte';
+  import type { Language } from '../bridge/types';
   import { selected } from '../settings/themes/theme';
   import { activate } from '../actions/registry';
   import { current } from '../settings/keybindings/profile';
@@ -18,6 +20,9 @@
   let snapshot = $state.raw<Preferences>();
   let startup = $state.raw<StartupDecision>();
   let preview = $state<Appearance>();
+  let languagePreview = $state<Language>();
+
+  $effect(() => setLanguage(languagePreview ?? snapshot?.language ?? 'en'));
   let error = $state('');
   let disposed = false;
   let queue = $state.raw<Extract<ClientUpdate, { kind: 'queue' }>>();
@@ -96,6 +101,7 @@
       },
       (decision) => {
         preview = undefined;
+        languagePreview = undefined;
         startup = decision;
       },
     );
@@ -116,6 +122,7 @@
     {save}
     pickFolder={api.pickPreferenceFolder}
     preview={(draft) => (preview = draft)}
+    previewLanguage={(draft) => (languagePreview = draft)}
   />
 {:else if startup?.screen === 'search' && api}
   <Search jobs={queue?.jobs ?? []} {api} start={startup} {listen} preferences={snapshot} />

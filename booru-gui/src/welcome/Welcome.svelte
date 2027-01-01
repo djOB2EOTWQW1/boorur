@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../text/catalog';
+  import { languageNames } from '../text/locale.svelte';
   import { tick, untrack } from 'svelte';
   import { BridgeFailure } from '../bridge/client';
   import type { Appearance } from '../app/appearance';
@@ -8,6 +9,7 @@
     FolderChoice,
     HistoryPolicy,
     InterfaceScale,
+    Language,
     PreferenceEdit,
     Preferences,
     Rating,
@@ -25,11 +27,13 @@
     pickFolder: () => Promise<FolderChoice | null>;
     cancel?: () => void;
     preview?: (value: Appearance) => void;
+    previewLanguage: (value: Language) => void;
   }
-  let { preferences, save, pickFolder, cancel, preview }: Props = $props();
+  let { preferences, save, pickFolder, cancel, preview, previewLanguage }: Props = $props();
 
   function draft(base: Preferences) {
     return {
+      language: base.language,
       site: base.default_site,
       theme: base.theme,
       scale: base.interface_scale,
@@ -93,6 +97,7 @@
     try {
       await save(baseline.revision, {
         kind: 'welcome',
+        language: values.language === baseline.language ? undefined : values.language,
         site: values.site,
         theme: values.theme === baseline.theme ? undefined : values.theme,
         interface_scale: values.scale === baseline.interface_scale ? undefined : values.scale,
@@ -107,6 +112,8 @@
         const current = preferences;
         if (values.site === baseline.default_site && values.ratings === undefined)
           values.site = current.default_site;
+        if (values.language === baseline.language) values.language = current.language;
+        previewLanguage(values.language);
         if (values.theme === baseline.theme) values.theme = current.theme;
         if (values.scale === baseline.interface_scale) values.scale = current.interface_scale;
         if (values.history === baseline.history) values.history = current.history;
@@ -138,7 +145,20 @@
     <form onsubmit={submit} aria-busy={busy}>
       <h1 id="welcome-title">{text.welcome}</h1>
       <fieldset disabled={busy}>
-        <div class="row"><span>{text.language}</span><span>{text.english}</span></div>
+        <label class="row">
+          <span>{text.language}</span>
+          <select
+            value={values.language}
+            onchange={(e) => {
+              values.language = e.currentTarget.value as Language;
+              previewLanguage(values.language);
+            }}
+          >
+            {#each Object.entries(languageNames) as [id, name] (id)}
+              <option value={id} lang={id}>{name}</option>
+            {/each}
+          </select>
+        </label>
         <label class="row">
           <span>{text.defaultSite}</span>
           <select

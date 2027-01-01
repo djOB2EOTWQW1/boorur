@@ -183,7 +183,7 @@ export type Preferences = {
   reset_site?: boolean;
   reset_restart?: boolean;
   reset_search?: boolean;
-  language: 'en';
+  language: Language;
   default_site: Site;
   startup: Startup;
   unload_minutes?: number | null;
@@ -218,7 +218,10 @@ export type Preferences = {
   sites: Record<Site, SitePolicy>;
 };
 export type FolderChoice = { token: string; path: string };
+export type Language = 'en' | 'ru';
+
 export type PreferenceEdit =
+  | { kind: 'language'; language: Language }
   | { kind: 'suggestions'; enabled: boolean }
   | { kind: 'personalize'; value: Personalization }
   | { kind: 'reset_personalization' }
@@ -241,6 +244,7 @@ export type PreferenceEdit =
   | { kind: 'reset_appearance' }
   | {
       kind: 'welcome';
+      language?: Language;
       site: Site;
       theme?: Theme;
       interface_scale?: InterfaceScale;
@@ -430,7 +434,7 @@ type Operations = {
       menu: {
         items: import('../menu/image').MenuItem[];
         revision: number;
-        text: typeof import('../menu/image').viewerText;
+        text: ReturnType<typeof import('../menu/image').viewerText>;
       };
     },
     null,
