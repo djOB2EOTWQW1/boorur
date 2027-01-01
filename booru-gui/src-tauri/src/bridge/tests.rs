@@ -1976,6 +1976,133 @@ async fn bookmarks_require_confirmation_and_revoke_local_media() {
 }
 
 #[tokio::test]
+async fn bookmark_inspection_revokes_the_previous_focus_and_checks_the_active_list() {
+    let mut c = Client::new();
+    let ctx = c.open().await;
+    let page = c.page(&ctx, 1).await;
+    let sel = &page["posts"][0]["selection"];
+    c.ready(sel, 1).await;
+    let draft = c
+        .call(json!({"op":"bookmark_prepare","selection":sel}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"bookmark_save","selection":sel,"revision":draft["revision"],"folders":[],"drafts":[]})).await.unwrap();
+    let list = json!({"op":"bookmark_list","view":"unsorted","query":"","recent":true,"offset":0});
+    let library = c.call(list.clone()).await.unwrap();
+    let key = &library["posts"][0]["key"];
+    let inspect = |key| json!({"op":"bookmark_inspect","revision":library["inspection"],"key":key});
+    let first = c.call(inspect(key)).await.unwrap();
+    let uri = first["image"].as_str().unwrap();
+    let permission = first["selection"].as_str().unwrap();
+    assert_eq!(c.status(uri), 200);
+    c.bridge
+        .copy_post(
+            &c.scope(),
+            permission,
+            super::clipboard::Field::Id,
+            |text| {
+                assert_eq!(text, key.as_str().unwrap().split_once(':').unwrap().1);
+                Ok(())
+            },
+        )
+        .unwrap();
+    let mut empty = list;
+    empty["query"] = json!("impossible_query");
+    let empty = c.call(empty).await.unwrap();
+    assert_eq!(empty["total"], 0);
+    assert_eq!(c.status(uri), 404);
+    assert!(
+        c.bridge
+            .copy_post(&c.scope(), permission, super::clipboard::Field::Id, |_| {
+                panic!("stale bookmark was copied")
+            })
+            .is_err()
+    );
+    assert!(c.call(inspect(key)).await.is_err());
+    assert!(
+        c.call(json!({"op":"bookmark_inspect","revision":empty["inspection"],"key":key}))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn bookmark_art_uses_the_bookmark_site_and_checks_its_live_rating() {
+    let c = Client::new();
+    let root = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            Ok(s.offline_root.as_ref().unwrap().path().to_owned())
+        })
+        .unwrap();
+    let paths =
+        booru_storage::AppPaths::new(root.join("config"), root.join("data"), root.join("cache"));
+    let mut store = booru_storage::MetadataStore::open(&paths).unwrap();
+    for (site, rating) in [
+        ("danbooru", booru_core::Rating::General),
+        ("yande.re", booru_core::Rating::Safe),
+        ("gelbooru", booru_core::Rating::General),
+    ] {
+        let id = booru_core::PostId {
+            site: booru_core::SiteId::new(site).unwrap(),
+            number: u64::MAX,
+        };
+        let post = booru_core::Post::new(id, vec![], rating, None, None);
+        store.save_bookmark(&post, &[], None).unwrap();
+    }
+    let post = booru_core::Post::new(
+        booru_core::PostId {
+            site: booru_core::SiteId::new("danbooru").unwrap(),
+            number: 1,
+        },
+        vec![],
+        booru_core::Rating::General,
+        None,
+        None,
+    );
+    store.save_bookmark(&post, &[], None).unwrap();
+    let page = c
+        .call(json!({"op":"bookmark_list","view":"unsorted","query":"","recent":true,"offset":0}))
+        .await
+        .unwrap();
+    let mut previous: Option<String> = None;
+    for site in ["danbooru", "yande.re", "gelbooru"] {
+        let key = format!("{site}:{}", u64::MAX);
+        let focus = c
+            .call(json!({"op":"bookmark_inspect","revision":page["inspection"],"key":key}))
+            .await
+            .unwrap();
+        if let Some(uri) = previous.take() {
+            assert_eq!(c.status(&uri), 404);
+        }
+        let art = c
+            .call(json!({"op":"bookmark_art","selection":focus["selection"]}))
+            .await
+            .unwrap();
+        let uri = art["image"].as_str().unwrap();
+        assert_eq!(c.status(uri), 200);
+        assert_eq!(art["download"], true);
+        if site == "danbooru" {
+            let job = c
+                .call(json!({"op":"enqueue","selection":focus["selection"]}))
+                .await
+                .unwrap();
+            assert!(job["job_id"].is_string());
+        }
+        previous = Some(uri.to_owned());
+    }
+    let focus = c
+        .call(json!({"op":"bookmark_inspect","revision":page["inspection"],"key":"danbooru:1"}))
+        .await
+        .unwrap();
+    assert!(matches!(
+        c.call(json!({"op":"bookmark_art","selection":focus["selection"]}))
+            .await,
+        Err(Error::UnknownSelection)
+    ));
+}
+
+#[tokio::test]
 async fn bookmark_exchange_does_not_repeat_automatic_original() {
     let c = Client::new();
     let first = c.call(json!({"op":"preferences"})).await.unwrap();

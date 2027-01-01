@@ -47,6 +47,23 @@ impl Registry {
         self.failures.remove(key);
         self.entries.remove(key);
     }
+    pub fn bookmark_focus(&mut self, data: Option<Vec<u8>>) -> Option<String> {
+        self.entries.remove("bookmark-focus");
+        self.entries.remove("bookmark-art");
+        let bytes = data?;
+        self.register("bookmark-focus", &bytes.into())
+            .ok()
+            .map(|key| preview_uri(&key))
+    }
+    pub fn clear_bookmark_art(&mut self) {
+        self.entries.remove("bookmark-art");
+    }
+
+    pub fn bookmark_art(&mut self, data: Vec<u8>) -> Result<String> {
+        self.register("bookmark-art", &data.into())
+            .map(|key| preview_uri(&key))
+    }
+
     pub fn clear_library(&mut self) {
         self.entries.retain(|k, _| !k.starts_with("book:"));
     }
@@ -86,6 +103,8 @@ impl Registry {
             .retain(|key, _| self.visible.values().any(|(s, _)| s == key));
         self.entries.retain(|selection, _| {
             selection.starts_with("book:")
+                || selection == "bookmark-focus"
+                || selection == "bookmark-art"
                 || selection == SAMPLE
                 || self.visible.values().any(|(s, _)| s == selection)
         });

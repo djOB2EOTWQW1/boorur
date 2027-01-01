@@ -244,12 +244,14 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
+            Command::BookmarkArt { selection } => self.bookmark_art(client, selection).await,
             cmd @ (Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
             | Command::BookmarkList { .. }
             | Command::BookmarkKeys { .. }
             | Command::BookmarkRemove { .. }
             | Command::BookmarkVisible { .. }
+            | Command::BookmarkInspect { .. }
             | Command::BookmarkEdit { .. }
             | Command::BookmarkRelease) => {
                 let operation = match &cmd {
@@ -258,7 +260,7 @@ impl Bridge {
                     Command::BookmarkList { .. } => "list",
                     Command::BookmarkKeys { .. } => "keys",
                     Command::BookmarkRemove { .. } => "remove",
-                    Command::BookmarkVisible { .. } => "preview",
+                    Command::BookmarkVisible { .. } | Command::BookmarkInspect { .. } => "preview",
                     Command::BookmarkEdit { .. } => "edit",
                     _ => "release",
                 };

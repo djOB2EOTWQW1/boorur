@@ -128,6 +128,38 @@ impl Provider for GalleryProvider {
         query: &SearchQuery,
         page: PageRequest,
     ) -> std::result::Result<PostPage, ProviderError> {
+        if page.size == NonZeroU32::MIN
+            && let [tag] = query.tags.as_slice()
+            && let Some(number) = tag
+                .as_str()
+                .strip_prefix("id:")
+                .and_then(|n| n.parse::<u64>().ok())
+        {
+            let mut posts = PostPage::default();
+            let rating = if number == 1 {
+                Rating::Explicit
+            } else if self.site_id().as_str() == "yande.re" {
+                Rating::Safe
+            } else {
+                Rating::General
+            };
+            if query.ratings.allows(rating) {
+                posts.posts.push(
+                    Post::new(
+                        PostId {
+                            site: self.site_id().clone(),
+                            number,
+                        },
+                        vec![Tag::new("sky").unwrap()],
+                        rating,
+                        Some("fixture://preview/bookmark".into()),
+                        Some("fixture://original/bookmark.png".into()),
+                    )
+                    .with_sample(Some("fixture://large/2".into())),
+                );
+            }
+            return Ok(posts);
+        }
         if page.size.get() != 50 {
             return self.fixture.search(query, page).await;
         }
@@ -385,7 +417,9 @@ impl ThumbnailSource for Media {
                 booru_core::TransportKind::NetworkUnavailable,
             )),
             "fixture://preview/1" => Ok(include_bytes!("../bench/images/a.jpg").to_vec()),
-            "fixture://preview/18446744073709551615" => Ok(PNG.to_vec()),
+            "fixture://preview/18446744073709551615" | "fixture://preview/bookmark" => {
+                Ok(PNG.to_vec())
+            }
             _ => {
                 let number = url
                     .strip_prefix("fixture://gallery/")

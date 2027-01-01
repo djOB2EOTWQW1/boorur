@@ -3,6 +3,7 @@ use booru_core::{BookmarkFolderId as Folder, BookmarkRule, Post, SiteId};
 use booru_storage::{BookmarkView as View, MetadataStore as Store, PreferenceSnapshot};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{collections::HashSet, num::NonZeroU32};
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -197,6 +198,27 @@ fn prepare(db: &Store, p: &PreferenceSnapshot, post: &Post) -> Result<Value> {
     );
     Ok(body)
 }
+#[derive(Default)]
+pub(super) struct Inspection {
+    sequence: u64,
+    listing: Option<Listing>,
+    focus: Option<Focus>,
+}
+
+struct Focus {
+    token: String,
+    saved: Post,
+    live: Option<Post>,
+    lifetime: watch::Sender<()>,
+}
+
+struct Listing {
+    revision: String,
+    library_revision: String,
+    scope: (String, String, bool),
+    keys: HashSet<String>,
+}
+
 impl Session {
     fn book_revision(&self) -> String {
         format!(
@@ -220,7 +242,54 @@ impl Session {
         }
     }
 
+    fn clear_bookmark_focus(&mut self) {
+        self.bookmark_inspection.focus = None;
+        self.previews.lock().unwrap().bookmark_focus(None);
+    }
+
+    pub(super) fn inspected_bookmark(&self, permission: &str) -> Result<&Post> {
+        let focus = self
+            .bookmark_inspection
+            .focus
+            .as_ref()
+            .ok_or(Error::Stale)?;
+        let p = self.preferences.snapshot();
+        if focus.token != permission
+            || !ratings(&p, &focus.saved.id.site).allows(focus.saved.rating)
+            || self.quitting
+        {
+            return Err(Error::Stale);
+        }
+        Ok(&focus.saved)
+    }
+
+    pub(super) fn live_bookmark(&self, permission: &str) -> Result<&Post> {
+        self.inspected_bookmark(permission)?;
+        let post = self
+            .bookmark_inspection
+            .focus
+            .as_ref()
+            .and_then(|focus| focus.live.as_ref())
+            .ok_or(Error::UnknownSelection)?;
+        if !ratings(&self.preferences.snapshot(), &post.id.site).allows(post.rating) {
+            return Err(Error::Stale);
+        }
+        Ok(post)
+    }
+
+    pub(super) fn clear_bookmark_live(&mut self, site: &SiteId) {
+        if let Some(focus) = &mut self.bookmark_inspection.focus
+            && &focus.saved.id.site == site
+        {
+            focus.live = None;
+            focus.lifetime.send_replace(());
+            self.previews.lock().unwrap().clear_bookmark_art();
+        }
+    }
+
     pub(super) fn invalidate_library(&mut self) {
+        self.bookmark_inspection.listing = None;
+        self.clear_bookmark_focus();
         self.revoke_bookmark_commit();
         self.library_revision += 1;
         self.previews.lock().unwrap().clear_library();
@@ -246,6 +315,93 @@ async fn worker<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'stati
 }
 
 impl Bridge {
+    pub(in crate::bridge) async fn bookmark_art(
+        &self,
+        client: &str,
+        selection: String,
+    ) -> Result<Reply> {
+        let (id, policy, create, account, revoked) = self.with_client(client, |s| {
+            let id = s.inspected_bookmark(&selection)?.id.clone();
+            let policy = ratings(&s.preferences.snapshot(), &id.site);
+            let lifetime = s
+                .bookmark_inspection
+                .focus
+                .as_ref()
+                .ok_or(Error::Stale)?
+                .lifetime
+                .subscribe();
+            Ok((id, policy, s.provider, s.account_generation(), lifetime))
+        })?;
+        let site = id.site.clone();
+        let load = async {
+            let provider = worker(move || create(site.as_str())).await?;
+            let query = SearchQuery {
+                tags: vec![
+                    Tag::new(&format!("id:{}", id.number)).map_err(|_| Error::InvalidArguments)?,
+                ],
+                ratings: policy,
+            };
+            let page = PageRequest {
+                number: NonZeroU32::MIN,
+                size: NonZeroU32::MIN,
+            };
+            let post = booru_core::search_posts(provider.as_ref(), &query, page)
+                .await?
+                .posts
+                .into_iter()
+                .find(|post| post.id == id)
+                .ok_or(Error::UnknownSelection)?;
+            let rating = post.rating;
+            let check = |s: &Session| -> Result<()> {
+                s.inspected_bookmark(&selection)?;
+                if (id.site.as_str() == "gelbooru" && s.account_generation() != account)
+                    || !ratings(&s.preferences.snapshot(), &id.site).allows(rating)
+                {
+                    return Err(Error::Stale);
+                }
+                Ok(())
+            };
+            let candidates = self.with_client(client, |s| {
+                check(s)?;
+                Ok(s.facade.bookmark_image_loads(
+                    &post,
+                    s.preferences.snapshot().preferences.panel_preview_quality,
+                ))
+            })?;
+            let mut image = None;
+            for candidate in candidates {
+                if let Ok(bytes) = candidate.await {
+                    image = self.with_client(client, |s| {
+                        check(s)?;
+                        Ok(s.previews.lock().unwrap().bookmark_art(bytes).ok())
+                    })?;
+                    if image.is_some() {
+                        break;
+                    }
+                }
+            }
+            self.with_client(client, |s| {
+                check(s)?;
+                if revoked.has_changed().unwrap_or(true) {
+                    return Err(Error::Stale);
+                }
+                let download = post.download_url().is_ok() || post.sample_url().is_some();
+                s.bookmark_inspection
+                    .focus
+                    .as_mut()
+                    .ok_or(Error::Stale)?
+                    .live = Some(post);
+                Ok(Reply::Library(json!({"image":image,"download":download})))
+            })
+        };
+        let mut cancellation = revoked.clone();
+        tokio::select! {
+            biased;
+            _ = cancellation.changed() => Err(Error::Stale),
+            reply = load => reply,
+        }
+    }
+
     pub(in crate::bridge) async fn bookmarks(
         &self,
         client: &str,
@@ -332,7 +488,100 @@ impl Bridge {
                 query,
                 recent,
                 offset,
-            } => worker(move || list(&db, &p, &view, &query, recent, offset)).await?,
+            } => {
+                let scope = (view, query, recent);
+                let mut listing_body = {
+                    let (view, query, recent) = scope.clone();
+                    worker(move || list(&db, &p, &view, &query, recent, offset)).await?
+                };
+                self.with_client(client, |s| {
+                    check(s)?;
+                    let same_scope =
+                        s.bookmark_inspection
+                            .listing
+                            .as_ref()
+                            .is_some_and(|listing| {
+                                listing.scope == scope && listing.library_revision == rev
+                            });
+                    if offset == 0 || !same_scope {
+                        s.clear_bookmark_focus();
+                    }
+                    if !same_scope {
+                        s.bookmark_inspection.sequence += 1;
+                        s.bookmark_inspection.listing = Some(Listing {
+                            revision: format!("bookmarks:{}", s.bookmark_inspection.sequence),
+                            library_revision: rev.clone(),
+                            scope,
+                            keys: HashSet::new(),
+                        });
+                    }
+                    let listing = s
+                        .bookmark_inspection
+                        .listing
+                        .as_mut()
+                        .expect("listing initialized");
+                    if offset == 0 {
+                        listing.keys.clear();
+                    }
+                    listing.keys.extend(
+                        listing_body["posts"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|row| row["key"].as_str().map(str::to_owned)),
+                    );
+                    listing_body["inspection"] = json!(listing.revision);
+                    Ok(())
+                })?;
+                listing_body
+            }
+            Command::BookmarkInspect { revision, key } => {
+                self.with_client(client, |s| {
+                    check(s)?;
+                    let listing = s.bookmark_inspection.listing.as_ref().ok_or(Error::Stale)?;
+                    if listing.revision != revision || listing.library_revision != rev {
+                        return Err(Error::Stale);
+                    }
+                    if key.as_ref().is_some_and(|key| !listing.keys.contains(key)) {
+                        return Err(Error::UnknownSelection);
+                    }
+                    s.clear_bookmark_focus();
+                    Ok(())
+                })?;
+                let Some(key) = key else {
+                    return Ok(Reply::Done);
+                };
+                let (post, image) = worker(move || {
+                    let id = post_id(&key)?;
+                    let policy = |site: &SiteId| ratings(&p, site);
+                    let post = db
+                        .bookmark_post(&id, policy)?
+                        .ok_or(Error::UnknownSelection)?;
+                    let image = db.bookmark_thumbnail(&id, policy).unwrap_or_default();
+                    Ok((post, image.map(|thumb| thumb.bytes)))
+                })
+                .await?;
+                return self.with_client(client, |s| {
+                    check(s)?;
+                    s.bookmark_inspection.sequence += 1;
+                    let permission = format!("bookmark:{}", s.bookmark_inspection.sequence);
+                    let image = s.previews.lock().unwrap().bookmark_focus(image);
+                    let tags = post.tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>();
+                    let reply = json!({
+                        "selection": permission,
+                        "image": image,
+                        "tags": tags,
+                        "rating": dto::name(post.rating),
+                    });
+                    s.bookmark_inspection.focus = Some(Focus {
+                        token: permission,
+                        saved: post,
+                        live: None,
+                        lifetime: watch::channel(()).0,
+                    });
+                    Ok(Reply::Library(reply))
+                });
+            }
             Command::BookmarkKeys {
                 revision,
                 view: scope,

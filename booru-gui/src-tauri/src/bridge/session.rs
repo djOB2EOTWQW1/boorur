@@ -152,6 +152,7 @@ pub struct Session {
     report: Option<(String, String, std::sync::Arc<str>)>,
     cache: booru_storage::DiskThumbnailCache,
     library_revision: u64,
+    bookmark_inspection: bookmarks::Inspection,
     bookmark_commit: Option<Arc<Mutex<bool>>>,
     layout: tabs::Layout,
     tab: Tab,
@@ -205,6 +206,7 @@ impl Session {
             report: None,
             cache,
             library_revision: 0,
+            bookmark_inspection: bookmarks::Inspection::default(),
             bookmark_commit: None,
             active: 0,
             layout: Default::default(),
@@ -429,6 +431,7 @@ impl Session {
         self.facade
             .invalidate_account(&site, AccountScope::Authenticated(self.account));
         self.account += 1;
+        self.clear_bookmark_live(&site);
         let matches = |tab: &Tab| tab.source.as_ref().is_some_and(|p| p.site_id() == &site);
         for tab in self.parked.values_mut().filter(|t| matches(t)) {
             // invalidate_account has already detached the provider and retained the query.
@@ -940,14 +943,16 @@ impl Session {
     }
 
     pub fn enqueue(&self, key: &str, choice: Option<PathBuf>) -> Result<Reply> {
-        let post = self.downloadable(key)?;
         let options = self.options(&self.preferences.snapshot().preferences.downloads, choice)?;
-        let id = self.facade.session_enqueue_planned(
-            self.id()?,
-            post,
-            options,
-            Arc::new(booru_storage::local_download_date),
-        )?;
+        let clock = Arc::new(booru_storage::local_download_date);
+        let id = if key.starts_with("bookmark:") {
+            let post = self.live_bookmark(key)?.clone();
+            self.facade.enqueue_bookmarked_post(post, options, clock)?
+        } else {
+            let post = self.downloadable(key)?;
+            self.facade
+                .session_enqueue_planned(self.id()?, post, options, clock)?
+        };
         let index = self
             .jobs
             .borrow()
@@ -1003,28 +1008,20 @@ impl Session {
     }
 
     pub fn copy_post(&self, key: &str, field: super::clipboard::Field) -> Result<String> {
-        use super::clipboard::{Field, image};
+        if key.starts_with("bookmark:") {
+            return super::clipboard::post(self.inspected_bookmark(key)?, field);
+        }
         let selected = self.downloadable(key)?;
         let post = self
             .facade
             .session_bookmark_post(self.id()?, selected)
             .map_err(|_| Error::Stale)?;
-        match field {
-            Field::Page => self.public_page(key).map(|page| page.url()),
-            Field::Image => image(
-                post.id.site.as_str(),
-                post.download_url().map_err(|_| Error::MissingOriginalUrl)?,
-            ),
-            Field::Tags => Ok(post
-                .tags
-                .iter()
-                .map(|t| t.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")),
-            Field::Id => Ok(post.id.number.to_string()),
-        }
+        super::clipboard::post(&post, field)
     }
     pub(super) fn public_page(&self, key: &str) -> Result<Page> {
+        if key.starts_with("bookmark:") {
+            return Page::post(&self.inspected_bookmark(key)?.id);
+        }
         Page::post(&self.downloadable(key)?.post().id)
     }
     pub fn saved(&self, key: &str) -> Result<booru_core::SavedFile> {
@@ -1158,6 +1155,8 @@ impl Session {
             | Command::BookmarkKeys { .. }
             | Command::BookmarkRemove { .. }
             | Command::BookmarkVisible { .. }
+            | Command::BookmarkInspect { .. }
+            | Command::BookmarkArt { .. }
             | Command::BookmarkEdit { .. }
             | Command::BookmarkRelease
             | Command::BookmarkImport { .. }

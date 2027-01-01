@@ -981,6 +981,33 @@ impl AppFacade {
         }
     }
 
+    /// Prepare bounded image loads for a post already authorized by the caller.
+    pub fn bookmark_image_loads(
+        &self,
+        post: &Post,
+        quality: crate::PanelPreviewQuality,
+    ) -> impl Iterator<
+        Item = impl Future<Output = Result<Vec<u8>, crate::ThumbnailError>> + Send + use<>,
+    > + use<> {
+        let renditions = quality.renditions(post).map(|(_, url)| url);
+        renditions
+            .chain(post.preview_url())
+            .map(|url| self.fetch_panel_image(url.to_owned()))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    /// The caller checks bookmark membership and current ratings before enqueueing.
+    pub fn enqueue_bookmarked_post(
+        &self,
+        post: Post,
+        options: DownloadOptions,
+        clock: DownloadClock,
+    ) -> Result<JobId, DownloadPlanError> {
+        self.queue
+            .enqueue_planned_to(post, options, None, clock, self.store.clone())
+    }
+
     /// A started download owns its selection and can outlive the site session.
     pub fn download(
         &self,

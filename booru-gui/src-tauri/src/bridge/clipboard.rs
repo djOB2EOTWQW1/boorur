@@ -12,6 +12,23 @@ pub(super) enum Field {
     Id,
 }
 
+pub(super) fn post(post: &booru_core::Post, field: Field) -> Result<String> {
+    match field {
+        Field::Page => super::open::Page::post(&post.id).map(|page| page.url()),
+        Field::Image => image(
+            post.id.site.as_str(),
+            post.download_url().map_err(|_| Error::MissingOriginalUrl)?,
+        ),
+        Field::Tags => Ok(post
+            .tags
+            .iter()
+            .map(|tag| tag.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")),
+        Field::Id => Ok(post.id.number.to_string()),
+    }
+}
+
 pub(super) fn image(site: &str, raw: &str) -> Result<String> {
     let url = tauri::Url::parse(raw).map_err(|_| Error::ClipboardFailed)?;
     let host = url.host_str().ok_or(Error::ClipboardFailed)?;

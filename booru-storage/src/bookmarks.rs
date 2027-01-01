@@ -212,6 +212,31 @@ impl MetadataStore {
         .map(|s| parse_folder(&s?))
         .collect()
     }
+    pub fn bookmark_post(
+        &self,
+        id: &PostId,
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+    ) -> Result<Option<Post>, BookmarkError> {
+        let row: Option<(String, String)> = self
+            .connection
+            .query_row(
+                "SELECT rating, metadata FROM bookmark_posts WHERE site=?1 AND number=?2",
+                (id.site.as_str(), id.number.to_be_bytes()),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((rating, metadata)) = row else {
+            return Ok(None);
+        };
+        let rating = parse_rating(&rating)?;
+        if !ratings(&id.site).allows(rating) {
+            return Ok(None);
+        }
+        Ok(Some(
+            serde_json::from_str::<BookmarkMetadata>(&metadata)?.into_post(id.clone(), rating)?,
+        ))
+    }
+
     pub fn bookmark_allowed(
         &self,
         id: &PostId,

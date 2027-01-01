@@ -79,6 +79,13 @@ pub enum Command {
         keys: Vec<String>,
         from_folder: bool,
     },
+    BookmarkArt {
+        selection: String,
+    },
+    BookmarkInspect {
+        revision: String,
+        key: Option<String>,
+    },
     BookmarkVisible {
         revision: String,
         keys: Vec<String>,
