@@ -198,7 +198,11 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   return {
     capabilities,
     bookmarks: <K extends Extract<Op, `bookmark_${string}`>>(command: Command<K>) =>
-      send<K>(command),
+      command.op === 'bookmark_inspect' ||
+      command.op === 'bookmark_list' ||
+      command.op === 'bookmark_release'
+        ? order(() => send<K>(command))
+        : send<K>(command),
     filtered: () =>
       order(async () => {
         const version = searches;

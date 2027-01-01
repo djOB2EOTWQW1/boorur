@@ -12,6 +12,7 @@
   import { isEditing, resolveKey, SoloAlt } from '../actions/keyboard';
   import Library from '../bookmarks/Library.svelte';
   import Add from '../bookmarks/Add.svelte';
+  let bookmarkAccountRevision = $state(0);
   let library = $state(false),
     libraryQuery = $state(''),
     rules = $state(false);
@@ -781,6 +782,7 @@
         if (library) deferred = event.site;
         else if (site !== event.site || !opened) void configure(event.site, requestedFeed);
       } else if (event.kind === 'account_saved') {
+        bookmarkAccountRevision++;
         if (library && site === 'gelbooru') deferred = site;
         else if (site === 'gelbooru') void configure(site, requestedFeed);
       } else if (event.kind === 'reset') {
@@ -1010,7 +1012,7 @@
   {#if library && currentTab}<Library
       {api}
       query={libraryQuery}
-      revision={preferences?.revision ?? ''}
+      revision={JSON.stringify([preferences?.revision, bookmarkAccountRevision])}
       {rules}
     />{/if}
   <div class="workspace" class:covered={library} inert={library} bind:clientWidth={space}>

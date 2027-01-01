@@ -30,7 +30,7 @@ export function flatTree(folders: Folder[], query = '') {
 
 export function windowRows(count: number, top: number, width: number, height: number) {
   const columns = Math.max(1, Math.min(12, Math.floor(width / 166)));
-  const size = Math.max(140, Math.ceil(height / Math.max(1, Math.floor(128 / columns) - 3)));
+  const size = Math.max(140, Math.ceil(height / Math.max(1, Math.floor(126 / columns) - 3)));
   const rows = Math.ceil(count / columns);
   const first = Math.max(0, Math.min(rows - Math.ceil(height / size), Math.floor(top / size)) - 1);
   const start = first * columns;
@@ -72,4 +72,26 @@ export async function restorePages<T extends { revision: string; total: number; 
     posts.push(...next.posts);
   }
   return { ...first, posts };
+}
+
+export function bookmarkFocus<T>() {
+  let version = 0;
+  return {
+    clear() {
+      ++version;
+    },
+    async load(
+      request: () => Promise<T>,
+      show: (value: T) => void,
+      reject: (error: unknown) => void,
+    ) {
+      const current = ++version;
+      try {
+        const value = await request();
+        if (version === current) show(value);
+      } catch (error) {
+        if (version === current) reject(error);
+      }
+    },
+  };
 }

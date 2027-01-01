@@ -6,6 +6,7 @@ import {
   windowRows,
   transfer,
   restorePages,
+  bookmarkFocus,
 } from './library';
 it('keeps existing links and deduplicates matching tag rules', () => {
   expect(initialFolders({ members: ['a', 'b'], suggested: ['b', 'c'] })).toEqual(['a', 'b', 'c']);
@@ -55,4 +56,30 @@ it('restores loaded pages after moving a post and refuses mixed revisions', asyn
   await expect(
     restorePages(async (offset) => ({ ...(await load(offset)), revision: String(offset) }), 400),
   ).rejects.toThrow();
+});
+
+it('discards late bookmark previews and clears focus on entering selection mode', async () => {
+  const focus = bookmarkFocus<string>();
+  const updates: string[] = [];
+  let finish!: (value: string) => void;
+  const first = focus.load(
+    () => new Promise<string>((resolve) => (finish = resolve)),
+    (value) => updates.push(value),
+    () => {},
+  );
+  await focus.load(
+    async () => 'second',
+    (value) => updates.push(value),
+    () => {},
+  );
+  finish('first');
+  await first;
+  const pending = focus.load(
+    async () => 'selection mode',
+    (value) => updates.push(value),
+    () => {},
+  );
+  focus.clear();
+  await pending;
+  expect(updates).toEqual(['second']);
 });

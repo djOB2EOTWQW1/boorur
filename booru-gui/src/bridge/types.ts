@@ -356,7 +356,13 @@ export type LibraryTree = {
 };
 export type BookmarkDraft = LibraryTree & { members: string[]; suggested: string[] };
 export type LocalPost = { key: string; tags: string[]; rating: Rating };
-export type LibraryPage = LibraryTree & { posts: LocalPost[]; total: number };
+export type LibraryPage = LibraryTree & { posts: LocalPost[]; total: number; inspection: string };
+export type BookmarkPreview = {
+  selection: string;
+  image: string | null;
+  tags: string[];
+  rating: Rating;
+};
 export type BookmarkEdit =
   | { kind: 'create'; parent: string | null; name: string }
   | { kind: 'rename'; id: string; name: string }
@@ -386,6 +392,8 @@ type Operations = {
     { revision: string; view: string; query: string; keys: string[]; from_folder: boolean },
     null,
   ];
+  bookmark_art: [{ selection: string }, { image: string | null; download: boolean }];
+  bookmark_inspect: [{ revision: string; key: string | null }, BookmarkPreview | null];
   bookmark_visible: [{ revision: string; keys: string[] }, { images: (string | null)[] }];
   bookmark_release: [{}, null];
   bookmark_edit: [{ revision: string; edit: BookmarkEdit }, null];

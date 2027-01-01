@@ -1,10 +1,17 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import type { Client } from '../bridge/client';
-  import type { LibraryPage, BookmarkEdit, Site, LocalPost } from '../bridge/types';
+  import type {
+    LibraryPage,
+    BookmarkEdit,
+    BookmarkPreview,
+    Site,
+    LocalPost,
+  } from '../bridge/types';
   import { t } from '../text/catalog';
   import { describe, sites } from '../text/search';
-  import { flatTree, transfer, windowRows, restorePages } from './library';
+  import { flatTree, transfer, windowRows, restorePages, bookmarkFocus } from './library';
+  import PostPreview from './PostPreview.svelte';
   let {
     api,
     query,
@@ -37,6 +44,11 @@
   let cancelButton = $state<HTMLButtonElement>();
   let selectionButton = $state<HTMLButtonElement>();
   let selectionScope = '';
+  const focus = bookmarkFocus<BookmarkPreview | null>();
+  let inspected = $state('');
+  let preview = $state.raw<BookmarkPreview | null>();
+  let previewError = $state('');
+  let menuTrigger: HTMLElement | undefined;
   let scroll = $state<HTMLDivElement>(),
     dialog: HTMLDialogElement;
   let width = $state(0),
@@ -84,6 +96,10 @@
       selectionScope = scope;
       selected = new Set();
     }
+    focus.clear();
+    inspected = '';
+    preview = undefined;
+    previewError = '';
     const id = ++request;
     const params = { view, query, recent };
     const previous = restore?.view === view ? restore : undefined;
@@ -136,6 +152,7 @@
     };
   });
   function toggleSelectionMode() {
+    if (!selecting) closePreview(false);
     selecting = !selecting;
     selected = new Set();
   }
@@ -226,7 +243,11 @@
         recent,
         offset: before.posts.length,
       });
-      if (page === before && next.revision === before.revision)
+      if (
+        page === before &&
+        next.revision === before.revision &&
+        next.inspection === before.inspection
+      )
         page = { ...next, posts: [...before.posts, ...next.posts] };
     } catch (e) {
       error = describe(e);
@@ -259,6 +280,41 @@
       clearTimeout(timer);
     };
   });
+  function focusCard(key: string) {
+    const buttons = scroll?.querySelectorAll<HTMLButtonElement>('[data-bookmark]') ?? [];
+    const card = Array.from(buttons).find((button) => button.dataset.bookmark === key);
+    (card ?? selectionButton)?.focus({ preventScroll: true });
+  }
+  function inspect(key: string) {
+    if (!page) return;
+    const revision = page.inspection;
+    inspected = key;
+    preview = undefined;
+    previewError = '';
+    void focus.load(
+      () => api.bookmarks({ op: 'bookmark_inspect', revision, key }),
+      (result) => (preview = result),
+      (error) => (previewError = describe(error)),
+    );
+  }
+  function closePreview(returnFocus = true) {
+    if (!inspected) return;
+    const key = inspected;
+    focus.clear();
+    inspected = '';
+    preview = undefined;
+    previewError = '';
+    if (page)
+      void api
+        .bookmarks({ op: 'bookmark_inspect', revision: page.inspection, key: null })
+        .catch(() => {});
+    if (returnFocus) focusCard(key);
+  }
+  function managePost(key: string, trigger: HTMLElement) {
+    if (selecting) return;
+    menuTrigger = trigger;
+    open('post', key);
+  }
   function open(kind: string, key = '') {
     mode = kind;
     error = '';
@@ -326,7 +382,7 @@
   }
 </script>
 
-<div class="library">
+<div class="library" class:inspecting={!!inspected}>
   {#if page}
     <aside bind:this={sidebar}>
       {#each ['unsorted', 'all'] as key}
@@ -443,8 +499,12 @@
               {@const uri = images.get(item.key)}
               <button
                 class:folder={!!item.folder}
-                class:selected={selecting && selected.has(item.key)}
-                aria-pressed={selecting && !item.folder ? selected.has(item.key) : undefined}
+                class:selected={selecting ? selected.has(item.key) : inspected === item.key}
+                aria-pressed={!item.folder
+                  ? selecting
+                    ? selected.has(item.key)
+                    : inspected === item.key
+                  : undefined}
                 disabled={selecting && busy && !item.folder}
                 class="bookmark"
                 data-bookmark={item.key}
@@ -453,7 +513,25 @@
                 onclick={() => {
                   if (item.folder) view = item.folder;
                   else if (selecting) toggleBookmark(item.key);
-                  else open('post', item.key);
+                  else inspect(item.key);
+                }}
+                oncontextmenu={(event) => {
+                  if (!item.post || selecting) return;
+                  event.preventDefault();
+                  managePost(item.key, event.currentTarget);
+                }}
+                onkeydown={(event) => {
+                  if (
+                    item.post &&
+                    !selecting &&
+                    (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+                  ) {
+                    event.preventDefault();
+                    managePost(item.key, event.currentTarget);
+                  } else if (event.key === 'Escape' && inspected) {
+                    event.stopPropagation();
+                    closePreview();
+                  }
                 }}
                 draggable={!selecting}
                 ondragstart={(e) =>
@@ -482,6 +560,18 @@
           </button>{/if}
       </div>
     </section>
+    {#if inspected}
+      {#key inspected}
+        <PostPreview
+          key={inspected}
+          {api}
+          {preview}
+          error={previewError}
+          close={() => closePreview()}
+          manage={(trigger) => managePost(inspected, trigger)}
+        />
+      {/key}
+    {/if}
   {:else if error}<span role="alert">
       {error}<button onclick={() => refresh++}>{t('settings.retry')}</button>
     </span>{:else}{t('settings.loading')}{/if}
@@ -493,7 +583,11 @@
     if (mode === 'remove_selected' && busy) event.preventDefault();
   }}
   onclose={() => {
-    if (!dialog.open) confirmation = undefined;
+    if (!dialog.open) {
+      confirmation = undefined;
+      if (menuTrigger?.isConnected) menuTrigger.focus({ preventScroll: true });
+      menuTrigger = undefined;
+    }
   }}
 >
   {#if page}
@@ -685,6 +779,9 @@
     grid-template-columns: clamp(11rem, 21vw, 19rem) minmax(0, 1fr);
     grid-area: 2/1;
     min-height: 0;
+  }
+  .library.inspecting {
+    grid-template-columns: clamp(11rem, 21vw, 19rem) minmax(0, 1fr) clamp(15rem, 34vw, 29rem);
   }
   aside,
   .scroll {
