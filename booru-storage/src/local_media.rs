@@ -204,6 +204,14 @@ impl MetadataStore {
         Ok(())
     }
 
+    pub fn local_media_registered(&self, file: &LocalMediaFile) -> Result<bool, StorageError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_media WHERE path = ?1 AND identity = ?2)",
+            params![encode_path(&file.path), file.identity],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn import_local_media(
         &mut self,
         candidates: &[(PostId, LocalMediaFile)],

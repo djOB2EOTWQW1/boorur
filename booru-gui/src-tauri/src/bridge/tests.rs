@@ -1799,7 +1799,7 @@ async fn saved_file_targets_are_resolved_by_rust_and_reject_replacement() {
     c.event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
         .await;
     let saved = c.bridge.with_client(&c.scope(), |s| s.saved("1")).unwrap();
-    assert_eq!(open::verified(&saved).unwrap(), saved.path);
+    assert!(open::verified(&saved).is_ok());
     let old = saved.path.with_extension("old");
     std::fs::rename(&saved.path, &old).unwrap();
     assert!(open::verified(&saved).is_err());
@@ -2730,4 +2730,187 @@ async fn maintenance_refuses_ephemeral_profile_and_guards_restart() {
     ));
     c.bridge.session.get().unwrap().lock().unwrap().take();
     assert!(c.bridge.prevent_close());
+}
+
+#[tokio::test]
+#[cfg(any(target_os = "linux", windows))]
+async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() {
+    for site in ["danbooru", "yande.re", "gelbooru"] {
+        let mut c = Client::new();
+        let context = c.call(json!({"op":"open","site":site})).await.unwrap();
+        let page = c.page(&context["context"], 1).await;
+        c.call(json!({"op":"enqueue","selection":page["posts"][0]["selection"]}))
+            .await
+            .unwrap();
+        c.event(|e| e["jobs"][0]["state"]["status"] == "succeeded")
+            .await;
+        let result = c
+            .call(json!({"op":"local_media_list","query":""}))
+            .await
+            .unwrap();
+        assert_eq!(result["entries"][0]["post"]["site"], site);
+        assert!(result["entries"][0]["post"]["number"].is_string());
+        let row = &result["entries"][0];
+        assert_eq!(row["status"], "ready");
+        for query in [&row["name"], &row["tags"][0]] {
+            let found = c
+                .call(json!({"op":"local_media_list","query":query}))
+                .await
+                .unwrap();
+            assert_eq!(found["entries"][0]["id"], row["id"]);
+        }
+        let settings = c
+            .bridge
+            .with_client(&c.scope(), |s| {
+                s.attach("settings", Channel::new(|_| Ok(())))
+            })
+            .unwrap();
+        let policy = |v| {
+            c.bridge
+                .aux("settings", &settings, serde_json::from_value(v).unwrap())
+                .map(|r| serde_json::to_value(r).unwrap())
+        };
+        let rev = policy(json!({"op":"policy","site":site})).unwrap()["revision"].clone();
+        policy(json!({"op":"change_policy","site":site,"revision":rev,"ratings":[]})).unwrap();
+        assert!(matches!(
+            c.call(json!({"op":"local_media_open","id":row["id"]}))
+                .await,
+            Err(Error::AccessDenied)
+        ));
+        let hidden = c
+            .call(json!({"op":"local_media_list","query":""}))
+            .await
+            .unwrap();
+        assert_eq!(hidden["entries"], json!([]));
+    }
+}
+
+#[tokio::test]
+#[cfg(any(target_os = "linux", windows))]
+async fn private_download_is_registered_only_by_explicit_queue_action() {
+    let mut c = Client::new();
+    c.call(json!({"op":"new_tab","private":true}))
+        .await
+        .unwrap();
+    let page = c.page(&c.open().await, 1).await;
+    c.call(json!({"op":"enqueue","selection":page["posts"][0]["selection"]}))
+        .await
+        .unwrap();
+    let queue = c
+        .event(|event| event["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    assert_eq!(queue["jobs"][0]["can_add_to_library"], true);
+    let list = json!({"op":"local_media_list","query":""});
+    assert_eq!(c.call(list.clone()).await.unwrap()["entries"], json!([]));
+    c.call(json!({"op":"new_tab","private":false}))
+        .await
+        .unwrap();
+    c.call(json!({"op":"local_media_add_download","job_id":"1"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        c.call(list).await.unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"][0]["can_add_to_library"],
+        false
+    );
+}
+
+#[tokio::test]
+#[cfg(any(target_os = "linux", windows))]
+async fn local_media_scan_confirmation_rejects_stale_choices_and_relink_preserves_entry() {
+    use std::fs;
+    let mut c = Client::new();
+    let page = c.page(&c.open().await, 1).await;
+    c.call(json!({"op":"enqueue","selection":page["posts"][0]["selection"]}))
+        .await
+        .unwrap();
+    c.event(|event| event["jobs"][0]["state"]["status"] == "succeeded")
+        .await;
+    let saved = c.bridge.with_client(&c.scope(), |s| s.saved("1")).unwrap();
+    let list = json!({"op":"local_media_list","query":""});
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("архив").join("danbooru");
+    fs::create_dir_all(&old).unwrap();
+    let path = old.join(format!("{} (1).png", u64::MAX));
+    fs::copy(&saved.path, &path).unwrap();
+    let scan = || {
+        let start = c.bridge.begin_media_choice(&c.scope()).unwrap();
+        let client = &c;
+        let folder = root.path().to_owned();
+        async move {
+            let r = client
+                .bridge
+                .local_media(
+                    &client.scope(),
+                    Command::LocalMediaScan,
+                    Some((start, folder)),
+                )
+                .await
+                .unwrap();
+            serde_json::to_value(r).unwrap()
+        }
+    };
+    let first = scan().await;
+    let second = scan().await;
+    assert_eq!(second["candidates"].as_array().unwrap().len(), 1);
+    let add =
+        |page: &Value| json!({"op":"local_media_import","keys":[page["candidates"][0]["key"]]});
+    assert!(matches!(c.call(add(&first)).await, Err(Error::Stale)));
+    assert_eq!(
+        c.call(list.clone()).await.unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    c.call(add(&second)).await.unwrap();
+    let entries = c.call(list.clone()).await.unwrap();
+    let id = entries["entries"][0]["id"].clone();
+    assert_eq!(entries["entries"].as_array().unwrap().len(), 2);
+    let moved = root.path().join("новое имя.png");
+    fs::rename(&path, &moved).unwrap();
+    let choose = || {
+        let start = c.bridge.begin_media_choice(&c.scope()).unwrap();
+        let cmd = Command::LocalMediaRelink {
+            id: id.as_str().unwrap().into(),
+            key: None,
+        };
+        let client = &c;
+        let file = moved.clone();
+        async move {
+            let r = client
+                .bridge
+                .local_media(&client.scope(), cmd, Some((start, file)))
+                .await
+                .unwrap();
+            serde_json::to_value(r).unwrap()["candidates"][0]["key"].clone()
+        }
+    };
+    let key = choose().await;
+    assert_eq!(
+        c.call(list.clone()).await.unwrap()["entries"][0]["status"],
+        "missing"
+    );
+    c.call(json!({"op":"local_media_relink","id":id,"key":key}))
+        .await
+        .unwrap();
+    let updated = c.call(list.clone()).await.unwrap();
+    assert_eq!(updated["entries"][0]["id"], id);
+    assert_eq!(updated["entries"][0]["status"], "ready");
+    fs::remove_file(&moved).unwrap();
+    fs::copy(&saved.path, &moved).unwrap();
+    assert_eq!(
+        c.call(list).await.unwrap()["entries"][0]["status"],
+        "changed"
+    );
+    assert!(matches!(
+        c.call(json!({"op":"local_media_open","id":id})).await,
+        Err(Error::FileChanged)
+    ));
 }

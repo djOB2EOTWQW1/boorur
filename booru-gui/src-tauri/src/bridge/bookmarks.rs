@@ -88,7 +88,7 @@ fn post_id(s: &str) -> Result<PostId> {
         number: n.parse().map_err(|_| Error::InvalidArguments)?,
     })
 }
-fn ratings(p: &PreferenceSnapshot, site: &SiteId) -> RatingSelection {
+pub(super) fn ratings(p: &PreferenceSnapshot, site: &SiteId) -> RatingSelection {
     if preferences::site_id(site.as_str()).is_err() {
         return RatingSelection::Explicit(Default::default());
     }
@@ -310,6 +310,7 @@ impl Session {
     }
 
     pub(super) fn invalidate_library(&mut self) {
+        self.media_choices.pending = None;
         self.bookmark_inspection.listing = None;
         self.clear_bookmark_focus();
         self.revoke_bookmark_commit();
@@ -330,7 +331,9 @@ impl Session {
     }
 }
 
-async fn worker<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(super) async fn worker<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|_| Error::Unavailable)?

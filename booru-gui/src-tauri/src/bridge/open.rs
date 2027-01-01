@@ -39,36 +39,81 @@ impl Page {
 }
 
 #[cfg(target_os = "linux")]
-fn matches(saved: &SavedFile, metadata: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
-    metadata.is_file()
-        && metadata.len() == saved.bytes_written
-        && saved
-            .published_identity
-            .as_deref()
-            .is_some_and(|original| identity(original) == identity(metadata))
+fn checked_linux(path: &Path, matches: impl FnOnce(&fs::File) -> Result<bool>) -> Result<fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    let metadata = fs::symlink_metadata(path).map_err(|_| Error::FileChanged)?;
+    if !path.is_absolute() || !metadata.is_file() {
+        return Err(Error::FileChanged);
+    }
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| Error::FileChanged)?;
+    let opened = file.metadata().map_err(|_| Error::FileChanged)?;
+    if (opened.dev(), opened.ino()) != (metadata.dev(), metadata.ino()) || !matches(&file)? {
+        return Err(Error::FileChanged);
+    }
+    if opened.permissions().mode() & 0o111 != 0 {
+        return Err(Error::UnsupportedImage);
+    }
+    verify_format(&mut file, path)?;
+    Ok(file)
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn verified(saved: &SavedFile) -> Result<&Path> {
-    let path = &saved.path;
-    let metadata = fs::symlink_metadata(path).map_err(|_| Error::FileChanged)?;
-    if !path.is_absolute() || !matches(saved, &metadata) {
-        return Err(Error::FileChanged);
-    }
+pub(super) fn verified(saved: &SavedFile) -> Result<fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |m: &fs::Metadata| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
+    checked_linux(&saved.path, |file| {
+        let metadata = file.metadata().map_err(|_| Error::FileChanged)?;
+        Ok(metadata.len() == saved.bytes_written
+            && saved
+                .published_identity
+                .as_deref()
+                .is_some_and(|expected| identity(expected) == identity(&metadata)))
+    })
+}
+
+pub(super) fn inspect_local(path: &Path) -> Result<booru_storage::LocalMediaFile> {
+    #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 != 0 {
-            return Err(Error::UnsupportedImage);
+        let _regular =
+            booru_storage::open_local_media_file(path).map_err(|_| Error::FileChanged)?;
+        checked_linux(path, |_| Ok(true)).and_then(|file| {
+            booru_storage::LocalMediaFile::capture(path.to_owned(), &file)
+                .map_err(|_| Error::FileChanged)
+        })
+    }
+    #[cfg(windows)]
+    return windows::inspect_local(path);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = path;
+        Err(Error::Unavailable)
+    }
+}
+
+pub(super) fn local_file(entry: &booru_storage::LocalMediaFile, launch: bool) -> Result<Reply> {
+    #[cfg(target_os = "linux")]
+    {
+        let _regular = entry.open_matching().map_err(|_| Error::FileChanged)?;
+        let _file = checked_linux(&entry.path, |file| {
+            entry.matches(file).map_err(|_| Error::FileChanged)
+        })?;
+        if launch {
+            return gio_open(entry.path.as_os_str());
         }
+        Ok(Reply::Done)
     }
-    let mut file = fs::File::open(path).map_err(|_| Error::FileChanged)?;
-    if !matches(saved, &file.metadata().map_err(|_| Error::FileChanged)?) {
-        return Err(Error::FileChanged);
+    #[cfg(windows)]
+    return windows::local_file(entry, launch);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (entry, launch);
+        Err(Error::Unavailable)
     }
-    verify_format(&mut file, path)?;
-    Ok(path)
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -78,10 +123,14 @@ fn verify_format(file: &mut fs::File, path: &Path) -> Result<()> {
         .take(8192)
         .read_to_end(&mut header)
         .map_err(|_| Error::FileChanged)?;
-    let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+    let ext = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let kind = infer::get(&header).ok_or(Error::UnsupportedImage)?;
     if !matches!(
-        (kind.mime_type(), ext),
+        (kind.mime_type(), ext.as_str()),
         ("image/jpeg", "jpg" | "jpeg")
             | ("image/png", "png")
             | ("image/webp", "webp")
@@ -97,7 +146,10 @@ fn verify_format(file: &mut fs::File, path: &Path) -> Result<()> {
 
 pub(super) fn saved_file(saved: &SavedFile) -> Result<Reply> {
     #[cfg(target_os = "linux")]
-    return gio_open(verified(saved)?.as_os_str());
+    {
+        let _file = verified(saved)?;
+        return gio_open(saved.path.as_os_str());
+    }
     #[cfg(windows)]
     return windows::open_saved(saved);
     #[cfg(not(any(target_os = "linux", windows)))]

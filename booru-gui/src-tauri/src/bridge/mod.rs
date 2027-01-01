@@ -244,6 +244,11 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
+            cmd @ (Command::LocalMediaList { .. }
+            | Command::LocalMediaOpen { .. }
+            | Command::LocalMediaImport { .. }
+            | Command::LocalMediaRelink { key: Some(_), .. }
+            | Command::LocalMediaAddDownload { .. }) => self.local_media(client, cmd, None).await,
             Command::BookmarkArt { selection } => self.bookmark_art(client, selection).await,
             cmd @ (Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
@@ -488,6 +493,30 @@ async fn bridge_call(
     capabilities::Capabilities::current()
         .check_main(&command, || state.with_client(&scope, |_| Ok(())))?;
     match command {
+        cmd @ (Command::LocalMediaScan | Command::LocalMediaRelink { key: None, .. }) => {
+            let revision = state.begin_media_choice(&scope)?;
+            let chosen = if matches!(cmd, Command::LocalMediaScan) {
+                pick_folder(&window).await?
+            } else {
+                let (send, receive) = tokio::sync::oneshot::channel();
+                window
+                    .dialog()
+                    .file()
+                    .set_parent(&window)
+                    .pick_file(move |path| {
+                        let _ = send.send(path);
+                    });
+                receive
+                    .await
+                    .map_err(|_| Error::Unavailable)?
+                    .map(|path| path.into_path().map_err(|_| Error::FileChanged))
+                    .transpose()?
+            };
+            let Some(path) = chosen else {
+                return Ok(Reply::Done);
+            };
+            state.local_media(&scope, cmd, Some((revision, path))).await
+        }
         Command::Sweep => state.sweep(&scope, crate::memory::sample(&window)).await,
         #[cfg(target_os = "linux")]
         Command::Viewer {

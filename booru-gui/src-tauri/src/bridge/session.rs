@@ -1,5 +1,7 @@
 #[path = "bookmarks.rs"]
 pub(super) mod bookmarks;
+#[path = "local_media.rs"]
+mod local_media;
 #[path = "preferences.rs"]
 pub(super) mod preferences;
 #[path = "rules.rs"]
@@ -152,6 +154,7 @@ pub struct Session {
     report: Option<(String, String, std::sync::Arc<str>)>,
     cache: booru_storage::DiskThumbnailCache,
     library_revision: u64,
+    media_choices: local_media::Choices,
     bookmark_inspection: bookmarks::Inspection,
     bookmark_commit: Option<Arc<Mutex<bool>>>,
     layout: tabs::Layout,
@@ -206,6 +209,7 @@ impl Session {
             report: None,
             cache,
             library_revision: 0,
+            media_choices: Default::default(),
             bookmark_inspection: bookmarks::Inspection::default(),
             bookmark_commit: None,
             active: 0,
@@ -1155,7 +1159,13 @@ impl Session {
                 self.end_view();
                 Ok(Reply::Done)
             }
-            Command::BookmarkPrepare { .. }
+            Command::LocalMediaList { .. }
+            | Command::LocalMediaOpen { .. }
+            | Command::LocalMediaScan
+            | Command::LocalMediaImport { .. }
+            | Command::LocalMediaRelink { .. }
+            | Command::LocalMediaAddDownload { .. }
+            | Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
             | Command::BookmarkList { .. }
             | Command::BookmarkKeys { .. }

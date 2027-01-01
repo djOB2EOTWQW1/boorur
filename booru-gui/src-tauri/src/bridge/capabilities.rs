@@ -89,7 +89,7 @@ impl Capabilities {
             Command::PlaybackOpen { .. }
             | Command::PlaybackBounds { .. }
             | Command::PlaybackClose { .. } => self.inline_playback,
-            Command::OpenSaved { .. } => self.open_saved,
+            Command::OpenSaved { .. } | Command::LocalMediaOpen { .. } => self.open_saved,
             Command::OpenPost { .. } => self.open_link,
             Command::CopyPost { .. } => self.copy_post,
             _ => return Ok(()),
