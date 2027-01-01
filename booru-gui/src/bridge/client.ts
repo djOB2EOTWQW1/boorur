@@ -51,7 +51,8 @@ function requireAvailable<T>(status: Availability, call: () => Promise<T>): Prom
 
 const stale = () => new BridgeFailure({ code: 'stale' });
 
-export type ClientUpdate = Update | { kind: 'reset'; ratings?: Ratings; refresh?: true };
+export type ClientUpdate =
+  Update | { kind: 'reset'; ratings?: Ratings; refresh?: true; switchingTab?: true };
 
 // Serialize short mutations in call order. Searches and downloads only wait
 // for prior mutations, so an in-flight HTTP request never blocks the controls.
@@ -151,18 +152,19 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     return result;
   }
 
-  function clear(ratings?: Ratings, refresh?: boolean) {
+  function clear(ratings?: Ratings, refresh?: boolean, switchingTab?: true) {
     continuation = 0;
     ++searches;
     ++suggestions;
     ++viewport;
     focused = undefined;
     previews.update([]);
-    onUpdate(
-      ratings === undefined
-        ? { kind: 'reset' }
-        : { kind: 'reset', ratings, ...(refresh ? { refresh: true as const } : {}) },
-    );
+    onUpdate({
+      kind: 'reset',
+      ...(ratings === undefined ? {} : { ratings }),
+      ...(refresh ? { refresh: true as const } : {}),
+      ...(switchingTab ? { switchingTab } : {}),
+    });
   }
 
   function change(command: Command<'choose_site' | 'open' | 'set_ratings' | 'close'>) {
@@ -181,7 +183,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     >,
   ) {
     ++switching;
-    clear();
+    clear(undefined, undefined, true);
     return order(async () => {
       const result = await send(command);
       context = result.context;
@@ -383,6 +385,13 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     openPost: (selection: string) =>
       requireAvailable(capabilities.open_link, () => send({ op: 'open_post', selection })),
     enqueue: (selection: string) => order(() => send({ op: 'enqueue', selection })),
+    async enqueueBatch(token: string, selections: string[], choose_folder: boolean) {
+      const command = { op: 'enqueue_batch', token, selections, choose_folder } as const;
+      if (!choose_folder) return order(() => send(command));
+      await pending;
+      if (closed || switching) throw stale();
+      return send(command);
+    },
     keepRunning: () => order(() => send({ op: 'keep_running' })),
     cancelAndQuit: () => order(() => send({ op: 'cancel_and_quit' })),
     jobs: () => order(async () => (await send({ op: 'jobs' })).jobs),

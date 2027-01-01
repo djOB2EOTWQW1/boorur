@@ -8,6 +8,7 @@ export type Snapshot = {
   skipped: number;
   hidden?: number;
   token?: string;
+  selectionScope?: string;
   shown?: boolean;
   error?: unknown;
   failureTime?: number;
@@ -32,7 +33,14 @@ export class Feed {
     this.render(view);
   }
 
-  restore(posts: SearchPost[], more: boolean, hidden = 0, shown = false, token?: string) {
+  restore(
+    posts: SearchPost[],
+    more: boolean,
+    hidden = 0,
+    shown = false,
+    token?: string,
+    selectionScope?: string,
+  ) {
     this.pending = undefined;
     this.first = false;
     this.recordHistory = false;
@@ -41,6 +49,7 @@ export class Feed {
       hidden,
       shown,
       token,
+      selectionScope,
       posts,
       generation: this.view.generation + 1,
       phase: more ? 'paused' : 'end',
@@ -52,7 +61,14 @@ export class Feed {
   settled() {
     return this.pending;
   }
-  refilter(posts: SearchPost[], more: boolean, hidden: number, shown: boolean, token: string) {
+  refilter(
+    posts: SearchPost[],
+    more: boolean,
+    hidden: number,
+    shown: boolean,
+    token: string,
+    selectionScope?: string,
+  ) {
     const failed = this.view.phase === 'failed';
     this.show({
       ...this.view,
@@ -60,6 +76,7 @@ export class Feed {
       hidden,
       shown,
       token,
+      selectionScope,
       generation: this.view.generation + 1,
       phase: failed ? 'failed' : more ? 'paused' : 'end',
     });
@@ -88,8 +105,9 @@ export class Feed {
     return (this.pending = this.requestPage());
   }
   private async requestPage() {
-    const { generation, posts, skipped, hidden, token, shown } = this.view;
-    this.show({ generation, posts, skipped, hidden, token, shown, phase: 'loading' });
+    const previous = this.view;
+    const { generation, posts, skipped } = previous;
+    this.show({ ...previous, phase: 'loading', error: undefined });
     try {
       const recordHistory = this.recordHistory;
       this.recordHistory = false;
@@ -105,6 +123,7 @@ export class Feed {
         hidden: result.hidden,
         shown: result.shown,
         token: result.token,
+        selectionScope: result.selection_scope,
         posts: posts.concat(result.posts),
         skipped: skipped + result.skipped.length,
         phase: !result.has_next ? 'end' : result.posts.length ? 'ready' : 'paused',
@@ -112,12 +131,7 @@ export class Feed {
     } catch (error) {
       if (generation === this.view.generation)
         this.show({
-          generation,
-          posts,
-          skipped,
-          hidden,
-          token,
-          shown,
+          ...previous,
           phase: 'failed',
           failureTime: Date.now(),
           continuationFailed: !this.first,

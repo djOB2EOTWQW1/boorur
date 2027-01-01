@@ -26,6 +26,8 @@
     api,
     feed,
     view,
+    marking,
+    mark,
     messages,
     failures,
     empty,
@@ -43,6 +45,8 @@
     api: Client;
     feed: Feed;
     view: Snapshot;
+    marking?: ReadonlySet<string>;
+    mark: (number: string) => void;
     failures: Map<string, import('../bridge/types').BridgeError>;
     messages: Map<string, string>;
     empty: string;
@@ -163,6 +167,7 @@
         Math.max(60, Math.round(cardScale * 100) + (action === 'feed.scaleUp' ? 10 : -10)),
       );
     } else if (action === 'feed.previous' || action === 'feed.next') {
+      if (marking) return;
       const current = view.posts.findIndex((post) => post.selection === focus);
       const next =
         current < 0
@@ -283,15 +288,17 @@
         <button
           class="tile"
           aria-label={text.post(post.post.number, post.rating, video)}
-          aria-pressed={post.selection === focus}
+          aria-pressed={marking ? marking.has(post.post.number) : post.selection === focus}
           oncontextmenu={(e) => {
             e.preventDefault();
+            if (marking) return;
             const action = resolvePointer(e, 'feed');
             if (action === 'feed.menu' || e.button === 0) why(e, post.selection);
             if (action === 'feed.select') choose(item.index);
           }}
           onkeydown={(e) => {
             if (
+              !marking &&
               resolveKey(e, false, 'feed', feedActionAvailable(api.capabilities)) === 'feed.view'
             ) {
               e.preventDefault();
@@ -299,6 +306,10 @@
             }
           }}
           onclick={(event) => {
+            if (marking) {
+              mark(post.post.number);
+              return;
+            }
             const action = resolvePointer(event, 'feed', feedActionAvailable(api.capabilities));
             if (action === 'feed.menu') why(event, post.selection);
             if (action === 'feed.view') openViewer(post.selection);

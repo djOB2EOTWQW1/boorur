@@ -28,9 +28,9 @@ use booru_api::{
     yandere::YandereProvider,
 };
 use booru_core::{
-    AccountScope, AppFacade, CancelResult, DownloadJob, FilteredPage, FilteredSearchError, JobId,
-    PageRequest, PostId, Provider, Rating, RatingSelection, SearchQuery, SessionId, TabSession,
-    Tag, visibility::VisiblePost,
+    AccountScope, AppFacade, BatchEnqueue, CancelResult, DownloadJob, FilteredPage,
+    FilteredSearchError, JobId, PageRequest, PostId, Provider, Rating, RatingSelection,
+    SearchQuery, SessionId, TabSession, Tag, visibility::VisiblePost,
 };
 use booru_storage::{AppPaths, PreferenceStore, RuleStore};
 #[cfg(not(feature = "bridge-offline"))]
@@ -406,6 +406,7 @@ impl Session {
         {
             if tab.ratings != ratings {
                 tab.next = None;
+                tab.filter += 1;
             }
             tab.defaults = defaults;
             tab.ratings = ratings.clone();
@@ -591,6 +592,15 @@ impl Session {
         }
         posts
     }
+    // Unlike the permission token, this identity survives tab switches, but
+    // changes when the feed or its filters have been replaced.
+    fn selection_scope(&self) -> String {
+        format!(
+            "{}-{}-{}",
+            self.tab.feed_revision, self.tab.filter, self.rule_revision
+        )
+    }
+
     fn resume(&mut self) -> Reply {
         #[cfg(target_os = "linux")]
         self.end_view();
@@ -614,6 +624,7 @@ impl Session {
             display: (&view).into(),
             hidden_selection,
             token: self.token(),
+            selection_scope: self.selection_scope(),
             shown: self.site().is_ok_and(|s| s.feed().temporary()),
             hidden: self.site().map_or(0, |s| s.feed().matched_count()),
             entries: self.entries(),
@@ -725,6 +736,7 @@ impl Session {
         self.windows.send_settings(Event::RuleCounts);
         Ok(Reply::Page {
             token: self.token(),
+            selection_scope: self.selection_scope(),
             shown: self.site().is_ok_and(|s| s.feed().temporary()),
             hidden: self.site()?.feed().matched_count(),
             posts: self.collect_posts(),
@@ -944,6 +956,49 @@ impl Session {
             .ok_or(Error::UnknownJob)?;
         Ok(Reply::Job {
             job_id: (index + 1).to_string(),
+        })
+    }
+
+    pub fn validate_batch(&self, token: &str, selections: &[String]) -> Result<()> {
+        if self.quitting || self.token() != token {
+            return Err(Error::Stale);
+        }
+        if selections.is_empty() {
+            return Err(Error::InvalidArguments);
+        }
+        Ok(())
+    }
+
+    pub fn enqueue_batch(
+        &self,
+        token: &str,
+        mut selections: Vec<String>,
+        choice: Option<PathBuf>,
+    ) -> Result<Reply> {
+        self.validate_batch(token, &selections)?;
+        let options = self.options(&self.preferences.snapshot().preferences.downloads, choice)?;
+        let mut seen = HashSet::new();
+        selections.retain(|key| seen.insert(key.clone()));
+        let results = self.facade.session_enqueue_batch(
+            self.id()?,
+            selections.iter().map(|key| self.tab.selected.get(key)),
+            options,
+            Arc::new(booru_storage::local_download_date),
+        );
+        let mut added = 0;
+        let mut active = 0;
+        let mut unavailable = Vec::new();
+        for (key, result) in selections.into_iter().zip(results) {
+            match result {
+                BatchEnqueue::Added => added += 1,
+                BatchEnqueue::Active => active += 1,
+                BatchEnqueue::Unavailable => unavailable.push(key),
+            }
+        }
+        Ok(Reply::Batch {
+            added,
+            active,
+            unavailable,
         })
     }
 
@@ -1280,6 +1335,12 @@ impl Session {
                 Ok(Reply::Done)
             }
             Command::Enqueue { selection } => self.enqueue(&selection, None),
+            Command::EnqueueBatch {
+                token,
+                selections,
+                choose_folder: false,
+            } => self.enqueue_batch(&token, selections, None),
+            Command::EnqueueBatch { .. } => Err(Error::AccessDenied),
             Command::DownloadPreview { selection } => {
                 let post = self.downloadable(&selection)?;
                 let opts =

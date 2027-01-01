@@ -116,6 +116,12 @@ export const english = {
   bmDoneSelecting: 'Done selecting',
   bmSelectAll: { one: 'Select 1 result', other: 'Select all {count} results' },
   bmClearSelection: 'Clear selection',
+  feedSelect: 'Select',
+  feedSelectLoaded: 'Select loaded',
+  bulkDownload: 'Download selected',
+  bulkSaveAs: 'Download selected to…',
+  bulkQueueing: 'Queueing downloads…',
+  bulkOutcome: '{added} added · {active} already active · {unavailable} unavailable',
   bmDeleteSelected: 'Delete bookmarks',
   bmConfirmDeleteSelected: {
     one: 'Delete 1 bookmark from the library and all folders?',

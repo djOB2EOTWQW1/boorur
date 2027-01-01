@@ -292,6 +292,138 @@ async fn preview_and_planned_download_use_current_preferences_only() {
 }
 
 #[tokio::test]
+async fn batch_download_uses_each_adapter_and_applies_one_set_of_preferences() {
+    let mut c = Client::new();
+    let directory = tempfile::tempdir().unwrap();
+    c.call(json!({
+        "op":"edit_preferences","revision":"0","edit":{"kind":"welcome","site":"danbooru"}
+    }))
+    .await
+    .unwrap();
+    let prefs = c.call(json!({"op":"preferences"})).await.unwrap();
+    let settings = c
+        .bridge
+        .with_client(&c.scope(), |s| {
+            s.attach("settings", Channel::new(|_| Ok(())))
+        })
+        .unwrap();
+    c.bridge.aux("settings", &settings, serde_json::from_value(json!({
+        "op":"edit_preferences", "revision":prefs["preferences"]["revision"],
+        "edit":{"kind":"download_scheme", "quality":"sample", "folders":["{site}"], "filename":"{id}"}
+    })).unwrap()).unwrap();
+    for (index, site) in ["danbooru", "yande.re", "gelbooru"].into_iter().enumerate() {
+        let open = c.call(json!({"op":"open","site":site})).await.unwrap();
+        let page = c.call(json!({
+            "op":"search","context":open["context"],"revision":1,"tags":["panelquality"],"page":1,"size":50
+        })).await.unwrap();
+        let selection = |number: &str| {
+            page["posts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|post| post["post"]["number"] == number)
+                .unwrap()["selection"]
+                .as_str()
+                .unwrap()
+        };
+        let token = page["token"].as_str().unwrap();
+        let keys = || {
+            ["1", "2", "6", "1"]
+                .map(|number| selection(number).to_owned())
+                .to_vec()
+        };
+        let reply = c
+            .bridge
+            .with_client(&c.scope(), |s| {
+                s.enqueue_batch(token, keys(), Some(directory.path().to_owned()))
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(reply).unwrap(),
+            json!({
+                "added":2, "active":0, "unavailable":[selection("6")]
+            })
+        );
+        let repeat = c
+            .call(json!({
+                "op":"enqueue_batch", "token":token, "selections":keys(), "choose_folder":false
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            repeat,
+            json!({"added":0,"active":2,"unavailable":[selection("6")]})
+        );
+        let saved = c
+            .event(|event| {
+                event["jobs"].as_array().is_some_and(|jobs| {
+                    jobs.len() == (index + 1) * 2
+                        && jobs.iter().all(|job| job["state"]["status"] == "succeeded")
+                })
+            })
+            .await;
+        for (job, quality) in saved["jobs"].as_array().unwrap()[index * 2..]
+            .iter()
+            .zip(["sample", "original"])
+        {
+            assert_eq!(job["quality"], quality);
+            assert_eq!(job["post"]["site"], site);
+            let path = std::path::Path::new(job["saved_file"]["path"].as_str().unwrap());
+            assert!(path.starts_with(directory.path().join(site)) && path.is_file());
+        }
+    }
+    assert_eq!(
+        c.call(json!({"op":"preferences"})).await.unwrap()["preferences"]["download_folder"],
+        prefs["preferences"]["download_folder"]
+    );
+}
+
+#[tokio::test]
+async fn batch_permissions_expire_but_selection_scope_survives_tab_switch_and_pagination() {
+    let c = Client::new();
+    let context = c.open().await;
+    let page = c.page(&context, 1).await;
+    let resumed = c.call(json!({"op":"resume"})).await.unwrap();
+    let more = c
+        .call(json!({"op":"load_more","context":context,"after":1,"revision":2}))
+        .await
+        .unwrap();
+    assert_eq!(more["selection_scope"], page["selection_scope"]);
+    c.call(json!({"op":"new_tab","private":false}))
+        .await
+        .unwrap();
+    let restored = c
+        .call(json!({"op":"activate","tab":resumed["tab"]}))
+        .await
+        .unwrap();
+    assert_eq!(restored["selection_scope"], page["selection_scope"]);
+    assert_ne!(restored["token"], page["token"]);
+    let batch = |page: &Value| {
+        json!({
+            "op":"enqueue_batch","token":page["token"],"selections":[page["posts"][0]["selection"]],"choose_folder":false
+        })
+    };
+    assert!(matches!(c.call(batch(&page)).await, Err(Error::Stale)));
+    c.call(json!({"op":"reveal","token":restored["token"],"shown":true}))
+        .await
+        .unwrap();
+    assert!(matches!(c.call(batch(&restored)).await, Err(Error::Stale)));
+    let refiltered = c.call(json!({"op":"resume"})).await.unwrap();
+    assert_ne!(refiltered["selection_scope"], restored["selection_scope"]);
+    c.call(json!({"op":"set_ratings","ratings":[]}))
+        .await
+        .unwrap();
+    assert!(matches!(
+        c.call(batch(&refiltered)).await,
+        Err(Error::Stale)
+    ));
+    assert_eq!(
+        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn closing_main_releases_the_offline_store_and_revokes_the_last_uri() {
     let mut c = Client::new();
     let page = c.page(&c.open().await, 1).await;
@@ -369,7 +501,7 @@ async fn real_adapters_load_config_and_skip_http_for_an_empty_policy() {
         let ctx = c.call(json!({"op":"open","site":site})).await.unwrap();
         assert_eq!(
             c.page(&ctx["context"], 1).await,
-            json!({"hidden":0,"shown":false,"token":format!("{}-1-0",ctx["context"].as_str().unwrap()),"posts":[],"has_next":false,"skipped":[]})
+            json!({"hidden":0,"shown":false,"token":format!("{}-1-0",ctx["context"].as_str().unwrap()),"selection_scope":"1-0-0","posts":[],"has_next":false,"skipped":[]})
         );
         c.call(json!({"op":"close"})).await.unwrap();
     }
@@ -392,7 +524,7 @@ async fn continuation_preserves_the_visible_page_and_expires_on_replacement() {
     let last = c.call(more(1, 2)).await.unwrap();
     assert_eq!(
         last,
-        json!({"token":first["token"],"shown":false,"hidden":0,"posts":[],"skipped":[],"has_next":false})
+        json!({"token":first["token"],"selection_scope":first["selection_scope"],"shown":false,"hidden":0,"posts":[],"skipped":[],"has_next":false})
     );
     assert_eq!(c.status(&uri), 200);
     assert_eq!(c.ready(sel, 2).await, uri);

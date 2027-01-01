@@ -101,6 +101,7 @@ export type SearchPost = {
 };
 export type Page = {
   token?: string;
+  selection_scope?: string;
   shown?: boolean;
   hidden?: number;
   posts: SearchPost[];
@@ -297,6 +298,7 @@ export type Entry = {
 export type Resumed = Context & {
   display: DisplayOptions;
   token: string;
+  selection_scope: string;
   shown: boolean;
   hidden_selection: boolean;
   hidden: number;
@@ -485,6 +487,10 @@ type Operations = {
   keep_running: [{}, null];
 
   enqueue: [{ selection: string }, { job_id: string }];
+  enqueue_batch: [
+    { token: string; selections: string[]; choose_folder: boolean },
+    { added: number; active: number; unavailable: string[] } | null,
+  ];
   jobs: [{}, { jobs: Job[] }];
   cancel: [{ job_id: string }, { status: 'requested' | 'too_late' }];
   retry: [{ job_id: string }, { job_id: string }];

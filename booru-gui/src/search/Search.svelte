@@ -5,6 +5,7 @@
   let help = $state<HTMLDialogElement>();
   import { selected as skin } from '../settings/themes/theme';
   import { onMount, tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { BridgeFailure, type Client, type ClientUpdate } from '../bridge/client';
   import type { BookmarkDraft, Ratings, Site, Suggestions, Job, SearchPost } from '../bridge/types';
   import { actionLabel, settings } from '../actions/registry';
@@ -89,6 +90,7 @@
   async function refreshRules() {
     const ticket = ++filterSerial;
     const tab = currentTab;
+    clearBatch();
     blacklist?.close();
     selected = undefined;
     sample = undefined;
@@ -108,7 +110,14 @@
       messages = new Map();
       failures = new Map();
       network = false;
-      feed?.refilter(result.posts, !!result.after, result.hidden, result.shown, result.token);
+      feed?.refilter(
+        result.posts,
+        !!result.after,
+        result.hidden,
+        result.shown,
+        result.token,
+        result.selection_scope,
+      );
     } catch (e) {
       if (ticket === filterSerial && !disposed) {
         feed?.revoke();
@@ -265,6 +274,7 @@
               entries = entries.filter((x) => x.key !== source);
               navigation.forget(source);
               drafts.delete(source);
+              batches.delete(source);
             }
             break;
           }
@@ -322,6 +332,20 @@
     warming = undefined;
     busy = false;
     currentTab = result.tab;
+    for (const key of batches.keys()) {
+      if (!entries.some((entry) => entry.key === key)) batches.delete(key);
+    }
+    const restoredBatch = batches.get(currentTab);
+    if (restoredBatch?.scope !== result.selection_scope) clearBatch();
+    else {
+      const numbers = new Set(
+        result.posts
+          .filter((post) => restoredBatch.numbers.has(post.post.number))
+          .map((post) => post.post.number),
+      );
+      if (numbers.size !== restoredBatch.numbers.size)
+        batches.set(currentTab, { ...restoredBatch, numbers });
+    }
     navigation.visit(currentTab);
     const item = entries.find((x) => x.key === currentTab)!;
     site = item.site ?? start.site;
@@ -337,7 +361,14 @@
     sample = undefined;
     error = '';
     requestedFeed = hasSearch = result.opened;
-    feed?.restore(result.posts, !!result.after, result.hidden, result.shown, result.token);
+    feed?.restore(
+      result.posts,
+      !!result.after,
+      result.hidden,
+      result.shown,
+      result.token,
+      result.selection_scope,
+    );
     if (item.pending) search(tags);
   }
   async function initialize() {
@@ -419,7 +450,7 @@
       }
       return;
     }
-    if (!library && !downloads && !menu && !popup && selected && api) {
+    if (!library && !downloads && !menu && !popup && !marking && selected && api) {
       const action = resolveKey(
         event,
         isEditing(event.target),
@@ -454,9 +485,23 @@
       return;
     }
     if (
+      marking &&
+      !queueing &&
       !downloads &&
       !menu &&
       !popup &&
+      event.key === 'Escape' &&
+      !isEditing(event.target)
+    ) {
+      event.preventDefault();
+      clearBatch();
+      return;
+    }
+    if (
+      !downloads &&
+      !menu &&
+      !popup &&
+      !marking &&
       selected &&
       resolveKey(event, isEditing(event.target), 'feed') === 'post.bookmark'
     ) {
@@ -526,6 +571,75 @@
 
   let feed = $state.raw<Feed>();
   let view = $state.raw<Snapshot>(initial);
+  type Batch = { scope: string; numbers: ReadonlySet<string> };
+  const batches = new SvelteMap<string, Batch>();
+  const batch = $derived(batches.get(currentTab));
+  const marking = $derived(batch?.scope === view.selectionScope ? batch?.numbers : undefined);
+  let queueing = $state(false);
+  let batchStatus = $state('');
+  let batchError = $state('');
+
+  function clearBatch() {
+    batches.delete(currentTab);
+    batchStatus = '';
+    batchError = '';
+  }
+
+  function startBatch() {
+    if (!view.selectionScope) return;
+    clearBatch();
+    batches.set(currentTab, { scope: view.selectionScope, numbers: new Set() });
+  }
+
+  function mark(number: string) {
+    if (!marking || !batch || queueing) return;
+    const numbers = new Set(marking);
+    if (!numbers.delete(number)) numbers.add(number);
+    batches.set(currentTab, { ...batch, numbers });
+  }
+
+  function selectLoaded() {
+    if (!batch) return;
+    batches.set(currentTab, { ...batch, numbers: new Set(view.posts.map((p) => p.post.number)) });
+  }
+
+  async function queueBatch(chooseFolder = false) {
+    const tab = currentTab;
+    const { token, posts } = view;
+    const draft = batch;
+    if (!draft || !marking?.size || !token || queueing) return;
+    const chosen = posts.filter((post) => draft.numbers.has(post.post.number));
+    if (!chosen.length) return;
+    queueing = true;
+    batchStatus = '';
+    batchError = '';
+    try {
+      const result = await api.enqueueBatch(
+        token,
+        chosen.map((post) => post.selection),
+        chooseFolder,
+      );
+      if (!result || batches.get(tab) !== draft) return;
+      const unavailable = new Set(result.unavailable);
+      batches.set(tab, {
+        ...draft,
+        numbers: new Set(
+          chosen.filter((post) => unavailable.has(post.selection)).map((post) => post.post.number),
+        ),
+      });
+      if (currentTab === tab)
+        batchStatus = t('bulkOutcome', {
+          added: result.added,
+          active: result.active,
+          unavailable: unavailable.size,
+        });
+    } catch (reason) {
+      if (currentTab === tab && batches.get(tab) === draft) batchError = describe(reason);
+    } finally {
+      queueing = false;
+    }
+  }
+
   let messages = $state.raw(new Map<string, string>());
   let failures = $state.raw(new Map<string, import('../bridge/types').BridgeError>());
   let common = $derived([...failures].filter(([, e]) => e.code === 'transport'));
@@ -550,6 +664,7 @@
   const choices = $derived(available(site));
 
   function runSearch(query: string[], recordHistory = false) {
+    clearBatch();
     filterSerial++;
     filtering = false;
     filterError = '';
@@ -669,6 +784,9 @@
         if (library && site === 'gelbooru') deferred = site;
         else if (site === 'gelbooru') void configure(site, requestedFeed);
       } else if (event.kind === 'reset') {
+        if (!event.switchingTab) clearBatch();
+        batchStatus = '';
+        batchError = '';
         choicesRevision++;
         filterSerial++;
         filtering = false;
@@ -910,6 +1028,29 @@
         </div>
       {:else if filtering}<div class="notice">{text.loading}</div>
       {:else if hasSearch && feed}
+        <div class="batch-toolbar">
+          {#if marking}
+            <button disabled={queueing} onclick={clearBatch}>{t('bmDoneSelecting')}</button>
+            <button disabled={queueing || !view.posts.length} onclick={selectLoaded}>
+              {t('feedSelectLoaded')}
+            </button>
+            <span>{t('bmCount', { count: marking.size })}</span>
+            <button disabled={queueing || !marking.size} onclick={() => queueBatch()}>
+              {t('bulkDownload')}
+            </button>
+            <button disabled={queueing || !marking.size} onclick={() => queueBatch(true)}>
+              {t('bulkSaveAs')}
+            </button>
+            {#if queueing || batchStatus}
+              <span role="status">{queueing ? t('bulkQueueing') : batchStatus}</span>
+            {/if}
+            {#if batchError}<span role="alert">{batchError}</span>{/if}
+          {:else}
+            <button disabled={queueing || !view.posts.length} onclick={startBatch}>
+              {t('feedSelect')}
+            </button>
+          {/if}
+        </div>
         {#key view.generation}
           <Gallery
             gap={skin(preferences)?.gap}
@@ -922,6 +1063,8 @@
             {api}
             {feed}
             {view}
+            {marking}
+            {mark}
             {messages}
             {failures}
             focus={selected?.selection}
@@ -1130,6 +1273,15 @@
   section {
     min-height: 0;
     padding: 6px 6px 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .batch-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-block-end: var(--space-1);
   }
   .notice {
     height: 100%;

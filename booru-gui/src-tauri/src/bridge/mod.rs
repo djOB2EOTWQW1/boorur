@@ -616,6 +616,20 @@ async fn bridge_call(
             .await
             .map_err(|_| Error::Unavailable)?
         }
+        Command::EnqueueBatch {
+            token,
+            selections,
+            choose_folder: true,
+        } => {
+            state.with_client(&scope, |s| s.validate_batch(&token, &selections))?;
+            let Some(path) = pick_folder(&window).await? else {
+                return Ok(Reply::Done);
+            };
+            if path.to_str().is_none() {
+                return Err(Error::InvalidFolder);
+            }
+            state.with_client(&scope, |s| s.enqueue_batch(&token, selections, Some(path)))
+        }
         Command::CancelAndQuit => {
             let mut jobs = state.with_client(&scope, |s| Ok(s.cancel_all()))?;
             jobs.wait_for(|v| v.iter().all(|j| !j.state.active()))

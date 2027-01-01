@@ -231,6 +231,11 @@ pub enum Command {
     Enqueue {
         selection: String,
     },
+    EnqueueBatch {
+        token: String,
+        selections: Vec<String>,
+        choose_folder: bool,
+    },
     OpenSaved {
         job_id: String,
     },
@@ -322,6 +327,7 @@ pub enum Reply {
         hidden: usize,
         shown: bool,
         token: String,
+        selection_scope: String,
         entries: Vec<Entry>,
         anchor: Option<String>,
         offset: i64,
@@ -349,12 +355,18 @@ pub enum Reply {
         hidden: usize,
         shown: bool,
         token: String,
+        selection_scope: String,
         posts: Vec<Post>,
         skipped: Vec<Skipped>,
         has_next: bool,
     },
     Job {
         job_id: String,
+    },
+    Batch {
+        added: usize,
+        active: usize,
+        unavailable: Vec<String>,
     },
     Cancel {
         status: &'static str,
