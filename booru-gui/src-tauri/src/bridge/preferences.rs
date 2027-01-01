@@ -56,6 +56,9 @@ pub(in crate::bridge) struct Preferences {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::bridge) enum PreferenceEdit {
+    Language {
+        language: Language,
+    },
     Suggestions {
         enabled: bool,
     },
@@ -119,6 +122,7 @@ pub(in crate::bridge) enum PreferenceEdit {
     ResetPersonalization,
     ResetAppearance,
     Welcome {
+        language: Option<Language>,
         site: String,
         theme: Option<Theme>,
         interface_scale: Option<InterfaceScale>,
@@ -327,6 +331,7 @@ impl Session {
         let mut used_folder = false;
         let mut confirm_prune = false;
         match edit {
+            PreferenceEdit::Language { language } => next.language = language,
             PreferenceEdit::Suggestions { enabled } => next.suggestions = enabled,
             PreferenceEdit::Unload { minutes, mib } => {
                 next.unload_minutes = minutes;
@@ -416,6 +421,7 @@ impl Session {
                 next.color_transitions = defaults.color_transitions;
             }
             PreferenceEdit::Welcome {
+                language,
                 site,
                 theme,
                 interface_scale,
@@ -426,6 +432,7 @@ impl Session {
             } => {
                 let site = site_id(&site)?;
                 next.default_site = site.clone();
+                next.language = language.unwrap_or(next.language);
                 next.theme = theme.unwrap_or(next.theme);
                 next.interface_scale = interface_scale.unwrap_or(next.interface_scale);
                 next.history = history.unwrap_or(next.history);

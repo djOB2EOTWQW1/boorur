@@ -39,6 +39,8 @@ pub enum PreferenceError {
 pub enum Language {
     #[serde(rename = "en")]
     English,
+    #[serde(rename = "ru")]
+    Russian,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

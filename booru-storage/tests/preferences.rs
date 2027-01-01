@@ -704,3 +704,27 @@ fn live_inventory_and_cache_limits() {
     assert!(booru_storage::inventory(&paths).is_ok());
     assert!(booru_storage::Maintenance::open(&defaults).is_err());
 }
+
+#[test]
+fn language_round_trips_in_existing_preferences_and_export() {
+    let (_root, paths) = sandbox();
+    fs::create_dir(paths.config_dir()).unwrap();
+    fs::write(
+        paths.gui_file(),
+        r#"{"version":1,"preferences":{"theme":"B1","welcome_completed":true}}"#,
+    )
+    .unwrap();
+
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let before = store.snapshot();
+    assert_eq!(before.preferences.language, Language::English);
+    let saved = store
+        .apply(before.revision, |prefs| prefs.language = Language::Russian)
+        .unwrap();
+    let reopened = PreferenceStore::open(&paths).unwrap().snapshot();
+    assert_eq!(reopened.preferences.language, Language::Russian);
+    assert_eq!(reopened.preferences.theme, Theme::B1);
+    assert!(reopened.preferences.welcome_completed);
+    let exported: serde_json::Value = serde_json::from_slice(&saved.export().unwrap()).unwrap();
+    assert_eq!(exported["language"], "ru");
+}
