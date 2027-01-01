@@ -2061,6 +2061,17 @@ async fn bookmark_art_uses_the_bookmark_site_and_checks_its_live_rating() {
         None,
     );
     store.save_bookmark(&post, &[], None).unwrap();
+    let sample_only = booru_core::Post::new(
+        booru_core::PostId {
+            site: booru_core::SiteId::new("gelbooru").unwrap(),
+            number: 43,
+        },
+        vec![],
+        booru_core::Rating::General,
+        None,
+        None,
+    );
+    store.save_bookmark(&sample_only, &[], None).unwrap();
     let page = c
         .call(json!({"op":"bookmark_list","view":"unsorted","query":"","recent":true,"offset":0}))
         .await
@@ -2089,8 +2100,37 @@ async fn bookmark_art_uses_the_bookmark_site_and_checks_its_live_rating() {
                 .unwrap();
             assert!(job["job_id"].is_string());
         }
+        assert_eq!(art["viewer"], true);
+        #[cfg(target_os = "linux")]
+        {
+            let token = focus["selection"].as_str().unwrap();
+            let lease = c
+                .bridge
+                .with_client(&c.scope(), |s| s.start_view(token))
+                .unwrap();
+            assert!(lease.valid());
+            c.call(json!({"op":"bookmark_inspect","revision":page["inspection"],"key":null}))
+                .await
+                .unwrap();
+            assert!(!lease.valid());
+            assert!(
+                c.bridge
+                    .with_client(&c.scope(), |s| s.start_view(token))
+                    .is_err()
+            );
+        }
         previous = Some(uri.to_owned());
     }
+    let sample = c
+        .call(json!({"op":"bookmark_inspect","revision":page["inspection"],"key":"gelbooru:43"}))
+        .await
+        .unwrap();
+    let art = c
+        .call(json!({"op":"bookmark_art","selection":sample["selection"]}))
+        .await
+        .unwrap();
+    assert_eq!(art["download"], false);
+    assert_eq!(art["viewer"], true);
     let focus = c
         .call(json!({"op":"bookmark_inspect","revision":page["inspection"],"key":"danbooru:1"}))
         .await

@@ -243,8 +243,13 @@ impl Session {
     }
 
     fn clear_bookmark_focus(&mut self) {
-        self.bookmark_inspection.focus = None;
-        self.previews.lock().unwrap().bookmark_focus(None);
+        let focus = self.bookmark_inspection.focus.take();
+        #[cfg(target_os = "linux")]
+        if let Some(focus) = &focus {
+            self.end_bookmark_view(&focus.token);
+        }
+        drop(focus);
+        self.previews.lock().unwrap().clear_bookmark_focus();
     }
 
     pub(super) fn inspected_bookmark(&self, permission: &str) -> Result<&Post> {
@@ -277,12 +282,29 @@ impl Session {
         Ok(post)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn bookmark_lifetime(&self, permission: &str) -> Result<watch::Receiver<()>> {
+        self.inspected_bookmark(permission)?;
+        Ok(self
+            .bookmark_inspection
+            .focus
+            .as_ref()
+            .ok_or(Error::Stale)?
+            .lifetime
+            .subscribe())
+    }
+
     pub(super) fn clear_bookmark_live(&mut self, site: &SiteId) {
         if let Some(focus) = &mut self.bookmark_inspection.focus
             && &focus.saved.id.site == site
         {
             focus.live = None;
             focus.lifetime.send_replace(());
+            #[cfg(target_os = "linux")]
+            {
+                let key = focus.token.clone();
+                self.end_bookmark_view(&key);
+            }
             self.previews.lock().unwrap().clear_bookmark_art();
         }
     }
@@ -385,13 +407,21 @@ impl Bridge {
                 if revoked.has_changed().unwrap_or(true) {
                     return Err(Error::Stale);
                 }
-                let download = post.download_url().is_ok() || post.sample_url().is_some();
+                let quality = s.preferences.snapshot().preferences.downloads.quality();
+                let download = post.download_url().is_ok()
+                    || (quality == booru_core::DownloadQuality::Sample
+                        && post.sample_url().is_some());
+                let viewer = post.download_url().is_ok()
+                    || post.sample_url().is_some()
+                    || post.preview_url().is_some();
                 s.bookmark_inspection
                     .focus
                     .as_mut()
                     .ok_or(Error::Stale)?
                     .live = Some(post);
-                Ok(Reply::Library(json!({"image":image,"download":download})))
+                Ok(Reply::Library(
+                    json!({"image":image,"download":download,"viewer":viewer}),
+                ))
             })
         };
         let mut cancellation = revoked.clone();
@@ -565,7 +595,11 @@ impl Bridge {
                     check(s)?;
                     s.bookmark_inspection.sequence += 1;
                     let permission = format!("bookmark:{}", s.bookmark_inspection.sequence);
-                    let image = s.previews.lock().unwrap().bookmark_focus(image);
+                    let image = s
+                        .previews
+                        .lock()
+                        .unwrap()
+                        .bookmark_focus(&post_key(&post.id), image);
                     let tags = post.tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>();
                     let reply = json!({
                         "selection": permission,

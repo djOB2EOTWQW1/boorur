@@ -153,7 +153,7 @@ impl Provider for GalleryProvider {
                         vec![Tag::new("sky").unwrap()],
                         rating,
                         Some("fixture://preview/bookmark".into()),
-                        Some("fixture://original/bookmark.png".into()),
+                        (number != 43).then(|| "fixture://original/bookmark.png".into()),
                     )
                     .with_sample(Some("fixture://large/2".into())),
                 );

@@ -22,9 +22,10 @@
 
   let panel = $state<HTMLElement>();
   let failed = $state.raw(new Set<string>());
-  let art = $state<{ image: string | null; download: boolean }>();
+  let art = $state<{ image: string | null; download: boolean; viewer: boolean }>();
   let loading = $state(false);
   let queued = $state(false);
+  let submitting = $state(false);
   const local = $derived(preview?.image ?? null);
   const displayedArt = $derived(art?.image && !failed.has(art.image) ? art.image : local);
 
@@ -49,10 +50,23 @@
   }
 
   async function download(selection: string) {
+    submitting = true;
     await act(async () => {
       await api.enqueue(selection);
       queued = true;
     });
+    submitting = false;
+  }
+
+  function viewer(selection: string) {
+    void act(() =>
+      api.viewer(
+        selection,
+        false,
+        [{ group: 0, parent: '', label: t('closePanel'), action: 'close', enabled: true }],
+        0,
+      ),
+    );
   }
 
   function revoke(image: HTMLImageElement) {
@@ -100,8 +114,11 @@
           {t(loading ? 'settings.loading' : 'bmLoadArt')}
         </button>
       {/if}
+      {#if art?.viewer && api.capabilities.viewer === 'available'}
+        <button onclick={() => viewer(preview!.selection)}>{t('openViewer')}</button>
+      {/if}
       {#if art?.download}
-        <button disabled={queued} onclick={() => download(preview!.selection)}>
+        <button disabled={submitting || queued} onclick={() => download(preview!.selection)}>
           {t(queued ? 'bmQueued' : 'downloads.download')}
         </button>
       {/if}

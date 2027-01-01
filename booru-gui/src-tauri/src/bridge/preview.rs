@@ -47,13 +47,25 @@ impl Registry {
         self.failures.remove(key);
         self.entries.remove(key);
     }
-    pub fn bookmark_focus(&mut self, data: Option<Vec<u8>>) -> Option<String> {
+    pub fn clear_bookmark_focus(&mut self) {
         self.entries.remove("bookmark-focus");
-        self.entries.remove("bookmark-art");
-        let bytes = data?;
-        self.register("bookmark-focus", &bytes.into())
-            .ok()
-            .map(|key| preview_uri(&key))
+        self.clear_bookmark_art();
+    }
+
+    pub fn bookmark_focus(&mut self, post: &str, data: Option<Vec<u8>>) -> Option<String> {
+        self.clear_bookmark_focus();
+        let data = data?;
+        let tile = self
+            .entries
+            .get(&format!("book:{post}"))
+            .filter(|entry| entry.source.as_ref() == data.as_slice())
+            .map(|entry| (entry.source.clone(), entry.bytes.clone(), entry.mime));
+        let key = if let Some((source, bytes, mime)) = tile {
+            self.register_entry("bookmark-focus", source, bytes, mime)
+        } else {
+            self.register("bookmark-focus", &data.into())
+        };
+        key.ok().map(|key| preview_uri(&key))
     }
     pub fn clear_bookmark_art(&mut self) {
         self.entries.remove("bookmark-art");
@@ -196,6 +208,20 @@ impl Registry {
             bytes
         };
         self.entries.remove(selection);
+        let mime = infer::get(bytes)
+            .map(|t| t.mime_type())
+            .filter(|m| matches!(*m, "image/jpeg" | "image/png" | "image/webp" | "image/gif"))
+            .ok_or(Error::UnsupportedImage)?;
+        self.register_entry(selection, source, bytes.clone(), mime)
+    }
+
+    fn register_entry(
+        &mut self,
+        selection: &str,
+        source: Arc<[u8]>,
+        bytes: Arc<[u8]>,
+        mime: &'static str,
+    ) -> Result<String> {
         let cost = |source: &Arc<[u8]>, bytes: &Arc<[u8]>| {
             bytes.len()
                 + if Arc::ptr_eq(source, bytes) {
@@ -204,18 +230,31 @@ impl Registry {
                     source.len()
                 }
         };
+        // A focused bookmark can share the tile's allocation, but has its own
+        // revocable URI. Charge the allocation to the focus once the tile leaves.
+        let shares_tile = |source: &Arc<[u8]>, bytes: &Arc<[u8]>| {
+            self.entries.iter().any(|(key, entry)| {
+                key.starts_with("book:")
+                    && Arc::ptr_eq(&entry.source, source)
+                    && Arc::ptr_eq(&entry.bytes, bytes)
+            })
+        };
         let used: usize = self
             .entries
-            .values()
-            .map(|e| cost(&e.source, &e.bytes))
+            .iter()
+            .filter(|(key, entry)| {
+                *key != "bookmark-focus" || !shares_tile(&entry.source, &entry.bytes)
+            })
+            .map(|(_, entry)| cost(&entry.source, &entry.bytes))
             .sum();
-        if self.entries.len() >= MAX_VISIBLE || cost(&source, bytes) > MAX_BYTES - used {
+        let added = if selection == "bookmark-focus" && shares_tile(&source, &bytes) {
+            0
+        } else {
+            cost(&source, &bytes)
+        };
+        if self.entries.len() >= MAX_VISIBLE || added > MAX_BYTES - used {
             return Err(Error::PreviewCapacity);
         }
-        let mime = infer::get(bytes)
-            .map(|t| t.mime_type())
-            .filter(|m| matches!(*m, "image/jpeg" | "image/png" | "image/webp" | "image/gif"))
-            .ok_or(Error::UnsupportedImage)?;
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(|_| Error::Unavailable)?;
         self.next_key += 1;
@@ -226,7 +265,7 @@ impl Registry {
                 key: key.clone(),
                 source,
                 mime,
-                bytes: bytes.clone(),
+                bytes,
             },
         );
         Ok(key)
@@ -324,6 +363,25 @@ impl Registry {
 mod tests {
     use super::*;
     const PNG: &[u8] = include_bytes!("../../icons/icon.png");
+
+    #[test]
+    fn focused_bookmark_keeps_its_own_uri_with_a_full_byte_budget() {
+        let mut registry = Registry::default();
+        let mut bytes = PNG.to_vec();
+        bytes.resize(MAX_BYTES / 2, 0);
+        let tiles = registry.library(vec![
+            ("danbooru:1".into(), Some(bytes.clone())),
+            ("danbooru:2".into(), Some(bytes.clone())),
+        ]);
+        assert!(tiles.iter().all(Option::is_some));
+        let focus = registry.bookmark_focus("danbooru:1", Some(bytes)).unwrap();
+        assert_ne!(Some(&focus), tiles[0].as_ref());
+        registry.library(Vec::new());
+        let request = Request::get(&focus).body(Vec::new()).unwrap();
+        assert_eq!(registry.response("main", &request).status(), 200);
+        registry.clear_bookmark_focus();
+        assert_eq!(registry.response("main", &request).status(), 404);
+    }
 
     #[test]
     fn restricts_requests_and_never_recycles_keys() {

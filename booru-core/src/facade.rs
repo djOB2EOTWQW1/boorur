@@ -840,18 +840,33 @@ impl AppFacade {
     > {
         let (_, post) = self.tab_selection(id, selection)?;
         let mut revoked = selection.revoked();
-        let source = self.original_source.clone();
+        let load = self.read_post_media(post.post(), step, read);
         Ok(async move {
-            let load = async {
-                let url = step.url(post.post()).ok_or(crate::ViewerError::Invalid)?;
-                read(source.open(url).await?.body).await
-            };
             tokio::select! {
                 biased;
                 _=revoked.changed()=>None,
                 result=load=>matches!(revoked.has_changed(),Ok(false)).then_some(result),
             }
         })
+    }
+
+    /// Build a media read for a post already authorized by the caller.
+    pub fn read_post_media<
+        T: Send,
+        F: Future<Output = Result<T, crate::ViewerError>> + Send,
+        Reader: FnOnce(Box<dyn crate::OriginalBody>) -> F + Send,
+    >(
+        &self,
+        post: &Post,
+        step: crate::ViewerStep,
+        read: Reader,
+    ) -> impl Future<Output = Result<T, crate::ViewerError>> + Send + use<T, F, Reader> {
+        let source = self.original_source.clone();
+        let url = step.url(post).map(str::to_owned);
+        async move {
+            let url = url.ok_or(crate::ViewerError::Invalid)?;
+            read(source.open(&url).await?.body).await
+        }
     }
 
     pub fn session_sample(

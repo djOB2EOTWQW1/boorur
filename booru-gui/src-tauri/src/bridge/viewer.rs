@@ -69,11 +69,25 @@ impl Session {
     pub(in crate::bridge) fn end_view(&mut self) {
         self.native = None
     }
+    pub(super) fn end_bookmark_view(&mut self, token: &str) {
+        if self
+            .native
+            .as_ref()
+            .is_some_and(|owner| owner.selection == token)
+        {
+            self.end_view();
+        }
+    }
+
     pub(in crate::bridge) fn start_view(&mut self, key: &str) -> Result<Lease> {
-        let selected = self.downloadable(key)?;
-        self.facade
-            .session_bookmark_post(self.id()?, selected)
-            .map_err(|_| Error::UnknownSelection)?;
+        if key.starts_with("bookmark:") {
+            self.live_bookmark(key)?;
+        } else {
+            let selected = self.downloadable(key)?;
+            self.facade
+                .session_bookmark_post(self.id()?, selected)
+                .map_err(|_| Error::UnknownSelection)?;
+        }
         let lease = Lease(
             Arc::new(AtomicBool::new(true)),
             self.native.as_ref().map(|old| Arc::downgrade(&old.lease.0)),
@@ -181,16 +195,34 @@ impl Session {
         step: ViewerStep,
     ) -> Result<impl Future<Output = Option<std::result::Result<Media, ViewerError>>> + Send + use<>>
     {
-        let selected = self.downloadable(key)?;
-        let request = self
-            .facade
-            .session_media(self.id()?, selected, step, move |body| async move {
-                if step != ViewerStep::Original {
-                    return step.read(body).await.map(Media::Image);
+        type Read = std::pin::Pin<
+            Box<dyn Future<Output = Option<std::result::Result<Media, ViewerError>>> + Send>,
+        >;
+        let read = move |body| async move {
+            if step != ViewerStep::Original {
+                return step.read(body).await.map(Media::Image);
+            }
+            booru_api::playback::read(body).await
+        };
+        let request: Read = if key.starts_with("bookmark:") {
+            let post = self.live_bookmark(key)?;
+            let mut revoked = self.bookmark_lifetime(key)?;
+            let future = self.facade.read_post_media(post, step, read);
+            Box::pin(async move {
+                tokio::select! {
+                    biased;
+                    _ = revoked.changed() => None,
+                    result = future => matches!(revoked.has_changed(), Ok(false)).then_some(result),
                 }
-                booru_api::playback::read(body).await
             })
-            .map_err(|_| Error::Stale)?;
+        } else {
+            let selected = self.downloadable(key)?;
+            Box::pin(
+                self.facade
+                    .session_media(self.id()?, selected, step, read)
+                    .map_err(|_| Error::Stale)?,
+            )
+        };
         let cached = if step == ViewerStep::Original {
             None
         } else {
@@ -278,7 +310,11 @@ pub(in crate::bridge) async fn open(
             {
                 return Err(Error::AccessDenied);
             }
-            let post = s.downloadable(&key)?.post();
+            let post = if key.starts_with("bookmark:") {
+                s.live_bookmark(&key)?
+            } else {
+                s.downloadable(&key)?.post()
+            };
             let kind = booru_api::playback::kind(post);
             let video_support = if playback.external {
                 caps.external_player
@@ -384,6 +420,19 @@ pub(in crate::bridge) async fn open(
                         Ok(())
                     });
                     continue;
+                }
+                if action == "close" && selection.starts_with("bookmark:") {
+                    let app = handle.clone();
+                    let client = caller.clone();
+                    let key = selection.clone();
+                    // End the owner outside its own event task.
+                    gtk::glib::idle_add_once(move || {
+                        let _ = app.state::<Bridge>().with_client(&client, |s| {
+                            s.end_bookmark_view(&key);
+                            Ok(())
+                        });
+                    });
+                    break;
                 }
                 if matches!(
                     action.as_str(),

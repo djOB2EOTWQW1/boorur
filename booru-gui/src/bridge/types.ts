@@ -392,7 +392,10 @@ type Operations = {
     { revision: string; view: string; query: string; keys: string[]; from_folder: boolean },
     null,
   ];
-  bookmark_art: [{ selection: string }, { image: string | null; download: boolean }];
+  bookmark_art: [
+    { selection: string },
+    { image: string | null; download: boolean; viewer: boolean },
+  ];
   bookmark_inspect: [{ revision: string; key: string | null }, BookmarkPreview | null];
   bookmark_visible: [{ revision: string; keys: string[] }, { images: (string | null)[] }];
   bookmark_release: [{}, null];

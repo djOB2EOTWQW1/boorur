@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import type { Client } from '../bridge/client';
   import type {
     LibraryPage,
@@ -96,10 +96,7 @@
       selectionScope = scope;
       selected = new Set();
     }
-    focus.clear();
-    inspected = '';
-    preview = undefined;
-    previewError = '';
+    untrack(() => closePreview(false));
     const id = ++request;
     const params = { view, query, recent };
     const previous = restore?.view === view ? restore : undefined;
@@ -286,7 +283,7 @@
     (card ?? selectionButton)?.focus({ preventScroll: true });
   }
   function inspect(key: string) {
-    if (!page) return;
+    if (!page || (inspected === key && !previewError)) return;
     const revision = page.inspection;
     inspected = key;
     preview = undefined;
