@@ -21,25 +21,6 @@
 - One download queue across tabs, with retries for failed downloads
 - Themes and adjustable interface scale
 
-## Platform support
-
-Linux and Windows support search, thumbnails, the post preview panel, bookmarks, and downloads.
-
-| Feature | Linux | Windows x64 |
-|---|---|---|
-| Full image viewer in the main window or a separate window | Available | Unavailable |
-| Native animation and video playback in the feed, preview panel, and viewer | Available. Built-in video requires `libmpv.so.2` | Unavailable |
-| External video player | `/usr/bin/mpv`, launched explicitly in regular tabs | Unavailable |
-| Open a saved file from a completed download | Available through `gio` | Available through the system file association for verified local files |
-| Open application folders and links from Boorur | Available through `gio` | Available through File Explorer and the default browser |
-| Copy post fields from the image menu | Available | Available |
-| Unload idle tabs | Available | Available |
-| Unload tabs using a memory limit | Uses PSS | Uses the private working set of Boorur and its WebView2 process group |
-
-Boorur uses WebKitGTK on Linux and WebView2 on Windows. The installer can install WebView2. The standalone EXE requires it to be installed already. Restart Boorur after installing a Linux player or library to refresh playback availability.
-
-On Windows, the memory limit requires the private working set counter and WebView2 process enumeration. Settings explains when these measurements are unavailable. Idle tab unloading works independently of either measurement.
-
 ## Install
 
 [Download Boorur](https://github.com/djOB2EOTWQW1/boorur/releases)
