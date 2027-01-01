@@ -377,7 +377,10 @@ mod tests {
         let focus = registry.bookmark_focus("danbooru:1", Some(bytes)).unwrap();
         assert_ne!(Some(&focus), tiles[0].as_ref());
         registry.library(Vec::new());
-        let request = Request::get(&focus).body(Vec::new()).unwrap();
+        let key = focus.rsplit_once('/').unwrap().1;
+        let request = Request::get(format!("booru-preview://localhost/{key}"))
+            .body(Vec::new())
+            .unwrap();
         assert_eq!(registry.response("main", &request).status(), 200);
         registry.clear_bookmark_focus();
         assert_eq!(registry.response("main", &request).status(), 404);
