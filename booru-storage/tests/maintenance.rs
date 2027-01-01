@@ -503,3 +503,51 @@ fn explicit_cache_compaction_recovers_space_without_removing_named_entries() {
     assert!(fs::metadata(paths.cache_file()).unwrap().len() < before);
     assert_eq!(cache.get(named).unwrap().unwrap(), b"keep");
 }
+
+#[test]
+#[cfg(any(target_os = "linux", windows))]
+fn portable_local_media_accepts_only_verified_files_inside_downloads() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = profile(root.path());
+    let post = post();
+    let downloads = booru_storage::FileStore::new(&paths);
+    let internal = downloads
+        .save(&post.id, Some("png"), b"good".as_slice())
+        .unwrap();
+    let replaced = downloads
+        .save(&post.id, Some("png"), b"old!".as_slice())
+        .unwrap();
+    let external = booru_storage::FileStore::in_directory(root.path().join("external-sentinel"))
+        .save(&post.id, Some("png"), b"outside".as_slice())
+        .unwrap();
+    let mut db = MetadataStore::open(&paths).unwrap();
+    for file in [&internal, &replaced, &external] {
+        db.record_local_media(&post, file).unwrap();
+    }
+    drop(db);
+    fs::remove_file(&replaced.path).unwrap();
+    fs::write(&replaced.path, b"new!").unwrap();
+
+    let backup = root.path().join("backup");
+    Maintenance::open(&paths).unwrap().backup(&backup).unwrap();
+    let backup_db = fs::read(backup.join("data/metadata.sqlite3")).unwrap();
+    assert!(
+        !backup_db
+            .windows(b"external-sentinel".len())
+            .any(|bytes| bytes == b"external-sentinel")
+    );
+
+    let restored = restore_profile(&backup, &root.path().join("restored")).unwrap();
+    let rows = MetadataStore::open(&restored)
+        .unwrap()
+        .local_media_page("", None, 10, |_| RatingSelection::Default)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].file.path,
+        restored
+            .downloads_dir()
+            .join(internal.path.file_name().unwrap())
+    );
+    assert!(rows[0].file.open_matching().is_ok());
+}

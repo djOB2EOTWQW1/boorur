@@ -20,7 +20,7 @@ pub struct LocalMediaEntry {
 pub struct LocalMediaFile {
     pub path: PathBuf,
     pub size: u64,
-    identity: Vec<u8>,
+    pub(crate) identity: Vec<u8>,
 }
 
 impl LocalMediaFile {
