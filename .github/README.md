@@ -21,18 +21,6 @@
 - One download queue across tabs, with retries for failed downloads
 - Themes and adjustable interface scale
 
-## Install
-
-[Download Boorur](https://github.com/djOB2EOTWQW1/boorur/releases)
-
-- **Windows x64** — run `boorur_0.1.9_x64-setup.exe`.
-- **Ubuntu 24.04 / Debian 13** — `sudo apt install ./boorur_0.1.9_amd64.deb`
-- **CachyOS** — `sudo pacman -U ./boorur-0.1.9-1-x86_64.pkg.tar.zst`
-- **AppImage** — `chmod +x boorur_0.1.9_amd64.AppImage`, then `./boorur_0.1.9_amd64.AppImage`.
-- **Linux `.tar.gz`** — extract the archive and run `./boorur`. See the README inside for dependencies.
-
-Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your Boorur version, OS, and what you did.
-
 ## Build from source
 
 On Linux, install Rust with Cargo, Node.js with npm, and the [Tauri 2 prerequisites for Linux](https://v2.tauri.app/start/prerequisites/#linux), including WebKitGTK 4.1.
@@ -87,6 +75,8 @@ npm test
 ```
 
 To test all Rust packages, including the GUI, run `cargo test --workspace --locked` from the repository root. On Linux, this requires the Tauri dependencies.
+
+Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your Boorur version, OS, and what you did.
 
 ## License
 
