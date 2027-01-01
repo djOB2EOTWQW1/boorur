@@ -37,7 +37,16 @@ impl Video {
 
     pub async fn receive(
         self,
+        push: impl FnMut(&[u8]) -> Result<(), ViewerError>,
+    ) -> Result<(), ViewerError> {
+        self.receive_paced(push, |_| std::future::ready(())).await
+    }
+
+    /// Allow a decoder to limit read-ahead without imposing a maximum file size.
+    pub async fn receive_paced<F: Future<Output = ()>>(
+        self,
         mut push: impl FnMut(&[u8]) -> Result<(), ViewerError>,
+        mut wait: impl FnMut(usize) -> F,
     ) -> Result<(), ViewerError> {
         let Self {
             bytes,
@@ -46,7 +55,13 @@ impl Video {
         } = self;
         let mut total = bytes.len();
         push(&bytes)?;
-        while let Some(part) = body.next_chunk().await? {
+        loop {
+            if expected != Some(total as u64) {
+                wait(total).await;
+            }
+            let Some(part) = body.next_chunk().await? else {
+                break;
+            };
             total = checked_len(total, part.len(), MAX_OFFSET, expected)?;
             push(&part)?;
         }

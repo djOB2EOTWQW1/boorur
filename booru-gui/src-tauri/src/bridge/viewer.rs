@@ -601,15 +601,9 @@ pub(in crate::bridge) async fn open(
                         Err("missing_libmpv".into())
                     }
                     Ok(Media::Video(video)) if !playback.external => {
-                        let buffer = if private {
-                            playback::memory()
-                        } else {
-                            tempfile::tempfile()
-                        };
-                        match buffer {
+                        match playback::Stream::new(video, private) {
                             Err(_) => Err("stream_storage".into()),
-                            Ok(file) => {
-                                let stream = playback::Stream::new(video, file);
+                            Ok(stream) => {
                                 let current = active.clone();
                                 gtk::glib::idle_add_once(move || {
                                     surface::play(
@@ -805,5 +799,61 @@ fn retry_step(name: &str, failed: Option<ViewerStep>) -> Option<ViewerStep> {
         "retry_sample" => Some(ViewerStep::Sample),
         "retry_original" => Some(ViewerStep::Original),
         _ => failed,
+    }
+}
+
+#[test]
+#[ignore = "requires a synthetic fast-start 45s MP4 over 64 MiB"]
+fn playback_large_local_seek_and_resume() {
+    use crate::playback::{Stream, Transport, Update};
+    use std::time::{Duration, Instant};
+    let path = std::path::PathBuf::from(std::env::var("BOORU_TEST_CLIP").unwrap());
+    let file = std::fs::File::open(&path).unwrap();
+    let media = booru_storage::LocalMediaFile::capture(path, &file).unwrap();
+    assert!(media.size > 64 << 20);
+    let stream = Stream::local(media).unwrap();
+    let owner = Lease(
+        Arc::new(AtomicBool::new(true)),
+        None,
+        Arc::new(AtomicBool::new(true)),
+    );
+    let mut t = Transport::start(Input::Movie(stream), owner, Default::default(), false, true);
+    t.controls.width = 1280;
+    t.controls.height = 720;
+    t.controls.mute = true;
+    t.flush();
+    let start = Instant::now();
+    let mut seek = false;
+    let mut playing = false;
+    let mut frames = 0;
+    let mut last = None;
+    let mut max_gap = Duration::ZERO;
+    loop {
+        assert!(start.elapsed().as_secs() < 15);
+        match t.updates.recv_timeout(Duration::from_secs(4)).unwrap() {
+            Update::Error(e) => panic!("{e}"),
+            Update::MovieFrame { .. } if playing => {
+                frames += 1;
+                if let Some(previous) = last.replace(Instant::now()) {
+                    max_gap = max_gap.max(previous.elapsed());
+                }
+            }
+            Update::Time(pos, len) if len > 44. => {
+                if !seek {
+                    seek = true;
+                    t.controls.seek = Some(38.);
+                    t.flush();
+                } else if !playing && (pos - 38.).abs() < 0.2 {
+                    playing = true;
+                    t.controls.toggle();
+                    t.flush();
+                } else if playing && pos >= 42. {
+                    eprintln!("1280x720 frames={frames} max_gap={max_gap:?} position={pos}");
+                    assert!(frames > 0);
+                    break;
+                }
+            }
+            _ => (),
+        }
     }
 }

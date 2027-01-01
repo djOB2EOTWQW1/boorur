@@ -9,8 +9,11 @@ fn playback_uses_anonymous_file_and_software_renderer() {
     }
 }
 mod mpv;
+mod spool;
+#[cfg(test)]
 use std::{fs::File, os::fd::FromRawFd};
-pub fn memory() -> std::io::Result<File> {
+#[cfg(test)]
+fn memory() -> std::io::Result<File> {
     // SAFETY: fresh descriptor transferred to File exactly once, never inherited by default.
     let fd = unsafe { libc::memfd_create(c"boorur".as_ptr(), libc::MFD_CLOEXEC) };
     if fd < 0 {
@@ -122,7 +125,7 @@ async fn playback_stream_starts_before_eof() {
     else {
         panic!("expected a video");
     };
-    let stream = Stream::new(video, tempfile::tempfile().unwrap());
+    let stream = Stream::new(video, true).unwrap();
     tokio::task::spawn_blocking(move || {
         let mut player = mpv::Player::new(Default::default()).unwrap();
         player.init_render().unwrap();
