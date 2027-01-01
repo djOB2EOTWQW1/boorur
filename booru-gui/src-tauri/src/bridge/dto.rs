@@ -56,10 +56,16 @@ pub enum Command {
         query: String,
         before: Option<String>,
     },
+    LocalMediaView {
+        id: Option<String>,
+    },
     LocalMediaOpen {
         id: String,
     },
     LocalMediaScan,
+    LocalMediaDiscard {
+        key: String,
+    },
     LocalMediaImport {
         keys: Vec<String>,
     },

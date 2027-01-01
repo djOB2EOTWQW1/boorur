@@ -148,7 +148,7 @@ pub(super) fn saved_file(saved: &SavedFile) -> Result<Reply> {
     #[cfg(target_os = "linux")]
     {
         let _file = verified(saved)?;
-        return gio_open(saved.path.as_os_str());
+        gio_open(saved.path.as_os_str())
     }
     #[cfg(windows)]
     return windows::open_saved(saved);

@@ -548,6 +548,7 @@ impl Session {
         }
     }
     fn retire(&mut self) {
+        self.previews.lock().unwrap().clear_local();
         if let Ok(site) = self.site() {
             site.cancel_page();
         }
@@ -1159,7 +1160,9 @@ impl Session {
                 self.end_view();
                 Ok(Reply::Done)
             }
-            Command::LocalMediaList { .. }
+            Command::LocalMediaDiscard { key } => self.discard_media(&key),
+            Command::LocalMediaView { .. }
+            | Command::LocalMediaList { .. }
             | Command::LocalMediaOpen { .. }
             | Command::LocalMediaScan
             | Command::LocalMediaImport { .. }

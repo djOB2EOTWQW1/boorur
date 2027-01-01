@@ -144,6 +144,8 @@
 
   import { labels as dl } from '../text/downloads';
 
+  import MediaLibrary from '../local-media/Library.svelte';
+  let mediaOpen = $state(false);
   import Downloads from '../downloads/Downloads.svelte';
   import PostPanel from '../post/PostPanel.svelte';
 
@@ -409,6 +411,7 @@
     menu = false;
     popup = undefined;
     if (id === 'shortcuts') help?.showModal();
+    if (id === 'media') mediaOpen = true;
     if (id === 'library') toggleLibrary();
     if (id === 'selectAll') {
       const q = document.getElementById('query') as HTMLInputElement | null;
@@ -541,8 +544,11 @@
     if (!event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey)
       void chain.then(() => navigation.end());
     if (
-      alt.keyup(event, isEditing(event.target), library || !!adding || downloads || quit?.open) !==
-      'menu.toggle'
+      alt.keyup(
+        event,
+        isEditing(event.target),
+        library || !!adding || downloads || mediaOpen || quit?.open,
+      ) !== 'menu.toggle'
     )
       return;
     event.preventDefault();
@@ -1110,11 +1116,23 @@
     initial={adding.draft}
     close={dismissAdd}
   />{/if}
+{#if mediaOpen && api}
+  {#key preferences?.revision}
+    <MediaLibrary
+      {api}
+      close={() => {
+        mediaOpen = false;
+        if (!downloads) nav.focus();
+      }}
+    />
+  {/key}
+{/if}
 {#if downloads && api}
   <Downloads
     {api}
     {jobs}
     downloadFolder={preferences?.download_folder}
+    showMedia={() => (mediaOpen = true)}
     back={() => showQueue(false)}
   />
 {/if}

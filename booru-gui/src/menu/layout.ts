@@ -11,7 +11,7 @@ export const defaults: Record<string, string[]> = {
   submit: ['search'],
   tabs: ['new', 'private', 'ordinary', 'duplicate', 'close', 'reopen', 'unload', 'others', 'sites'],
   bookmarks: ['library'],
-  tools: ['downloads', 'settings'],
+  tools: ['media', 'downloads', 'settings'],
   help: ['shortcuts'],
 };
 export const commands = [...new Set(defaults.sections!.flatMap((k) => defaults[k]!))];
@@ -37,6 +37,7 @@ export function label(id: string) {
     library: t('settings.startup.bookmarks'),
     hidden: t('blacklist'),
     settings: t('settings.title'),
+    media: t('media.title'),
     downloads: t('downloads.downloads'),
     fullscreen: t('toggleFullscreen'),
     search: t('focusSearch'),

@@ -138,6 +138,14 @@ fn describe(entry: LocalMediaEntry) -> Value {
 }
 
 impl Session {
+    pub(super) fn discard_media(&mut self, key: &str) -> Result<Reply> {
+        let (generation, _) = key.split_once('/').ok_or(Error::Stale)?;
+        if generation == self.media_choices.generation.to_string() {
+            self.media_choices.pending = None;
+        }
+        Ok(Reply::Done)
+    }
+
     fn check_media(&self, revision: u64) -> Result<()> {
         if self.quitting || self.preferences.snapshot().revision != revision {
             return Err(Error::Stale);
@@ -191,6 +199,15 @@ impl Bridge {
         choice: Option<((u64, u64), PathBuf)>,
     ) -> Result<Reply> {
         let _guard = self.library.lock().await;
+        if matches!(cmd, Command::LocalMediaView { .. }) {
+            self.with_client(client, |s| {
+                s.previews.lock().unwrap().clear_local();
+                Ok(())
+            })?;
+            if matches!(cmd, Command::LocalMediaView { id: None }) {
+                return Ok(Reply::Done);
+            }
+        }
         let (paths, prefs, writer) = self.with_client(client, |s| {
             Ok((
                 s.paths.clone(),
@@ -212,6 +229,22 @@ impl Bridge {
                     entries.truncate(PAGE_SIZE);
                     Ok(Reply::Library(json!({"entries": entries.into_iter().map(describe).collect::<Vec<_>>(), "more":more})))
                 }).await?
+            }
+            Command::LocalMediaView { id: Some(key) } => {
+                let file = worker(move || {
+                    let entry = db
+                        .local_media_entry(id(&key)?, |site| ratings(&prefs, site))
+                        .map_err(|_| Error::FileFailed)?
+                        .ok_or(Error::AccessDenied)?;
+                    open::local_file(&entry.file, false)?;
+                    Ok(entry.file)
+                })
+                .await?;
+                self.with_client(client, |s| {
+                    s.check_media(revision)?;
+                    let (uri, video) = s.previews.lock().unwrap().local_view(file)?;
+                    Ok(Reply::Library(json!({"uri":uri,"video":video})))
+                })?
             }
             Command::LocalMediaOpen { id: key } => {
                 let file = worker(move || {

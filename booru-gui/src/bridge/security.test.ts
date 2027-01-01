@@ -97,12 +97,13 @@ function expectLocalPolicy(policy: string, preview: string, dev: boolean) {
   expect(rules.filter((rule) => rule.startsWith('img-src '))).toEqual([
     `img-src 'self' ${preview}`,
   ]);
+  expect(rules.filter((rule) => rule.startsWith('media-src '))).toEqual([`media-src ${preview}`]);
   for (const rule of rules) {
     const [kind, ...values] = rule.split(/\s+/);
     for (const value of values) {
       if (dev && kind === 'style-src' && value === "'unsafe-inline'") continue;
       if (dev && kind === 'connect-src' && value === 'ws://127.0.0.1:1420') continue;
-      if (kind === 'img-src' && value === preview) continue;
+      if ((kind === 'img-src' || kind === 'media-src') && value === preview) continue;
       expect(sources.has(value), rule).toBe(true);
     }
   }

@@ -220,7 +220,7 @@ impl Personalization {
                 "sections" => "file edit view submit tabs bookmarks tools help",
                 "file" | "edit" | "view" | "submit" | "tabs" | "bookmarks" | "tools" | "help" => {
                     concat!("new private ordinary duplicate close reopen unload others sites ",
-                            "masonry cells rows fullscreen search downloads settings library shortcuts selectAll")
+                            "masonry cells rows fullscreen search media downloads settings library shortcuts selectAll")
                 }
                 _ => return false,
             };

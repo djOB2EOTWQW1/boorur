@@ -2,6 +2,7 @@ mod capabilities;
 mod clipboard;
 mod diagnostics;
 mod dto;
+mod local_stream;
 pub(crate) mod media;
 #[cfg(any(test, feature = "bridge-offline"))]
 mod offline;
@@ -160,6 +161,7 @@ impl Bridge {
             }
         }
         let mut registry = self.previews.lock().unwrap();
+        registry.clear_local();
         registry.clear_library();
         registry.replace(std::iter::empty());
     }
@@ -244,7 +246,8 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
-            cmd @ (Command::LocalMediaList { .. }
+            cmd @ (Command::LocalMediaView { .. }
+            | Command::LocalMediaList { .. }
             | Command::LocalMediaOpen { .. }
             | Command::LocalMediaImport { .. }
             | Command::LocalMediaRelink { key: Some(_), .. }
@@ -721,13 +724,19 @@ pub fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry
                 _ => {}
             }
         })
-        .register_uri_scheme_protocol("booru-preview", |ctx, request| {
+        .register_asynchronous_uri_scheme_protocol("booru-preview", |ctx, request, responder| {
             let bridge = ctx.app_handle().state::<Bridge>();
-            bridge
-                .previews
-                .lock()
-                .unwrap()
-                .response(ctx.webview_label(), &request)
+            let registry = bridge.previews.clone();
+            let label = ctx.webview_label();
+            if request.uri().path().starts_with("/media/") {
+                let grant = registry.lock().unwrap().local_grant(label, &request);
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(local_stream::respond(grant, &request));
+                });
+            } else {
+                let response = registry.lock().unwrap().response(label, &request);
+                responder.respond(response);
+            }
         })
         .invoke_handler(tauri::generate_handler![bridge_connect, bridge_call])
 }

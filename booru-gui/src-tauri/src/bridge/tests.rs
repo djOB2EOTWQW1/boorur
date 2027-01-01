@@ -2751,6 +2751,13 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
         assert_eq!(result["entries"][0]["post"]["site"], site);
         assert!(result["entries"][0]["post"]["number"].is_string());
         let row = &result["entries"][0];
+        let show = json!({"op":"local_media_view","id":row["id"]});
+        let image = c.call(show.clone()).await.unwrap();
+        let uri = image["uri"].as_str().unwrap();
+        assert_eq!(image["video"], false);
+        assert!(!uri.contains(".png"));
+        let next = c.call(show).await.unwrap();
+        assert_ne!(next["uri"], uri);
         assert_eq!(row["status"], "ready");
         for query in [&row["name"], &row["tags"][0]] {
             let found = c
@@ -2772,6 +2779,11 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
         };
         let rev = policy(json!({"op":"policy","site":site})).unwrap()["revision"].clone();
         policy(json!({"op":"change_policy","site":site,"revision":rev,"ratings":[]})).unwrap();
+        assert!(matches!(
+            c.call(json!({"op":"local_media_view","id":row["id"]}))
+                .await,
+            Err(Error::AccessDenied)
+        ));
         assert!(matches!(
             c.call(json!({"op":"local_media_open","id":row["id"]}))
                 .await,
@@ -2856,6 +2868,16 @@ async fn local_media_scan_confirmation_rejects_stale_choices_and_relink_preserve
             serde_json::to_value(r).unwrap()
         }
     };
+    let cancelled = scan().await;
+    let key = &cancelled["candidates"][0]["key"];
+    c.call(json!({"op":"local_media_discard","key":key}))
+        .await
+        .unwrap();
+    assert!(matches!(
+        c.call(json!({"op":"local_media_import","keys":[key]}))
+            .await,
+        Err(Error::Stale)
+    ));
     let first = scan().await;
     let second = scan().await;
     assert_eq!(second["candidates"].as_array().unwrap().len(), 1);

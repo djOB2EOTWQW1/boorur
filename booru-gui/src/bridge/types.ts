@@ -135,6 +135,7 @@ export type Job = {
   bytes_written: string;
   total_bytes: string | null;
   saved_file: SavedFile | null;
+  can_add_to_library?: boolean;
   state:
     | { status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'succeeded' }
     | (Failed & {
@@ -374,7 +375,29 @@ export type BookmarkEdit =
   | { kind: 'delete'; key: string }
   | { kind: 'move'; key: string; from: string; to: string | null }
   | { kind: 'order'; key: string; view: string; target: string };
+export type LocalMediaEntry = {
+  id: string;
+  post: PostId;
+  name: string;
+  path: string;
+  bytes: string;
+  rating: Rating;
+  tags: string[];
+  status: 'ready' | 'missing' | 'changed' | 'unavailable' | 'unsupported';
+};
+export type MediaPage = { entries: LocalMediaEntry[]; more: boolean };
+export type MediaChoice = { key: string; post: PostId; path: string };
+type Choices = { candidates: MediaChoice[] } | null;
+
 type Operations = {
+  local_media_list: [{ query: string; before?: string }, MediaPage];
+  local_media_view: [{ id: string | null }, { uri: string; video: boolean } | null];
+  local_media_open: [{ id: string }, null];
+  local_media_discard: [{ key: string }, null];
+  local_media_scan: [{}, Choices];
+  local_media_import: [{ keys: string[] }, null];
+  local_media_relink: [{ id: string; key?: string }, Choices];
+  local_media_add_download: [{ job_id: string }, null];
   panel_preview_decoded: [{ uri: string; success: boolean }, null];
   retry_thumbnail: [{ selection: string }, null];
   service: [
