@@ -19,11 +19,11 @@ use std::{
 use tokio::sync::{Semaphore, watch};
 
 use crate::{
-    AutocompleteSession, AutocompleteState, CancelResult, DownloadClock, DownloadDate,
-    DownloadError, DownloadJob, DownloadOptions, DownloadPlanError, DownloadPreview, DownloadQueue,
-    DownloadedPost, JobId, OriginalSource, PageRequest, Post, Provider, ProviderError,
-    QueueDownloadStore, RetryError, SearchQuery, SkippedPost, ThumbnailCache, ThumbnailCard,
-    ThumbnailSession, ThumbnailSource, download_post, search_posts,
+    AutocompleteSession, AutocompleteState, BatchEnqueue, CancelResult, DownloadClock,
+    DownloadDate, DownloadError, DownloadJob, DownloadOptions, DownloadPlanError, DownloadPreview,
+    DownloadQueue, DownloadedPost, JobId, OriginalSource, PageRequest, Post, Provider,
+    ProviderError, QueueDownloadStore, RetryError, SearchQuery, SkippedPost, ThumbnailCache,
+    ThumbnailCard, ThumbnailSession, ThumbnailSource, download_post, search_posts,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -773,6 +773,31 @@ impl AppFacade {
     ) -> Result<DownloadPreview, SessionDownloadError> {
         let (_, post) = self.tab_selection(id, selection)?;
         Ok(options.preview(post.post(), self.download_query(id).as_deref(), date)?)
+    }
+
+    pub fn session_enqueue_batch<'a>(
+        &self,
+        id: SessionId,
+        selections: impl IntoIterator<Item = Option<&'a VisiblePost>>,
+        options: DownloadOptions,
+        clock: DownloadClock,
+    ) -> Vec<BatchEnqueue> {
+        let feed = self
+            .tabs
+            .get(&id)
+            .and_then(|tab| tab.session.as_ref())
+            .map(TabSession::feed);
+        let posts: Vec<_> = selections
+            .into_iter()
+            .map(|selection| feed?.resolve(selection?).cloned())
+            .collect();
+        self.queue.enqueue_batch(
+            posts,
+            options,
+            self.download_query(id),
+            clock,
+            self.store.clone(),
+        )
     }
 
     pub fn session_download(

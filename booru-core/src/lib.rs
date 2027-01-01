@@ -53,7 +53,7 @@ pub use thumbnails::{
 
 mod download_queue;
 pub use download_queue::{
-    CancelResult, DownloadJob, DownloadQueue, DownloadState, JobId, RetryError,
+    BatchEnqueue, CancelResult, DownloadJob, DownloadQueue, DownloadState, JobId, RetryError,
 };
 
 mod tab_state;

@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     num::NonZeroUsize,
     sync::{Arc, Mutex},
     time::Duration,
@@ -16,6 +16,13 @@ use crate::{
 /// Stable within the queue that issued it.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct JobId(usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchEnqueue {
+    Added,
+    Active,
+    Unavailable,
+}
 
 #[derive(Debug, Clone)]
 pub enum DownloadState {
@@ -103,6 +110,41 @@ impl Jobs {
             .map(|e| &e.job)
             .find(|j| j.post == *post && j.state.active())
             .map(|j| j.id)
+    }
+
+    fn push(
+        &mut self,
+        post: Post,
+        store: Arc<dyn QueueDownloadStore>,
+        pending_plan: Option<PendingPlan>,
+    ) -> Result<JobId, DownloadPlanError> {
+        let quality = match &pending_plan {
+            Some(plan) => plan.options.rendition(&post)?.0,
+            None => DownloadQuality::Original,
+        };
+        let id = JobId(self.entries.len());
+        self.entries.push(Entry {
+            store,
+            job: DownloadJob {
+                id,
+                post: post.id.clone(),
+                state: DownloadState::Queued,
+                failed_at: None,
+                attempt: 0,
+                bytes_written: 0,
+                total_bytes: None,
+                quality,
+                destination: None,
+                saved_file: None,
+            },
+            post: Arc::new(post),
+            control: None,
+            timer: None,
+            pending_plan,
+            prepared_store: None,
+        });
+        self.ready.push_back(id);
+        Ok(id)
     }
 
     fn cancel(&mut self, id: JobId) -> CancelResult {
@@ -223,36 +265,58 @@ impl DownloadQueue {
         if let Some(id) = jobs.active_job(&post.id) {
             return Ok(id);
         }
-        let quality = match &pending_plan {
-            Some(plan) => plan.options.rendition(&post)?.0,
-            None => DownloadQuality::Original,
-        };
-        let id = JobId(jobs.entries.len());
-        let job = DownloadJob {
-            id,
-            post: post.id.clone(),
-            state: DownloadState::Queued,
-            failed_at: None,
-            attempt: 0,
-            bytes_written: 0,
-            total_bytes: None,
-            quality,
-            destination: None,
-            saved_file: None,
-        };
-        jobs.view.send_modify(|view| view.push(job.clone()));
-        jobs.entries.push(Entry {
-            store,
-            post: Arc::new(post),
-            job,
-            control: None,
-            timer: None,
-            pending_plan,
-            prepared_store: None,
-        });
-        jobs.ready.push_back(id);
+        let id = jobs.push(post, store, pending_plan)?;
+        jobs.view
+            .send_modify(|view| view.push(jobs.entries[id.0].job.clone()));
         self.inner.start_ready(&mut jobs);
         Ok(id)
+    }
+
+    pub(crate) fn enqueue_batch(
+        &self,
+        posts: impl IntoIterator<Item = Option<Post>>,
+        options: DownloadOptions,
+        query: Option<Vec<Tag>>,
+        clock: DownloadClock,
+        store: Arc<dyn QueueDownloadStore>,
+    ) -> Vec<BatchEnqueue> {
+        let mut jobs = self.inner.jobs.lock().unwrap();
+        let start = jobs.entries.len();
+        let mut active: HashSet<_> = jobs
+            .entries
+            .iter()
+            .filter(|entry| entry.job.state.active())
+            .map(|entry| entry.job.post.clone())
+            .collect();
+        let results = posts
+            .into_iter()
+            .map(|post| {
+                let Some(post) = post else {
+                    return BatchEnqueue::Unavailable;
+                };
+                let id = post.id.clone();
+                if active.contains(&id) {
+                    return BatchEnqueue::Active;
+                }
+                let plan = PendingPlan {
+                    options: options.clone(),
+                    query: query.clone(),
+                    clock: clock.clone(),
+                };
+                if jobs.push(post, store.clone(), Some(plan)).is_err() {
+                    return BatchEnqueue::Unavailable;
+                }
+                active.insert(id);
+                BatchEnqueue::Added
+            })
+            .collect();
+        if jobs.entries.len() > start {
+            jobs.view.send_modify(|view| {
+                view.extend(jobs.entries[start..].iter().map(|entry| entry.job.clone()));
+            });
+            self.inner.start_ready(&mut jobs);
+        }
+        results
     }
 
     /// Requested cancellation becomes terminal only after any outstanding disk work drains.
