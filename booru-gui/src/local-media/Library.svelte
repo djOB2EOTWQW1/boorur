@@ -23,6 +23,16 @@
   let choices = $state<MediaChoice[]>();
   let checked = $state<string[]>([]);
   let relinking = $state<string>();
+  let viewer = $state<ReturnType<typeof Viewer>>();
+  export function native(selection: string, action: string) {
+    if (!viewer?.matches(selection)) return;
+    if (action === 'close') {
+      if (expanded) expanded = false;
+      else dialog.close();
+    } else if (action === 'viewer') expanded = !expanded;
+    else if (action === 'fullscreen') void viewer.fullscreen();
+    else if (action === 'previous' || action === 'next') void move(action === 'next' ? 1 : -1);
+  }
   let expanded = $state(false);
   let index = $derived(page.entries.findIndex((row) => row.id === selected));
 
@@ -264,6 +274,7 @@
         {@const file = current}
         <aside>
           <Viewer
+            bind:this={viewer}
             {api}
             {file}
             {index}

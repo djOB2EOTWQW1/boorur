@@ -207,6 +207,7 @@ impl Run {
         let mut tick = Instant::now();
         let start = tick;
         let mut ended = false;
+        let mut pending = None;
         loop {
             let c = self.controls(last)?;
             let resize = last.is_none_or(|v| (v.width, v.height) != (c.width, c.height));
@@ -235,6 +236,11 @@ impl Run {
             p.poll(&mut clocks).map_err(|_| "mpv_decode")?;
             if !ready && clocks.position.is_some() {
                 ready = true;
+                #[cfg(feature = "bridge-offline")]
+                eprintln!(
+                    "BRIDGE_TEST ready duration={:?} paused={}",
+                    clocks.duration, c.paused
+                );
                 crate::diagnostics::event("INFO", "video", "playback", "ready");
             }
             if clocks.ended && !ended && !c.repeat {
@@ -251,15 +257,19 @@ impl Run {
                     .map_err(|_| "mpv_draw")?;
                 // libmpv already renders native-endian Cairo RGB24. Avoid
                 // swizzling and copying every pixel through a GdkPixbuf.
-                if let Err(mpsc::TrySendError::Disconnected(_)) =
-                    self.send.try_send(Update::MovieFrame {
-                        pixels,
-                        width: c.width,
-                        height: c.height,
-                        stride,
-                    })
-                {
-                    return Err("closed");
+                pending = Some(Update::MovieFrame {
+                    pixels,
+                    width: c.width,
+                    height: c.height,
+                    stride,
+                });
+            }
+            // Keep the newest frame until GTK accepts it, including a final paused seek.
+            if let Some(frame) = pending.take() {
+                match self.send.try_send(frame) {
+                    Ok(()) => (),
+                    Err(mpsc::TrySendError::Full(frame)) => pending = Some(frame),
+                    Err(mpsc::TrySendError::Disconnected(_)) => return Err("closed"),
                 }
             }
             if tick.elapsed().as_millis() >= 150 {

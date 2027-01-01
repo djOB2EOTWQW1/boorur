@@ -520,6 +520,7 @@ pub fn show(
     let (Ok(panel), Ok(host)) = (main.default_vbox(), main.gtk_window()) else {
         return None;
     };
+    let local = key.starts_with("local:");
     let mut previous_window = None;
     let mut frame = None;
     let mut reused = None;
@@ -708,7 +709,7 @@ pub fn show(
         } else if e.button() == 1 {
             let mut c = model.borrow_mut();
             if let Some(t) = &mut c.player
-                && video::click(t, area, e.position(), &click)
+                && video::click(t, area, e.position(), &click, local)
             {
                 area.queue_draw()
             } else if c
@@ -859,6 +860,7 @@ pub fn show(
                 c.pin = !c.pin;
                 ""
             }
+            "window.toggleFullscreen" if local => "fullscreen",
             "window.toggleFullscreen" => {
                 if let Some(top) = weak.upgrade() {
                     if top

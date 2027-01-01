@@ -145,6 +145,7 @@
   import { labels as dl } from '../text/downloads';
 
   import MediaLibrary from '../local-media/Library.svelte';
+  let mediaDialog = $state<ReturnType<typeof MediaLibrary>>();
   let mediaOpen = $state(false);
   import Downloads from '../downloads/Downloads.svelte';
   import PostPanel from '../post/PostPanel.svelte';
@@ -764,6 +765,10 @@
     const unlisten = listen((event) => {
       if (disposed) return;
       if (event.kind === 'viewer_action') {
+        if (event.selection.startsWith('local:')) {
+          mediaDialog?.native(event.selection, event.action);
+          return;
+        }
         void blacklist
           .native(event.selection, event.action, event.detached, event.revision)
           .catch((e) => (settingsIssue = describe(e)));
@@ -1119,6 +1124,7 @@
 {#if mediaOpen && api}
   {#key preferences?.revision}
     <MediaLibrary
+      bind:this={mediaDialog}
       {api}
       close={() => {
         mediaOpen = false;

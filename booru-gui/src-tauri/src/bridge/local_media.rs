@@ -138,6 +138,12 @@ fn describe(entry: LocalMediaEntry) -> Value {
 }
 
 impl Session {
+    pub(super) fn clear_local_view(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.end_local_player();
+        self.previews.lock().unwrap().clear_local();
+    }
+
     pub(super) fn discard_media(&mut self, key: &str) -> Result<Reply> {
         let (generation, _) = key.split_once('/').ok_or(Error::Stale)?;
         if generation == self.media_choices.generation.to_string() {
@@ -201,7 +207,7 @@ impl Bridge {
         let _guard = self.library.lock().await;
         if matches!(cmd, Command::LocalMediaView { .. }) {
             self.with_client(client, |s| {
-                s.previews.lock().unwrap().clear_local();
+                s.clear_local_view();
                 Ok(())
             })?;
             if matches!(cmd, Command::LocalMediaView { id: None }) {
@@ -237,12 +243,12 @@ impl Bridge {
                         .map_err(|_| Error::FileFailed)?
                         .ok_or(Error::AccessDenied)?;
                     open::local_file(&entry.file, false)?;
-                    Ok(entry.file)
+                    crate::bridge::local_stream::Grant::new(entry.file)
                 })
                 .await?;
                 self.with_client(client, |s| {
                     s.check_media(revision)?;
-                    let (uri, video) = s.previews.lock().unwrap().local_view(file)?;
+                    let (uri, video) = s.previews.lock().unwrap().local_view(file);
                     Ok(Reply::Library(json!({"uri":uri,"video":video})))
                 })?
             }

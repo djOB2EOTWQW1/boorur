@@ -46,13 +46,21 @@ impl Registry {
         }
     }
 
-    pub fn local_view(&mut self, file: booru_storage::LocalMediaFile) -> Result<(String, bool)> {
+    #[cfg(target_os = "linux")]
+    pub fn local_movie(&self, key: &str) -> Result<booru_storage::LocalMediaFile> {
+        self.local
+            .as_ref()
+            .filter(|grant| grant.video() && grant.key == key)
+            .map(|grant| grant.file.clone())
+            .ok_or(Error::Stale)
+    }
+
+    pub fn local_view(&mut self, grant: super::local_stream::Grant) -> (String, bool) {
         self.clear_local();
-        let grant = super::local_stream::Grant::new(file)?;
         let uri = preview_uri(&format!("media/{}", grant.key));
         let video = grant.video();
         self.local = Some(Arc::new(grant));
-        Ok((uri, video))
+        (uri, video)
     }
 
     pub fn local_grant(

@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Client } from '../bridge/client';
   import type { LocalMediaEntry } from '../bridge/types';
-  import { toggleFullscreen } from '../bridge/window';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
+  import { clip } from '../video/state';
   import { t } from '../text/catalog';
   import { canOpen } from './model';
 
@@ -25,6 +26,16 @@
   let source = $state<{ uri: string; video: boolean } | null>();
   let failed = $state(false);
   let video = $state<HTMLVideoElement>();
+  let stage: HTMLDivElement;
+  let native = $derived(
+    source?.video &&
+      api.capabilities.video === 'available' &&
+      api.capabilities.inline_playback === 'available',
+  );
+  let selection = $derived(native && source ? 'local:' + source.uri.split('/').pop() : '');
+  export function matches(key: string) {
+    return selection === key;
+  }
   let paused = $state(true);
   let volume = $state(0.7);
   let muted = $state(false);
@@ -66,6 +77,44 @@
     return () => {
       valid = false;
       if (canOpen(entry)) void api.localMedia({ op: 'local_media_view', id: null }).catch(() => {});
+    };
+  });
+
+  $effect(() => {
+    const key = selection;
+    if (!key || failed) return;
+    const rect = () =>
+      clip(
+        stage.getBoundingClientRect(),
+        { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+        innerWidth,
+        false,
+      );
+    let previous = '';
+    let active = true;
+    function update() {
+      const bounds = rect();
+      if (!bounds || !active) return;
+      const next = JSON.stringify(bounds);
+      if (previous === next) return;
+      const request = previous
+        ? api.playbackBounds(key, 1, bounds)
+        : api.playback(key, 1, bounds, [], true);
+      previous = next;
+      void request.catch(() => {
+        if (active) failed = true;
+      });
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    observer.observe(document.documentElement);
+    window.addEventListener('scroll', update, true);
+    update();
+    return () => {
+      active = false;
+      observer.disconnect();
+      window.removeEventListener('scroll', update, true);
+      if (previous) void api.playbackClose(key, 1).catch(() => {});
     };
   });
 
@@ -124,10 +173,26 @@
     } else return;
     event.preventDefault();
   }
-  async function fullscreen() {
+  let originalFullscreen: boolean | undefined;
+  $effect(() => {
+    if (!expanded) return;
+    return () => {
+      if (originalFullscreen !== undefined) {
+        void getCurrentWindow()
+          .setFullscreen(originalFullscreen)
+          .catch(() => (fullscreenIssue = true));
+        originalFullscreen = undefined;
+      }
+    };
+  });
+  export async function fullscreen() {
     expanded = true;
     try {
-      await toggleFullscreen();
+      const app = getCurrentWindow();
+      const before = await app.isFullscreen();
+      if (!expanded) return;
+      originalFullscreen ??= before;
+      await app.setFullscreen(!before);
     } catch {
       fullscreenIssue = true;
     }
@@ -136,10 +201,12 @@
 
 <svelte:window onkeydown={key} />
 <div class="viewer">
-  <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
+  <div bind:this={stage} class="stage" bind:clientWidth={width} bind:clientHeight={height}>
     {#if !canOpen(file)}<span>{t(`media.${file.status}`)}</span>
     {:else if failed || source === null}<span role="alert">{t('media.decode')}</span>
     {:else if !source}<span role="status">{t('search.loading')}</span>
+    {:else if native}
+      <span class="native-player" role="status">{t('search.loading')}</span>
     {:else if source.video}
       {#key source.uri}
         <video
@@ -200,7 +267,7 @@
       </button>
     {/if}
   </div>
-  {#if source?.video && !failed}
+  {#if source?.video && !native && !failed}
     <div class="transport">
       <button
         onclick={play}

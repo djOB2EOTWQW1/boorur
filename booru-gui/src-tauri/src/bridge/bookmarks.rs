@@ -311,7 +311,7 @@ impl Session {
 
     pub(super) fn invalidate_library(&mut self) {
         self.media_choices.pending = None;
-        self.previews.lock().unwrap().clear_local();
+        self.clear_local_view();
         self.bookmark_inspection.listing = None;
         self.clear_bookmark_focus();
         self.revoke_bookmark_commit();

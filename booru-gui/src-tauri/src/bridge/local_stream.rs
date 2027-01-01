@@ -16,7 +16,7 @@ const IMAGE_LIMIT: u64 = 16 << 20;
 
 pub(super) struct Grant {
     pub key: String,
-    file: LocalMediaFile,
+    pub(super) file: LocalMediaFile,
     mime: &'static str,
     revoked: AtomicBool,
 }

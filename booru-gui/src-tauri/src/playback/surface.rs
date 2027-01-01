@@ -444,6 +444,7 @@ pub(super) fn click(
     area: &gtk::DrawingArea,
     (x, y): Point,
     tx: &Sender<String>,
+    local: bool,
 ) -> bool {
     if !t.visible || t.external {
         return false;
@@ -471,6 +472,9 @@ pub(super) fn click(
                 }
                 .into(),
             );
+        }
+        Hit::Fullscreen if local => {
+            let _ = tx.try_send("fullscreen".into());
         }
         Hit::Fullscreen => {
             if let Some(top) = area

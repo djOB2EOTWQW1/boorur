@@ -26,21 +26,43 @@ pub(super) struct Shared {
     buffer: Mutex<Buffer>,
     changed: Condvar,
     size: Option<u64>,
+    local: Option<booru_storage::LocalMediaFile>,
     stopped: AtomicBool,
 }
 
 pub struct Stream {
     shared: Arc<Shared>,
-    task: tokio::task::JoinHandle<()>,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Stream {
+    pub fn local(media: booru_storage::LocalMediaFile) -> std::io::Result<Self> {
+        let file = media.open_matching()?;
+        let size = usize::try_from(media.size).map_err(|_| std::io::ErrorKind::InvalidData)?;
+        Ok(Self {
+            shared: Arc::new(Shared {
+                file,
+                buffer: Mutex::new(Buffer {
+                    available: size,
+                    finished: true,
+                    failed: false,
+                }),
+                changed: Condvar::new(),
+                size: Some(media.size),
+                local: Some(media),
+                stopped: AtomicBool::new(false),
+            }),
+            task: None,
+        })
+    }
+
     pub fn new(video: Video, file: File) -> Self {
         let shared = Arc::new(Shared {
             file,
             buffer: Mutex::default(),
             changed: Condvar::new(),
             size: video.content_length(),
+            local: None,
             stopped: AtomicBool::new(false),
         });
         let writer = shared.clone();
@@ -81,7 +103,10 @@ impl Stream {
             buffer.failed = result.is_err();
             writer.changed.notify_all();
         });
-        Self { shared, task }
+        Self {
+            shared,
+            task: Some(task),
+        }
     }
 
     pub(super) fn context(&self) -> *mut c_void {
@@ -93,7 +118,9 @@ impl Stream {
         let _buffer = self.shared.buffer.lock().unwrap();
         self.shared.stopped.store(true, Ordering::Release);
         self.shared.changed.notify_all();
-        self.task.abort();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
     }
 }
 
@@ -169,7 +196,12 @@ unsafe extern "C" fn read(cookie: *mut c_void, dest: *mut c_char, len: u64) -> i
         // pread initializes the returned prefix without sharing a seek cursor.
         use std::os::fd::AsRawFd;
         let n = unsafe { libc::pread(shared.file.as_raw_fd(), dest.cast(), count, offset as i64) };
-        if n <= 0 {
+        if n <= 0
+            || shared
+                .local
+                .as_ref()
+                .is_some_and(|media| !media.matches(&shared.file).unwrap_or(false))
+        {
             return FAILED;
         }
         reader.offset.store(offset + n as usize, Ordering::Relaxed);
