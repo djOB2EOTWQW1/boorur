@@ -117,6 +117,16 @@ pub trait DownloadStore: Send + Sync {
     ) -> Result<SavedFile, DownloadError>;
     /// Also used to retry just the metadata after a partial success.
     async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError>;
+
+    /// Register the actual publication. Stores without a catalog retain their
+    /// existing post-only behavior.
+    async fn save_download(
+        &self,
+        post: &Post,
+        _file: &SavedFile,
+    ) -> Result<(), DownloadStoreError> {
+        self.save_metadata(post).await
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,17 +227,29 @@ pub async fn download_post(
     source: &dyn OriginalSource,
     store: &dyn DownloadStore,
 ) -> Result<DownloadedPost, DownloadError> {
+    download_with_privacy(post, source, store, crate::Privacy::Normal).await
+}
+
+pub(crate) async fn download_with_privacy(
+    post: &Post,
+    source: &dyn OriginalSource,
+    store: &dyn DownloadStore,
+    privacy: crate::Privacy,
+) -> Result<DownloadedPost, DownloadError> {
     let original = source.open(post.download_url()?).await?;
     let file = store.save_original(&post.id, original).await?;
-    finish_download(post, store, file).await
+    finish_download(post, store, file, privacy).await
 }
 
 pub(crate) async fn finish_download(
     post: &Post,
     store: &dyn DownloadStore,
     file: SavedFile,
+    privacy: crate::Privacy,
 ) -> Result<DownloadedPost, DownloadError> {
-    if let Err(source) = store.save_metadata(post).await {
+    if privacy != crate::Privacy::Private
+        && let Err(source) = store.save_download(post, &file).await
+    {
         return Err(DownloadError::Metadata { file, source });
     }
     Ok(DownloadedPost {

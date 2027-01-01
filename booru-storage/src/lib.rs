@@ -11,6 +11,8 @@ mod credentials;
 mod db;
 mod download;
 mod files;
+mod local_media;
+pub use local_media::{LocalMediaEntry, LocalMediaFile, open_regular as open_local_media_file};
 mod paths;
 mod posts;
 

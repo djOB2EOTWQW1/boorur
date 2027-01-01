@@ -27,17 +27,21 @@ enum Metadata {
 }
 
 impl Metadata {
-    fn save(&mut self, post: &Post) -> Result<(), StorageError> {
+    fn save(&mut self, post: &Post, file: Option<&SavedFile>) -> Result<(), StorageError> {
         let store = match self {
             Self::Open(store) => store,
             Self::Deferred(paths) => {
-                let mut store = MetadataStore::open(paths)?;
-                let result = store.save_post(post);
-                *self = Self::Open(store);
-                return result;
+                *self = Self::Open(MetadataStore::open(paths)?);
+                let Self::Open(store) = self else {
+                    unreachable!()
+                };
+                store
             }
         };
-        store.save_post(post)
+        match file {
+            Some(file) => store.record_local_media(post, file),
+            None => store.save_post(post),
+        }
     }
 }
 
@@ -63,6 +67,19 @@ impl DiskDownloadStore {
             files,
             metadata: self.metadata.clone(),
         }
+    }
+
+    async fn write_metadata(
+        &self,
+        post: &Post,
+        file: Option<SavedFile>,
+    ) -> Result<(), DownloadStoreError> {
+        let mut metadata = self.metadata.clone().lock_owned().await;
+        let post = post.clone();
+        task::spawn_blocking(move || metadata.save(&post, file.as_ref()))
+            .await?
+            .map_err(|error| error.issue().with_source(error))?;
+        Ok(())
     }
 
     pub fn new(files: FileStore, metadata: MetadataStore) -> Self {
@@ -99,12 +116,11 @@ impl DownloadStore for DiskDownloadStore {
     }
 
     async fn save_metadata(&self, post: &Post) -> Result<(), DownloadStoreError> {
-        let mut metadata = self.metadata.clone().lock_owned().await;
-        let post = post.clone();
-        task::spawn_blocking(move || metadata.save(&post))
-            .await?
-            .map_err(|error| error.issue().with_source(error))?;
-        Ok(())
+        self.write_metadata(post, None).await
+    }
+
+    async fn save_download(&self, post: &Post, file: &SavedFile) -> Result<(), DownloadStoreError> {
+        self.write_metadata(post, Some(file.clone())).await
     }
 }
 

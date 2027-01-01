@@ -744,7 +744,11 @@ impl AppFacade {
         selection: &VisiblePost,
     ) -> Result<JobId, HiddenSelection> {
         let (_, post) = self.tab_selection(id, selection)?;
-        Ok(self.enqueue(&post))
+        Ok(self.queue.enqueue_to(
+            post.0,
+            self.store.clone(),
+            self.privacy(id).ok_or(HiddenSelection)?,
+        ))
     }
 
     pub fn session_enqueue_planned(
@@ -761,6 +765,7 @@ impl AppFacade {
             self.download_query(id),
             clock,
             self.store.clone(),
+            self.privacy(id).ok_or(HiddenSelection)?,
         )?)
     }
 
@@ -797,6 +802,7 @@ impl AppFacade {
             self.download_query(id),
             clock,
             self.store.clone(),
+            self.privacy(id).unwrap_or(Privacy::Private),
         )
     }
 
@@ -809,7 +815,18 @@ impl AppFacade {
         HiddenSelection,
     > {
         let (_, post) = self.tab_selection(id, selection)?;
-        Ok(self.download(&post))
+        let source = self.original_source.clone();
+        let store = self.store.clone();
+        let privacy = self.privacy(id).ok_or(HiddenSelection)?;
+        Ok(async move {
+            crate::download::download_with_privacy(
+                post.post(),
+                source.as_ref(),
+                store.as_ref(),
+                privacy,
+            )
+            .await
+        })
     }
 
     pub fn session_viewer_image(
@@ -1019,8 +1036,18 @@ impl AppFacade {
         options: DownloadOptions,
         clock: DownloadClock,
     ) -> Result<JobId, DownloadPlanError> {
+        self.enqueue_bookmark_with_privacy(post, options, clock, Privacy::Normal)
+    }
+
+    pub fn enqueue_bookmark_with_privacy(
+        &self,
+        post: Post,
+        options: DownloadOptions,
+        clock: DownloadClock,
+        privacy: Privacy,
+    ) -> Result<JobId, DownloadPlanError> {
         self.queue
-            .enqueue_planned_to(post, options, None, clock, self.store.clone())
+            .enqueue_planned_to(post, options, None, clock, self.store.clone(), privacy)
     }
 
     /// A started download owns its selection and can outlive the site session.
@@ -1041,7 +1068,15 @@ impl AppFacade {
 
     pub fn enqueue(&self, post: &SelectedPost) -> JobId {
         self.queue
-            .enqueue_to(post.post().clone(), self.store.clone())
+            .enqueue_to(post.post().clone(), self.store.clone(), Privacy::Normal)
+    }
+
+    pub fn library_candidate(&self, job: JobId) -> Option<(Arc<Post>, crate::SavedFile)> {
+        self.queue.library_candidate(job)
+    }
+
+    pub fn mark_in_library(&self, job: JobId) {
+        self.queue.mark_in_library(job);
     }
 
     /// The latest snapshot of all jobs. Release borrowed snapshots before commands or awaits.

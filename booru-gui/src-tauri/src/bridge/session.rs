@@ -947,7 +947,13 @@ impl Session {
         let clock = Arc::new(booru_storage::local_download_date);
         let id = if key.starts_with("bookmark:") {
             let post = self.live_bookmark(key)?.clone();
-            self.facade.enqueue_bookmarked_post(post, options, clock)?
+            let privacy = if self.tab.private {
+                booru_core::Privacy::Private
+            } else {
+                booru_core::Privacy::Normal
+            };
+            self.facade
+                .enqueue_bookmark_with_privacy(post, options, clock, privacy)?
         } else {
             let post = self.downloadable(key)?;
             self.facade

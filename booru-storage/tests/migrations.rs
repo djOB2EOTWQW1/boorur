@@ -28,7 +28,7 @@ fn first_open_creates_only_the_metadata_database() {
     assert!(!paths.config_dir().exists());
     assert!(!paths.cache_dir().exists());
     let conn = Connection::open(paths.metadata_file()).unwrap();
-    assert_eq!(version(&conn), 6);
+    assert_eq!(version(&conn), 7);
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
         .unwrap();
@@ -46,6 +46,7 @@ fn first_open_creates_only_the_metadata_database() {
             "bookmark_members",
             "bookmark_posts",
             "bookmark_rules",
+            "local_media",
             "post_tags",
             "posts",
             "sqlite_sequence"
@@ -55,7 +56,7 @@ fn first_open_creates_only_the_metadata_database() {
 
 #[test]
 fn rejects_future_and_unversioned_databases_with_their_data_intact() {
-    for existing_version in [0, 7] {
+    for existing_version in [0, 8] {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(&root);
         fs::create_dir(paths.data_dir()).unwrap();
@@ -71,7 +72,7 @@ fn rejects_future_and_unversioned_databases_with_their_data_intact() {
         let error = MetadataStore::open(&paths).unwrap_err();
         match existing_version {
             0 => assert!(matches!(error, StorageError::UnversionedSchema)),
-            _ => assert!(matches!(error, StorageError::UnsupportedVersion(7))),
+            _ => assert!(matches!(error, StorageError::UnsupportedVersion(8))),
         }
         let conn = Connection::open(paths.metadata_file()).unwrap();
         assert_eq!(version(&conn), existing_version);
@@ -104,7 +105,7 @@ fn failed_migration_commit_rolls_back_schema_and_version_and_can_retry() {
         .unwrap();
     assert_eq!(count, 0);
     drop(MetadataStore::open(&paths).unwrap());
-    assert_eq!(version(&reader), 6);
+    assert_eq!(version(&reader), 7);
 }
 
 #[test]
@@ -122,7 +123,7 @@ fn existing_v1_posts_keep_site_number_order_and_unknown_fields() {
         INSERT INTO post_tags VALUES ('a',x'FFFFFFFFFFFFFFFF',2,'z'),('a',x'FFFFFFFFFFFFFFFF',1,'a'),('a',x'FFFFFFFFFFFFFFFF',0,'z');").unwrap();
     for _ in 0..2 {
         let mut store = MetadataStore::open(&paths).unwrap();
-        assert_eq!(version(&db), 6);
+        assert_eq!(version(&db), 7);
         let id = |site| PostId {
             site: SiteId::new(site).unwrap(),
             number: u64::MAX,
@@ -168,7 +169,7 @@ fn existing_v2_metadata_survives_bookmark_migration() {
         number: u64::MAX,
     };
     let post = store.get_post(&id).unwrap().unwrap();
-    assert_eq!(version(&db), 6);
+    assert_eq!(version(&db), 7);
     assert_eq!(post.download_url(), Ok("original"));
     assert_eq!(post.media.width, Some(42));
     assert_eq!(post.media.height, Some(17));
@@ -204,7 +205,7 @@ fn upgrade_preserves_a_private_v3_copy() {
     MetadataStore::open(&p).unwrap();
     let old = Connection::open(p.data_dir().join("metadata-v3.sqlite3")).unwrap();
     assert_eq!(version(&old), 3);
-    assert_eq!(version(&Connection::open(p.metadata_file()).unwrap()), 6);
+    assert_eq!(version(&Connection::open(p.metadata_file()).unwrap()), 7);
 }
 
 #[test]
@@ -247,4 +248,36 @@ fn existing_folder_rules_enable_automatic_saving_once() {
 
     let store = MetadataStore::open(&paths).unwrap();
     assert!(store.bookmark_auto_add_folders().unwrap().is_empty());
+}
+
+#[test]
+fn existing_v6_posts_are_available_for_explicit_import() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(&root);
+    fs::create_dir(paths.data_dir()).unwrap();
+    let conn = Connection::open(paths.metadata_file()).unwrap();
+    conn.execute_batch(concat!(
+        include_str!("../migrations/001_initial.sql"),
+        include_str!("../migrations/002_post_metadata.sql"),
+        include_str!("../migrations/003_bookmarks.sql"),
+        include_str!("../migrations/004_bookmark_order.sql"),
+        include_str!("../migrations/005_bookmark_auto_add.sql"),
+        include_str!("../migrations/006_bookmark_auto_add_default.sql"),
+        "PRAGMA user_version=6;
+         INSERT INTO posts(site,number,rating) VALUES ('gelbooru',x'FFFFFFFFFFFFFFFF','safe');"
+    ))
+    .unwrap();
+    let mut store = MetadataStore::open(&paths).unwrap();
+    assert_eq!(version(&conn), 7);
+    let id = booru_core::PostId {
+        site: booru_core::SiteId::new("gelbooru").unwrap(),
+        number: u64::MAX,
+    };
+    assert!(store.get_post(&id).unwrap().is_some());
+    assert!(
+        store
+            .local_media_page("", None, 10, |_| Default::default())
+            .unwrap()
+            .is_empty()
+    );
 }
