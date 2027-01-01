@@ -368,8 +368,12 @@ async fn batch_download_uses_each_adapter_and_applies_one_set_of_preferences() {
         {
             assert_eq!(job["quality"], quality);
             assert_eq!(job["post"]["site"], site);
-            let path = std::path::Path::new(job["saved_file"]["path"].as_str().unwrap());
-            assert!(path.starts_with(directory.path().join(site)) && path.is_file());
+            let path = std::path::Path::new(job["saved_file"]["path"].as_str().unwrap())
+                .canonicalize()
+                .unwrap();
+            let expected = directory.path().join(site).canonicalize().unwrap();
+            assert_eq!(path.parent(), Some(expected.as_path()));
+            assert!(path.is_file());
         }
     }
     assert_eq!(
