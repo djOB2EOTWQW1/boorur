@@ -105,11 +105,11 @@ impl Jobs {
             .send_modify(|jobs| jobs[id.0] = self.entries[id.0].job.clone());
     }
 
-    fn active_job(&self, post: &PostId, privacy: Privacy) -> Option<JobId> {
+    fn active_job(&self, post: &PostId) -> Option<JobId> {
         self.entries
             .iter()
             .rev()
-            .find(|e| e.privacy == privacy && e.job.post == *post && e.job.state.active())
+            .find(|e| e.job.post == *post && e.job.state.active())
             .map(|e| e.job.id)
     }
 
@@ -281,7 +281,7 @@ impl DownloadQueue {
         privacy: Privacy,
     ) -> Result<JobId, DownloadPlanError> {
         let mut jobs = self.inner.jobs.lock().unwrap();
-        if let Some(id) = jobs.active_job(&post.id, privacy) {
+        if let Some(id) = jobs.active_job(&post.id) {
             return Ok(id);
         }
         let id = jobs.push(post, store, pending_plan, privacy)?;
@@ -305,7 +305,7 @@ impl DownloadQueue {
         let mut active: HashSet<_> = jobs
             .entries
             .iter()
-            .filter(|entry| entry.privacy == privacy && entry.job.state.active())
+            .filter(|entry| entry.job.state.active())
             .map(|entry| entry.job.post.clone())
             .collect();
         let results = posts
@@ -370,7 +370,7 @@ impl DownloadQueue {
         ) {
             return Err(RetryError::InvalidState);
         }
-        if let Some(other) = jobs.active_job(&entry.post.id, entry.privacy) {
+        if let Some(other) = jobs.active_job(&entry.post.id) {
             return Err(RetryError::PostActive(other));
         }
         let job = &mut jobs.entries[id.0].job;
