@@ -319,7 +319,6 @@ async fn local_movie(
         ))
     })?;
     playback.external = false;
-    playback.controls = true;
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
     let (send, recv) = tokio::sync::oneshot::channel();
     let main = window.clone();
