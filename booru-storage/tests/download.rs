@@ -147,6 +147,13 @@ async fn large_original_streams_to_custom_directory_and_metadata_survives_reopen
     assert_eq!(bytes[PREFIX], b'!');
     assert_eq!(fs::read(occupied).unwrap(), b"keep");
     assert_eq!(fs::read_dir(directory).unwrap().count(), 2);
+    let media = MetadataStore::open(&paths)
+        .unwrap()
+        .local_media_page("ёж", None, 10, |_| Default::default())
+        .unwrap();
+    assert_eq!(media.len(), 1);
+    assert_eq!(media[0].post.id, post.id);
+
     drop(store);
     assert_eq!(
         MetadataStore::open(&paths)
@@ -437,6 +444,11 @@ async fn queue_retries_only_metadata_and_preserves_published_path() {
     .await;
     assert_eq!(done.saved_file.unwrap(), saved);
     assert_eq!(done.bytes_written, 2);
+    let entries = reader
+        .local_media_page("", None, 10, |_| Default::default())
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].file.open_matching().is_ok());
     assert_eq!(reader.get_post(&post.id).unwrap(), Some(post));
     assert_eq!(fs::read_dir(paths.downloads_dir()).unwrap().count(), 1);
 }

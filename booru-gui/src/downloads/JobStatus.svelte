@@ -34,6 +34,17 @@
       busy = false;
     }
   }
+  async function addToLibrary() {
+    busy = true;
+    error = '';
+    try {
+      await api.localMedia({ op: 'local_media_add_download', job_id: job.job_id });
+    } catch (e) {
+      error = describe(e);
+    } finally {
+      busy = false;
+    }
+  }
   async function settings() {
     try {
       await api.openSettings();
@@ -66,6 +77,9 @@
       <button class="success" disabled={busy} onclick={open}>
         ✓ {t('downloads.complete')} · {quality}
       </button>
+    {/if}
+    {#if !compact && job.can_add_to_library}
+      <button disabled={busy} onclick={addToLibrary}>{t('media.add')}</button>
     {/if}
   {:else}
     <div class="details" class:compact>

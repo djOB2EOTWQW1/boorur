@@ -10,6 +10,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_bookmark_order.sql"),
     include_str!("../migrations/005_bookmark_auto_add.sql"),
     include_str!("../migrations/006_bookmark_auto_add_default.sql"),
+    include_str!("../migrations/007_local_media.sql"),
 ];
 
 #[derive(Debug, Error)]
@@ -33,6 +34,8 @@ pub enum StorageError {
     InvalidRating(String),
     #[error("invalid stored post metadata")]
     InvalidMetadata,
+    #[error("local media file identity is unavailable or conflicts with an existing entry")]
+    InvalidLocalMedia,
     #[error("invalid stored tag: {0}")]
     InvalidTag(#[from] booru_core::TagError),
 }

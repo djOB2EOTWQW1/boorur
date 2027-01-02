@@ -52,6 +52,30 @@ pub enum Command {
         selection: String,
         revision: u32,
     },
+    LocalMediaList {
+        query: String,
+        before: Option<String>,
+    },
+    LocalMediaView {
+        id: Option<String>,
+    },
+    LocalMediaOpen {
+        id: String,
+    },
+    LocalMediaScan,
+    LocalMediaDiscard {
+        key: String,
+    },
+    LocalMediaImport {
+        keys: Vec<String>,
+    },
+    LocalMediaRelink {
+        id: String,
+        key: Option<String>,
+    },
+    LocalMediaAddDownload {
+        job_id: String,
+    },
     BookmarkPrepare {
         selection: String,
     },
@@ -766,6 +790,7 @@ pub struct Job {
     bytes_written: String,
     total_bytes: Option<String>,
     saved_file: Option<File>,
+    can_add_to_library: bool,
 }
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -806,6 +831,7 @@ pub fn jobs(snapshot: &[DownloadJob]) -> Vec<Job> {
             bytes_written: j.bytes_written.to_string(),
             total_bytes: j.total_bytes.map(|n| n.to_string()),
             saved_file: j.saved_file.as_ref().map(Into::into),
+            can_add_to_library: j.can_add_to_library,
             state: match &j.state {
                 DownloadState::Queued => State::Queued,
                 DownloadState::Running => State::Running,

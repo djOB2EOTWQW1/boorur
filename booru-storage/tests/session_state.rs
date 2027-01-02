@@ -185,6 +185,14 @@ async fn explicit_job_survives_private_unload_and_last_close() {
     .unwrap()
     .unwrap();
     assert_eq!(jobs.len(), 1);
+    assert!(jobs[0].can_add_to_library);
+    assert!(
+        booru_storage::MetadataStore::open(&p)
+            .unwrap()
+            .get_post(&jobs[0].post)
+            .unwrap()
+            .is_none()
+    );
     let path = &jobs[0].saved_file.as_ref().unwrap().path;
     assert!(path.starts_with(p.downloads_dir()));
     assert_eq!(std::fs::read(path).unwrap(), b"original");

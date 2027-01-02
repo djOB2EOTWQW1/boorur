@@ -1,29 +1,44 @@
-<h1 align="center">Boorur - a viewer for booru sites</h1>
+<h1 align="center">Boorur</h1>
 
 <p align="center">
-  A desktop booru viewer built with Rust and Tauri 2.<br>
-  Search by tags, browse posts, and download original files.
+  A desktop viewer for Danbooru, yande.re, and Gelbooru.<br>
+  Search by tag, save originals, and browse your media library offline.
 </p>
 
 <p align="center">English · <a href="README-RU.md">Русский</a></p>
 
 ## Screenshots
 
-<img width="2560" height="1396" alt="image" src="https://github.com/user-attachments/assets/1a12a16b-16bb-4878-9b56-c8ca0db300fb" />
-
+<img width="2560" height="1396" alt="Boorur desktop interface" src="https://github.com/user-attachments/assets/1a12a16b-16bb-4878-9b56-c8ca0db300fb" />
 
 ## Features
 
-- Tag autocomplete and side-by-side previews
+- Tag search with autocomplete
+- Artwork previews alongside search results
 - Rating filters and a tag blacklist
-- Private tabs and session restore for regular tabs
-- Bookmark folders, with no need to download the original artwork
+- Private tabs and the option to restore regular tabs at startup
+- Bookmark folders and previews without downloading the original
 - One download queue across tabs, with retries for failed downloads
+- A media library for finding files by name or tag, viewing images, and playing videos
 - Themes and adjustable interface scale
+
+## Media library
+
+Open **Tools → Media library** or select **Media library** in **Downloads**. Type a filename or tag, or click a tag in the file details to find related downloads.
+
+- Double-click a file to expand the viewer. Use the arrow buttons to browse and Esc to return to the list.
+- Zoom with the mouse wheel and drag to pan. For videos, use the playback controls to pause, seek, or adjust the volume.
+- Select **Find older downloads** to scan a folder and confirm matches with saved posts. If a file moved, select **Locate file** to link it again.
+
+Regular downloads appear automatically. To include a download from a private tab, select **Add to library** in the download queue.
+
+## Feedback
+
+Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your operating system and steps to reproduce it.
 
 ## Build from source
 
-On Linux, install Rust with Cargo, Node.js with npm, and the [Tauri 2 prerequisites for Linux](https://v2.tauri.app/start/prerequisites/#linux), including WebKitGTK 4.1.
+On Linux, install Rust with Cargo, Node.js with npm, and the [Tauri prerequisites for Linux](https://v2.tauri.app/start/prerequisites/#linux), including WebKitGTK.
 
 Run these commands from the repository root to build a release binary without an installer.
 
@@ -59,7 +74,7 @@ The core handles application logic. The `booru-api` and `booru-storage` crates i
 | [`booru-core`](../booru-core/) | Search, filtering, tab sessions, and the shared download queue |
 | [`booru-api`](../booru-api/) | HTTP clients and adapters for booru sites |
 | [`booru-storage`](../booru-storage/) | SQLite metadata, settings, disk cache, and downloaded files |
-| [`booru-gui`](../booru-gui/) | Tauri 2 desktop application with Svelte 5 and TypeScript |
+| [`booru-gui`](../booru-gui/) | Tauri desktop application with Svelte and TypeScript |
 | [`booru-cli`](../booru-cli/) | Command-line and terminal interfaces for testing |
 
 ## Tests
@@ -76,8 +91,6 @@ npm test
 
 To test all Rust packages, including the GUI, run `cargo test --workspace --locked` from the repository root. On Linux, this requires the Tauri dependencies.
 
-Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your Boorur version, OS, and what you did.
-
 ## License
 
-[GNU General Public License v3.0](../LICENSE)
+[GNU General Public License](../LICENSE)

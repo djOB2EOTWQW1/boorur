@@ -10,7 +10,7 @@ use tokio::{sync::watch, task::AbortHandle, time::Instant};
 use crate::{
     DownloadClock, DownloadControl, DownloadDestination, DownloadError, DownloadOptions,
     DownloadPlanError, DownloadQuality, DownloadedPost, OriginalError, OriginalSource, Post,
-    PostId, QueueDownloadStore, SavedFile, Tag, TransportKind, download::finish_download,
+    PostId, Privacy, QueueDownloadStore, SavedFile, Tag, TransportKind, download::finish_download,
 };
 
 /// Stable within the queue that issued it.
@@ -55,6 +55,7 @@ pub struct DownloadJob {
     pub destination: Option<DownloadDestination>,
     /// Retained across metadata-only retries.
     pub saved_file: Option<SavedFile>,
+    pub can_add_to_library: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,7 @@ struct Entry {
     timer: Option<AbortHandle>,
     pending_plan: Option<PendingPlan>,
     prepared_store: Option<Arc<dyn QueueDownloadStore>>,
+    privacy: Privacy,
 }
 
 struct Jobs {
@@ -107,9 +109,8 @@ impl Jobs {
         self.entries
             .iter()
             .rev()
-            .map(|e| &e.job)
-            .find(|j| j.post == *post && j.state.active())
-            .map(|j| j.id)
+            .find(|e| e.job.post == *post && e.job.state.active())
+            .map(|e| e.job.id)
     }
 
     fn push(
@@ -117,6 +118,7 @@ impl Jobs {
         post: Post,
         store: Arc<dyn QueueDownloadStore>,
         pending_plan: Option<PendingPlan>,
+        privacy: Privacy,
     ) -> Result<JobId, DownloadPlanError> {
         let quality = match &pending_plan {
             Some(plan) => plan.options.rendition(&post)?.0,
@@ -136,12 +138,14 @@ impl Jobs {
                 quality,
                 destination: None,
                 saved_file: None,
+                can_add_to_library: false,
             },
             post: Arc::new(post),
             control: None,
             timer: None,
             pending_plan,
             prepared_store: None,
+            privacy,
         });
         self.ready.push_back(id);
         Ok(id)
@@ -218,11 +222,16 @@ impl DownloadQueue {
     }
 
     pub fn enqueue(&self, post: Post) -> JobId {
-        self.enqueue_to(post, self.inner.store.clone())
+        self.enqueue_to(post, self.inner.store.clone(), Privacy::Normal)
     }
 
-    pub(crate) fn enqueue_to(&self, post: Post, store: Arc<dyn QueueDownloadStore>) -> JobId {
-        self.enqueue_with(post, store, None)
+    pub(crate) fn enqueue_to(
+        &self,
+        post: Post,
+        store: Arc<dyn QueueDownloadStore>,
+        privacy: Privacy,
+    ) -> JobId {
+        self.enqueue_with(post, store, None, privacy)
             .expect("legacy submission is infallible")
     }
 
@@ -233,7 +242,14 @@ impl DownloadQueue {
         query: Option<Vec<Tag>>,
         clock: DownloadClock,
     ) -> Result<JobId, DownloadPlanError> {
-        self.enqueue_planned_to(post, options, query, clock, self.inner.store.clone())
+        self.enqueue_planned_to(
+            post,
+            options,
+            query,
+            clock,
+            self.inner.store.clone(),
+            Privacy::Normal,
+        )
     }
 
     pub(crate) fn enqueue_planned_to(
@@ -243,6 +259,7 @@ impl DownloadQueue {
         query: Option<Vec<Tag>>,
         clock: DownloadClock,
         store: Arc<dyn QueueDownloadStore>,
+        privacy: Privacy,
     ) -> Result<JobId, DownloadPlanError> {
         self.enqueue_with(
             post,
@@ -252,6 +269,7 @@ impl DownloadQueue {
                 query,
                 clock,
             }),
+            privacy,
         )
     }
 
@@ -260,12 +278,13 @@ impl DownloadQueue {
         post: Post,
         store: Arc<dyn QueueDownloadStore>,
         pending_plan: Option<PendingPlan>,
+        privacy: Privacy,
     ) -> Result<JobId, DownloadPlanError> {
         let mut jobs = self.inner.jobs.lock().unwrap();
         if let Some(id) = jobs.active_job(&post.id) {
             return Ok(id);
         }
-        let id = jobs.push(post, store, pending_plan)?;
+        let id = jobs.push(post, store, pending_plan, privacy)?;
         jobs.view
             .send_modify(|view| view.push(jobs.entries[id.0].job.clone()));
         self.inner.start_ready(&mut jobs);
@@ -279,6 +298,7 @@ impl DownloadQueue {
         query: Option<Vec<Tag>>,
         clock: DownloadClock,
         store: Arc<dyn QueueDownloadStore>,
+        privacy: Privacy,
     ) -> Vec<BatchEnqueue> {
         let mut jobs = self.inner.jobs.lock().unwrap();
         let start = jobs.entries.len();
@@ -303,7 +323,7 @@ impl DownloadQueue {
                     query: query.clone(),
                     clock: clock.clone(),
                 };
-                if jobs.push(post, store.clone(), Some(plan)).is_err() {
+                if jobs.push(post, store.clone(), Some(plan), privacy).is_err() {
                     return BatchEnqueue::Unavailable;
                 }
                 active.insert(id);
@@ -322,6 +342,23 @@ impl DownloadQueue {
     /// Requested cancellation becomes terminal only after any outstanding disk work drains.
     pub fn cancel(&self, id: JobId) -> CancelResult {
         self.inner.jobs.lock().unwrap().cancel(id)
+    }
+
+    pub fn library_candidate(&self, id: JobId) -> Option<(Arc<Post>, SavedFile)> {
+        let jobs = self.inner.jobs.lock().unwrap();
+        let entry = jobs.entries.get(id.0)?;
+        if !entry.job.can_add_to_library {
+            return None;
+        }
+        Some((entry.post.clone(), entry.job.saved_file.clone()?))
+    }
+
+    pub fn mark_in_library(&self, id: JobId) {
+        let mut jobs = self.inner.jobs.lock().unwrap();
+        if let Some(entry) = jobs.entries.get_mut(id.0) {
+            entry.job.can_add_to_library = false;
+            jobs.publish(id);
+        }
     }
 
     pub fn retry(&self, id: JobId) -> Result<(), RetryError> {
@@ -416,7 +453,7 @@ impl Queue {
         id: JobId,
         control: &DownloadControl,
     ) -> Result<DownloadedPost, DownloadError> {
-        let (post, job, store, prepared) = {
+        let (post, job, store, prepared, privacy) = {
             let jobs = self.jobs.lock().unwrap();
             let entry = &jobs.entries[id.0];
             (
@@ -424,6 +461,7 @@ impl Queue {
                 entry.job.clone(),
                 entry.store.clone(),
                 entry.prepared_store.clone(),
+                entry.privacy,
             )
         };
         let file = match job.saved_file {
@@ -455,7 +493,7 @@ impl Queue {
                 writer.save_controlled(&post.id, original, control).await?
             }
         };
-        finish_download(&post, store.as_ref(), file).await
+        finish_download(&post, store.as_ref(), file, privacy).await
     }
 
     fn finish(self: &Arc<Self>, id: JobId, result: Result<DownloadedPost, DownloadError>) {
@@ -468,6 +506,7 @@ impl Queue {
             Ok(downloaded) => {
                 entry.job.bytes_written = downloaded.file.bytes_written;
                 entry.job.saved_file = Some(downloaded.file);
+                entry.job.can_add_to_library = entry.privacy == Privacy::Private;
                 DownloadState::Succeeded
             }
             Err(error) => {

@@ -65,11 +65,53 @@ fn folder_shell_path(path: &Path) -> Result<PathBuf> {
 }
 
 fn open_with(saved: &SavedFile, launch: impl FnOnce(&Path) -> Result<Reply>) -> Result<Reply> {
-    let path = shell_path(&saved.path)?;
     let expected = saved
         .published_identity
         .as_deref()
         .ok_or(Error::FileChanged)?;
+    with_checked_file(&saved.path, |file, path| {
+        let metadata = file.metadata().map_err(|_| Error::FileChanged)?;
+        if !metadata.is_file()
+            || metadata.len() != saved.bytes_written
+            || &booru_storage::windows_file_identity(file).map_err(|_| Error::FileChanged)?
+                != expected
+        {
+            return Err(Error::FileChanged);
+        }
+        verify_format(file, path)?;
+        launch(path)
+    })
+}
+
+pub(super) fn inspect_local(path: &Path) -> Result<booru_storage::LocalMediaFile> {
+    with_checked_file(path, |file, path| {
+        verify_format(file, path)?;
+        booru_storage::LocalMediaFile::capture(
+            std::fs::canonicalize(path).map_err(|_| Error::FileChanged)?,
+            file,
+        )
+        .map_err(|_| Error::FileChanged)
+    })
+}
+
+pub(super) fn local_file(entry: &booru_storage::LocalMediaFile, handoff: bool) -> Result<Reply> {
+    with_checked_file(&entry.path, |file, path| {
+        if !entry.matches(file).map_err(|_| Error::FileChanged)? {
+            return Err(Error::FileChanged);
+        }
+        verify_format(file, path)?;
+        if handoff {
+            return launch(path.as_os_str(), windows_sys::w!("open"));
+        }
+        Ok(Reply::Done)
+    })
+}
+
+fn with_checked_file<T>(
+    file_path: &Path,
+    use_file: impl FnOnce(&mut File, &Path) -> Result<T>,
+) -> Result<T> {
+    let path = shell_path(file_path)?;
     // Pin each directory from the root down. A file handle alone does not pin the
     // names of its ancestors. Open each component itself, including reparse points.
     let mut directories = Vec::new();
@@ -91,17 +133,8 @@ fn open_with(saved: &SavedFile, launch: impl FnOnce(&Path) -> Result<Reply>) -> 
         directories.push(directory);
     }
     let mut file = locked(&path, 0)?;
-    let metadata = file.metadata().map_err(|_| Error::FileChanged)?;
-    if !metadata.is_file()
-        || metadata.len() != saved.bytes_written
-        || &booru_storage::windows_file_identity(&file).map_err(|_| Error::FileChanged)? != expected
-    {
-        return Err(Error::FileChanged);
-    }
-    verify_format(&mut file, &path)?;
-    // The association runs in another application and receives a path. Keep every
-    // handle until the synchronous shell handoff has returned.
-    let result = launch(&path);
+    // Keep every handle until the synchronous file action has returned.
+    let result = use_file(&mut file, &path);
     drop(file);
     drop(directories);
     result

@@ -19,6 +19,12 @@ pub enum Input {
 }
 pub enum Update {
     Frame(Frame),
+    MovieFrame {
+        pixels: Vec<u8>,
+        width: i32,
+        height: i32,
+        stride: i32,
+    },
     Time(f64, f64),
     Error(&'static str),
     Finished,
@@ -76,7 +82,7 @@ impl Transport {
         paused: bool,
     ) -> Self {
         let external = matches!(input, Input::External(_));
-        let (send, updates) = mpsc::sync_channel(1);
+        let (send, updates) = mpsc::sync_channel(2);
         let (tx, rx) = mpsc::sync_channel(2);
         std::thread::spawn(move || {
             // Release the previous decoder and audio device before opening the next one.
@@ -201,6 +207,7 @@ impl Run {
         let mut tick = Instant::now();
         let start = tick;
         let mut ended = false;
+        let mut pending = None;
         loop {
             let c = self.controls(last)?;
             let resize = last.is_none_or(|v| (v.width, v.height) != (c.width, c.height));
@@ -229,6 +236,11 @@ impl Run {
             p.poll(&mut clocks).map_err(|_| "mpv_decode")?;
             if !ready && clocks.position.is_some() {
                 ready = true;
+                #[cfg(feature = "bridge-offline")]
+                eprintln!(
+                    "BRIDGE_TEST ready duration={:?} paused={}",
+                    clocks.duration, c.paused
+                );
                 crate::diagnostics::event("INFO", "video", "playback", "ready");
             }
             if clocks.ended && !ended && !c.repeat {
@@ -243,23 +255,22 @@ impl Run {
                 let mut pixels = vec![0; (stride * c.height) as usize];
                 p.draw_sw(c.width, c.height, stride as usize, &mut pixels)
                     .map_err(|_| "mpv_draw")?;
-                for px in pixels.as_chunks_mut::<4>().0 {
-                    if cfg!(target_endian = "little") {
-                        px.swap(0, 2)
-                    } else {
-                        px.rotate_left(1)
-                    }
-                    px[3] = 255;
+                // libmpv already renders native-endian Cairo RGB24. Avoid
+                // swizzling and copying every pixel through a GdkPixbuf.
+                pending = Some(Update::MovieFrame {
+                    pixels,
+                    width: c.width,
+                    height: c.height,
+                    stride,
+                });
+            }
+            // Keep the newest frame until GTK accepts it, including a final paused seek.
+            if let Some(frame) = pending.take() {
+                match self.send.try_send(frame) {
+                    Ok(()) => (),
+                    Err(mpsc::TrySendError::Full(frame)) => pending = Some(frame),
+                    Err(mpsc::TrySendError::Disconnected(_)) => return Err("closed"),
                 }
-                self.send
-                    .send(Update::Frame(Frame {
-                        pixels,
-                        width: c.width,
-                        height: c.height,
-                        stride,
-                        alpha: true,
-                    }))
-                    .map_err(|_| "closed")?;
             }
             if tick.elapsed().as_millis() >= 150 {
                 // Do not starve duration updates behind a continuous stream of frames.

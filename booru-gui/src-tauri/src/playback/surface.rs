@@ -144,45 +144,67 @@ pub(super) fn poll(
             let _ = tx.try_send(format!("volume:{}", t.controls.volume));
         }
         t.flush();
-        match t.updates.try_recv() {
-            Ok(Update::Frame(f)) => {
-                c.frame = Some(Pixbuf::from_mut_slice(
-                    f.pixels,
-                    Colorspace::Rgb,
-                    f.alpha,
-                    8,
-                    f.width,
-                    f.height,
-                    f.stride,
-                ));
-                area.queue_draw();
-            }
-            Ok(Update::Time(v, d)) => {
-                t.position = v;
-                t.duration = d;
-                if t.visible {
-                    area.queue_draw()
+        // Drain pending frames and clock updates together on the GTK tick.
+        for _ in 0..2 {
+            let Some(t) = c.player.as_mut() else { break };
+            match t.updates.try_recv() {
+                Ok(Update::MovieFrame {
+                    pixels,
+                    width,
+                    height,
+                    stride,
+                }) => {
+                    if let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(
+                        pixels,
+                        gtk::cairo::Format::Rgb24,
+                        width,
+                        height,
+                        stride,
+                    ) {
+                        c.frame = Some(RenderedFrame::Movie(surface));
+                        area.queue_draw();
+                    }
                 }
-            }
-            Ok(Update::End) => {
-                t.controls.at_end();
-                area.queue_draw();
-            }
-            Ok(Update::Error(code)) => {
-                let step = c.step.unwrap_or(ViewerStep::Preview);
-                c.decoder_failed = Some(step);
-                c.player = None;
-                drop(c);
-                update(&owner, step, Some(step), Err(code.into()));
-            }
-            Ok(Update::Finished) => {
-                let external = t.external;
-                c.player = None;
-                if external {
-                    let _ = tx.try_send("close".into());
+                Ok(Update::Frame(f)) => {
+                    c.frame = Some(RenderedFrame::Image(Pixbuf::from_mut_slice(
+                        f.pixels,
+                        Colorspace::Rgb,
+                        f.alpha,
+                        8,
+                        f.width,
+                        f.height,
+                        f.stride,
+                    )));
+                    area.queue_draw();
                 }
+                Ok(Update::Time(v, d)) => {
+                    t.position = v;
+                    t.duration = d;
+                    if t.visible {
+                        area.queue_draw()
+                    }
+                }
+                Ok(Update::End) => {
+                    t.controls.at_end();
+                    area.queue_draw();
+                }
+                Ok(Update::Error(code)) => {
+                    let step = c.step.unwrap_or(ViewerStep::Preview);
+                    c.decoder_failed = Some(step);
+                    c.player = None;
+                    drop(c);
+                    update(&owner, step, Some(step), Err(code.into()));
+                    return Continue;
+                }
+                Ok(Update::Finished) => {
+                    let external = t.external;
+                    c.player = None;
+                    if external {
+                        let _ = tx.try_send("close".into());
+                    }
+                }
+                Err(_) => break,
             }
-            Err(_) => {}
         }
         Continue
     });
@@ -422,6 +444,7 @@ pub(super) fn click(
     area: &gtk::DrawingArea,
     (x, y): Point,
     tx: &Sender<String>,
+    local: bool,
 ) -> bool {
     if !t.visible || t.external {
         return false;
@@ -449,6 +472,9 @@ pub(super) fn click(
                 }
                 .into(),
             );
+        }
+        Hit::Fullscreen if local => {
+            let _ = tx.try_send("fullscreen".into());
         }
         Hit::Fullscreen => {
             if let Some(top) = area

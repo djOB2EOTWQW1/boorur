@@ -2,7 +2,8 @@
 use booru_core::{MediaKind, OriginalBody, Post, ViewerError, ViewerImage};
 use reqwest::Url;
 
-const VIDEO_LIMIT: usize = 64 << 20;
+// libmpv seek offsets and file lengths are signed 64-bit values.
+const MAX_OFFSET: usize = i64::MAX as usize;
 const IMAGE_LIMIT: usize = 16 << 20;
 
 /// An extension is a playback hint. Confirmed metadata stays independent of it.
@@ -36,7 +37,16 @@ impl Video {
 
     pub async fn receive(
         self,
+        push: impl FnMut(&[u8]) -> Result<(), ViewerError>,
+    ) -> Result<(), ViewerError> {
+        self.receive_paced(push, |_| std::future::ready(())).await
+    }
+
+    /// Allow a decoder to limit read-ahead without imposing a maximum file size.
+    pub async fn receive_paced<F: Future<Output = ()>>(
+        self,
         mut push: impl FnMut(&[u8]) -> Result<(), ViewerError>,
+        mut wait: impl FnMut(usize) -> F,
     ) -> Result<(), ViewerError> {
         let Self {
             bytes,
@@ -45,8 +55,14 @@ impl Video {
         } = self;
         let mut total = bytes.len();
         push(&bytes)?;
-        while let Some(part) = body.next_chunk().await? {
-            total = checked_len(total, part.len(), VIDEO_LIMIT, expected)?;
+        loop {
+            if expected != Some(total as u64) {
+                wait(total).await;
+            }
+            let Some(part) = body.next_chunk().await? else {
+                break;
+            };
+            total = checked_len(total, part.len(), MAX_OFFSET, expected)?;
             push(&part)?;
         }
         check_complete(total, expected)
@@ -81,12 +97,12 @@ pub async fn read(mut body: Box<dyn OriginalBody>) -> Result<Media, ViewerError>
     let expected = body.content_length();
     let mime = body.content_type().map(str::to_owned);
     let mut bytes = Vec::new();
-    if expected.is_some_and(|n| n > VIDEO_LIMIT as u64) {
+    if expected.is_some_and(|n| n > MAX_OFFSET as u64) {
         return Err(ViewerError::TooLarge);
     }
     while bytes.len() < 12 {
         let part = body.next_chunk().await?.ok_or(ViewerError::Invalid)?;
-        checked_len(bytes.len(), part.len(), VIDEO_LIMIT, expected)?;
+        checked_len(bytes.len(), part.len(), MAX_OFFSET, expected)?;
         bytes.extend_from_slice(&part);
     }
     if bytes.starts_with(b"\x1aE\xdf\xa3") || &bytes[4..8] == b"ftyp" {

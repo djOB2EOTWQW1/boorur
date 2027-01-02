@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { Client } from '../bridge/client';
   import type { Job } from '../bridge/types';
+  import { t } from '../text/catalog';
   import { labels } from '../text/downloads';
   import { bridgeErrors } from '../text/bridge';
 
@@ -11,11 +12,13 @@
     api,
     jobs,
     back,
+    showMedia,
     downloadFolder,
   }: {
     api: Client;
     jobs: Job[];
     back: () => void;
+    showMedia: () => void;
     downloadFolder?: string | null;
   } = $props();
   const key = (job: Job) => job.post.site + '/' + job.post.number;
@@ -31,6 +34,7 @@
     <header>
       <button data-back bind:this={returnButton} onclick={back}>← {labels.back}</button>
       <h2>{labels.downloads}</h2>
+      <button onclick={showMedia}>{t('media.title')}</button>
     </header>
     <div class="folder">
       <strong>{labels.folder}</strong>

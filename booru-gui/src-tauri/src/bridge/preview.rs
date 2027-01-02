@@ -27,6 +27,7 @@ struct Entry {
 
 #[derive(Default)]
 pub struct Registry {
+    local: Option<Arc<super::local_stream::Grant>>,
     generation: u64,
     focus: Option<String>,
     focus_version: u64,
@@ -39,6 +40,50 @@ pub struct Registry {
 }
 
 impl Registry {
+    pub fn clear_local(&mut self) {
+        if let Some(grant) = self.local.take() {
+            grant.revoke();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn local_movie(&self, key: &str) -> Result<booru_storage::LocalMediaFile> {
+        self.local
+            .as_ref()
+            .filter(|grant| grant.video() && grant.key == key)
+            .map(|grant| grant.file.clone())
+            .ok_or(Error::Stale)
+    }
+
+    pub fn local_view(&mut self, grant: super::local_stream::Grant) -> (String, bool) {
+        self.clear_local();
+        let uri = preview_uri(&format!("media/{}", grant.key));
+        let video = grant.video();
+        self.local = Some(Arc::new(grant));
+        (uri, video)
+    }
+
+    pub fn local_grant(
+        &self,
+        label: &str,
+        request: &Request<Vec<u8>>,
+    ) -> Option<Arc<super::local_stream::Grant>> {
+        let uri = request.uri();
+        if label != "main"
+            || !matches!(*request.method(), Method::GET | Method::HEAD)
+            || uri.scheme_str() != Some("booru-preview")
+            || uri.authority()?.as_str() != "localhost"
+            || uri.query().is_some()
+        {
+            return None;
+        }
+        let key = uri.path().strip_prefix("/media/")?;
+        self.local
+            .as_ref()
+            .filter(|grant| grant.key == key)
+            .cloned()
+    }
+
     pub fn contains(&self, key: &str) -> bool {
         self.visible.values().any(|(s, _)| s == key)
     }

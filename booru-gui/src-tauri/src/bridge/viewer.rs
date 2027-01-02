@@ -88,6 +88,20 @@ impl Session {
                 .session_bookmark_post(self.id()?, selected)
                 .map_err(|_| Error::UnknownSelection)?;
         }
+        Ok(self.claim_view(key))
+    }
+
+    pub(super) fn end_local_player(&mut self) {
+        if self
+            .native
+            .as_ref()
+            .is_some_and(|o| o.selection.starts_with("local:"))
+        {
+            self.end_view();
+        }
+    }
+
+    fn claim_view(&mut self, key: &str) -> Lease {
         let lease = Lease(
             Arc::new(AtomicBool::new(true)),
             self.native.as_ref().map(|old| Arc::downgrade(&old.lease.0)),
@@ -111,7 +125,7 @@ impl Session {
             lease: lease.clone(),
             task: None,
         });
-        Ok(lease)
+        lease
     }
 
     pub(super) fn update_viewer_preferences(
@@ -156,6 +170,7 @@ impl Session {
     }
     pub(super) fn check_inline(&mut self, visible: &[String], focus: Option<&str>) {
         if let Some(o) = &self.native
+            && !o.selection.starts_with("local:")
             && let Some(feed) = o.inline
             && (!visible.contains(&o.selection)
                 || if feed {
@@ -268,6 +283,108 @@ pub(crate) fn failure(error: &ViewerError) -> String {
     }
 }
 
+async fn local_movie(
+    window: WebviewWindow,
+    scope: String,
+    token: &str,
+    menu: Menu,
+    bounds: Bounds,
+) -> Result<Reply> {
+    if !bounds.valid() || bounds.feed || !menu.items.is_empty() {
+        return Err(Error::InvalidArguments);
+    }
+    Capabilities::current().video.require()?;
+    let bridge = window.state::<Bridge>();
+    let media = bridge.with_client(&scope, |s| s.previews.lock().unwrap().local_movie(token))?;
+    let stream = super::bookmarks::worker(move || {
+        playback::Stream::local(media).map_err(|_| Error::FileChanged)
+    })
+    .await?;
+    let key = format!("local:{token}");
+    let revision = menu.revision;
+    let (owner, prefs, mut playback, events) = bridge.with_client(&scope, |s| {
+        s.previews.lock().unwrap().local_movie(token)?;
+        let events = s.events.clone().ok_or(Error::Stale)?;
+        let settings = s.preferences.snapshot().preferences;
+        s.end_local_player();
+        let owner = s.claim_view(&key);
+        let view = s.native.as_mut().unwrap();
+        view.inline = Some(false);
+        view.revision = revision;
+        Ok((
+            owner,
+            (settings.viewer, surface::NativeStyle::new(&settings)),
+            settings.playback,
+            events,
+        ))
+    })?;
+    playback.external = false;
+    playback.controls = true;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
+    let (send, recv) = tokio::sync::oneshot::channel();
+    let main = window.clone();
+    let lease = owner.clone();
+    let target = key.clone();
+    window
+        .run_on_main_thread(move || {
+            let ok = lease.valid()
+                && surface::show(
+                    &main,
+                    lease.clone(),
+                    target,
+                    false,
+                    prefs,
+                    menu,
+                    tx,
+                    Some(bounds),
+                )
+                .is_some();
+            if ok {
+                surface::play(
+                    &lease,
+                    ViewerStep::Original,
+                    Input::Movie(stream),
+                    playback,
+                    false,
+                    true,
+                );
+            }
+            let _ = send.send(ok);
+        })
+        .map_err(|_| Error::Unavailable)?;
+    let shown = recv.await.unwrap_or(false);
+    bridge.with_client(&scope, |s| {
+        let view = s
+            .native
+            .as_mut()
+            .filter(|o| o.lease.same(&owner))
+            .ok_or(Error::Stale)?;
+        if !shown {
+            s.end_view();
+            return Err(Error::Unavailable);
+        }
+        view.task = Some(Subscription(tokio::spawn(async move {
+            while let Some(action) = rx.recv().await {
+                if !owner.valid() {
+                    break;
+                }
+                if matches!(
+                    action.as_str(),
+                    "close" | "previous" | "next" | "viewer" | "fullscreen"
+                ) {
+                    let _ = events.send(Event::ViewerAction {
+                        revision,
+                        selection: key.clone(),
+                        action,
+                        detached: false,
+                    });
+                }
+            }
+        })));
+        Ok(Reply::Done)
+    })
+}
+
 static DECODE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 pub(in crate::bridge) async fn open(
@@ -287,6 +404,16 @@ pub(in crate::bridge) async fn open(
     );
     if !menu.valid() {
         return Err(Error::InvalidArguments);
+    }
+    if let Some(token) = key.strip_prefix("local:") {
+        return local_movie(
+            window,
+            scope,
+            token,
+            menu,
+            bounds.ok_or(Error::InvalidArguments)?,
+        )
+        .await;
     }
     let revision = menu.revision;
     let bridge = window.state::<Bridge>();
@@ -474,21 +601,25 @@ pub(in crate::bridge) async fn open(
                         Err("missing_libmpv".into())
                     }
                     Ok(Media::Video(video)) if !playback.external => {
-                        let stream = playback::Stream::new(video);
-                        let current = active.clone();
-                        gtk::glib::idle_add_once(move || {
-                            surface::play(
-                                &current,
-                                step,
-                                Input::Movie(stream),
-                                playback,
-                                private,
-                                !explicit && !auto && !playback.video[index],
-                            )
-                        });
-                        ready = true;
-                        failed = None;
-                        continue;
+                        match playback::Stream::new(video, private) {
+                            Err(_) => Err("stream_storage".into()),
+                            Ok(stream) => {
+                                let current = active.clone();
+                                gtk::glib::idle_add_once(move || {
+                                    surface::play(
+                                        &current,
+                                        step,
+                                        Input::Movie(stream),
+                                        playback,
+                                        private,
+                                        !explicit && !auto && !playback.video[index],
+                                    )
+                                });
+                                ready = true;
+                                failed = None;
+                                continue;
+                            }
+                        }
                     }
                     Ok(Media::Video(_))
                         if explicit
@@ -499,7 +630,7 @@ pub(in crate::bridge) async fn open(
                     }
                     Ok(Media::Video(video)) if explicit && !private => {
                         use std::io::Write;
-                        let file = match playback::memory() {
+                        let file = match tempfile::tempfile() {
                             Ok(mut file) => video
                                 .receive(|part| {
                                     file.write_all(part).map_err(|_| ViewerError::Invalid)
@@ -668,5 +799,61 @@ fn retry_step(name: &str, failed: Option<ViewerStep>) -> Option<ViewerStep> {
         "retry_sample" => Some(ViewerStep::Sample),
         "retry_original" => Some(ViewerStep::Original),
         _ => failed,
+    }
+}
+
+#[test]
+#[ignore = "requires a synthetic fast-start 45s MP4 over 64 MiB"]
+fn playback_large_local_seek_and_resume() {
+    use crate::playback::{Stream, Transport, Update};
+    use std::time::{Duration, Instant};
+    let path = std::path::PathBuf::from(std::env::var("BOORU_TEST_CLIP").unwrap());
+    let file = std::fs::File::open(&path).unwrap();
+    let media = booru_storage::LocalMediaFile::capture(path, &file).unwrap();
+    assert!(media.size > 64 << 20);
+    let stream = Stream::local(media).unwrap();
+    let owner = Lease(
+        Arc::new(AtomicBool::new(true)),
+        None,
+        Arc::new(AtomicBool::new(true)),
+    );
+    let mut t = Transport::start(Input::Movie(stream), owner, Default::default(), false, true);
+    t.controls.width = 1280;
+    t.controls.height = 720;
+    t.controls.mute = true;
+    t.flush();
+    let start = Instant::now();
+    let mut seek = false;
+    let mut playing = false;
+    let mut frames = 0;
+    let mut last = None;
+    let mut max_gap = Duration::ZERO;
+    loop {
+        assert!(start.elapsed().as_secs() < 15);
+        match t.updates.recv_timeout(Duration::from_secs(4)).unwrap() {
+            Update::Error(e) => panic!("{e}"),
+            Update::MovieFrame { .. } if playing => {
+                frames += 1;
+                if let Some(previous) = last.replace(Instant::now()) {
+                    max_gap = max_gap.max(previous.elapsed());
+                }
+            }
+            Update::Time(pos, len) if len > 44. => {
+                if !seek {
+                    seek = true;
+                    t.controls.seek = Some(38.);
+                    t.flush();
+                } else if !playing && (pos - 38.).abs() < 0.2 {
+                    playing = true;
+                    t.controls.toggle();
+                    t.flush();
+                } else if playing && pos >= 42. {
+                    eprintln!("1280x720 frames={frames} max_gap={max_gap:?} position={pos}");
+                    assert!(frames > 0);
+                    break;
+                }
+            }
+            _ => (),
+        }
     }
 }

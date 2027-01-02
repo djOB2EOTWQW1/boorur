@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     AppConfig, AppPaths, Maintenance, MaintenanceError, PreferenceStore, RuleStore,
     history::backup_favorites,
+    local_media::{LocalMediaFile, decode_path, encode_path, open_regular},
     maintenance::{
         Stage, copy_file, copy_optional, copy_tree, entry, new_destination, read_database,
         settings_files, snapshot, tree_files, validate_database,
@@ -52,9 +53,9 @@ impl Maintenance {
             copy_optional(source, &target)?;
         }
         clear_backup_download_override(&output)?;
-        copy_portable_metadata(&source, &output)?;
         backup_favorites(&source, &output)?;
         copy_tree(&source.downloads_dir(), &output.downloads_dir())?;
+        copy_portable_metadata(&source, &output)?;
 
         validate_profile(&output)?;
         let manifest = Manifest {
@@ -98,6 +99,7 @@ pub fn restore_profile(backup: &Path, destination: &Path) -> Result<AppPaths, Ma
         return Err(MaintenanceError::InvalidBackup);
     }
     validate_profile(&output)?;
+    restore_bindings(&output, &profile_at(&destination))?;
     stage.publish(&destination)?;
     Ok(profile_at(&destination))
 }
@@ -113,6 +115,9 @@ fn copy_portable_metadata(source: &AppPaths, output: &AppPaths) -> Result<(), Ma
     snapshot(&source_file, &sanitized)?;
     {
         let db = rusqlite::Connection::open(&sanitized)?;
+        if version(&db)? == 7 {
+            copy_bindings(&db, source, &output.downloads_dir(), true)?;
+        }
         db.execute_batch(
             "UPDATE posts SET preview_url = NULL, original_url = NULL
              WHERE preview_url IS NOT NULL OR original_url IS NOT NULL;
@@ -130,7 +135,7 @@ fn validate_profile(paths: &AppPaths) -> Result<(), MaintenanceError> {
     if let Some(db) = read_database(&path)? {
         validate_database(&db, &path)?;
         let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
-        if !(1..=6).contains(&version)
+        if !(1..=7).contains(&version)
             || db
                 .prepare(
                     "SELECT 1 FROM posts WHERE preview_url IS NOT NULL OR original_url IS NOT NULL",
@@ -166,21 +171,11 @@ fn index(root: &Path) -> Result<Vec<BackupFile>, MaintenanceError> {
         {
             return Err(MaintenanceError::InvalidBackup);
         }
-        let mut file = fs::File::open(root.join(&path))?;
-        let mut digest = Sha256::new();
-        let mut buffer = [0; 64 * 1024];
-        let mut total = 0;
-        loop {
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            total += count as u64;
-            digest.update(&buffer[..count]);
-        }
+        let file = fs::File::open(root.join(&path))?;
+        let (total, sha256) = digest(&file)?;
         files.push(BackupFile {
             bytes: total,
-            sha256: digest.finalize().into(),
+            sha256,
             path,
         });
     }
@@ -197,4 +192,137 @@ fn read_manifest(root: &Path) -> Result<Manifest, MaintenanceError> {
         return Err(MaintenanceError::InvalidBackup);
     }
     Ok(manifest)
+}
+
+fn version(db: &rusqlite::Connection) -> Result<i32, MaintenanceError> {
+    Ok(db.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+fn digest(mut file: &fs::File) -> std::io::Result<(u64, [u8; 32])> {
+    let mut sha = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    let mut total = 0;
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        sha.update(&buffer[..count]);
+    }
+    Ok((total, sha.finalize().into()))
+}
+
+// The portable database stores a UTF-8 relative path and a content digest.
+// File IDs only have meaning on the volume on which they were captured.
+pub(crate) fn copy_bindings(
+    db: &rusqlite::Connection,
+    source: &AppPaths,
+    destination: &Path,
+    portable: bool,
+) -> Result<(), MaintenanceError> {
+    if version(db)? < 7 {
+        return Ok(());
+    }
+    let root = source.downloads_dir().canonicalize().ok();
+    let mut stmt = db.prepare("SELECT id, path, size, identity FROM local_media")?;
+    let entries = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, [u8; 8]>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, path, size, identity) in entries {
+        let media = LocalMediaFile {
+            path: decode_path(path)?,
+            size: u64::from_be_bytes(size),
+            identity,
+        };
+        let relative = root
+            .as_ref()
+            .and_then(|base| media.path.strip_prefix(base).ok());
+        let Some((relative, file)) = relative
+            .filter(|path| destination.join(path).is_file())
+            .and_then(|path| media.open_matching().ok().map(|file| (path, file)))
+        else {
+            // Moving downloads must leave external and unavailable entries intact.
+            if portable {
+                db.execute("DELETE FROM local_media WHERE id = ?1", [id])?;
+            }
+            continue;
+        };
+        let path = destination.join(relative);
+        let copied = open_regular(&path)?;
+        let target = LocalMediaFile::capture(path, &copied)?;
+        let (_, hash) = digest(&file)?;
+        if digest(&copied)?.1 != hash || !media.matches(&file)? || !target.matches(&copied)? {
+            return Err(MaintenanceError::Changed(media.path));
+        }
+        let (path, identity) = if portable {
+            let path = relative
+                .iter()
+                .map(|part| part.to_str().ok_or(MaintenanceError::InvalidBackup))
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/");
+            (path.into_bytes(), hash.to_vec())
+        } else {
+            (encode_path(&target.path), target.identity)
+        };
+        db.execute(
+            "UPDATE local_media SET path = ?1, identity = ?2 WHERE id = ?3",
+            (path, identity, id),
+        )?;
+    }
+    Ok(())
+}
+
+fn restore_bindings(staged: &AppPaths, destination: &AppPaths) -> Result<(), MaintenanceError> {
+    if !staged.metadata_file().exists() {
+        return Ok(());
+    }
+    let mut db = rusqlite::Connection::open(staged.metadata_file())?;
+    if version(&db)? < 7 {
+        return Ok(());
+    }
+    let tx = db.transaction()?;
+    let entries = tx
+        .prepare("SELECT id, path, size, identity FROM local_media")?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Vec<u8>>(1)?,
+                row.get::<_, [u8; 8]>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (id, path, size, hash) in entries {
+        let relative = String::from_utf8(path).map_err(|_| MaintenanceError::InvalidBackup)?;
+        let relative = Path::new(&relative);
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(MaintenanceError::InvalidBackup);
+        }
+        let file = open_regular(&staged.downloads_dir().join(relative))?;
+        let media = LocalMediaFile::capture(destination.downloads_dir().join(relative), &file)?;
+        if media.size != u64::from_be_bytes(size)
+            || digest(&file)?.1.as_slice() != hash
+            || !media.matches(&file)?
+        {
+            return Err(MaintenanceError::InvalidBackup);
+        }
+        tx.execute(
+            "UPDATE local_media SET path = ?1, identity = ?2 WHERE id = ?3",
+            (encode_path(&media.path), media.identity, id),
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }

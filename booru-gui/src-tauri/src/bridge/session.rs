@@ -1,5 +1,7 @@
 #[path = "bookmarks.rs"]
 pub(super) mod bookmarks;
+#[path = "local_media.rs"]
+mod local_media;
 #[path = "preferences.rs"]
 pub(super) mod preferences;
 #[path = "rules.rs"]
@@ -152,6 +154,7 @@ pub struct Session {
     report: Option<(String, String, std::sync::Arc<str>)>,
     cache: booru_storage::DiskThumbnailCache,
     library_revision: u64,
+    media_choices: local_media::Choices,
     bookmark_inspection: bookmarks::Inspection,
     bookmark_commit: Option<Arc<Mutex<bool>>>,
     layout: tabs::Layout,
@@ -206,6 +209,7 @@ impl Session {
             report: None,
             cache,
             library_revision: 0,
+            media_choices: Default::default(),
             bookmark_inspection: bookmarks::Inspection::default(),
             bookmark_commit: None,
             active: 0,
@@ -544,6 +548,7 @@ impl Session {
         }
     }
     fn retire(&mut self) {
+        self.previews.lock().unwrap().clear_local();
         if let Ok(site) = self.site() {
             site.cancel_page();
         }
@@ -947,7 +952,13 @@ impl Session {
         let clock = Arc::new(booru_storage::local_download_date);
         let id = if key.starts_with("bookmark:") {
             let post = self.live_bookmark(key)?.clone();
-            self.facade.enqueue_bookmarked_post(post, options, clock)?
+            let privacy = if self.tab.private {
+                booru_core::Privacy::Private
+            } else {
+                booru_core::Privacy::Normal
+            };
+            self.facade
+                .enqueue_bookmark_with_privacy(post, options, clock, privacy)?
         } else {
             let post = self.downloadable(key)?;
             self.facade
@@ -1149,7 +1160,15 @@ impl Session {
                 self.end_view();
                 Ok(Reply::Done)
             }
-            Command::BookmarkPrepare { .. }
+            Command::LocalMediaDiscard { key } => self.discard_media(&key),
+            Command::LocalMediaView { .. }
+            | Command::LocalMediaList { .. }
+            | Command::LocalMediaOpen { .. }
+            | Command::LocalMediaScan
+            | Command::LocalMediaImport { .. }
+            | Command::LocalMediaRelink { .. }
+            | Command::LocalMediaAddDownload { .. }
+            | Command::BookmarkPrepare { .. }
             | Command::BookmarkSave { .. }
             | Command::BookmarkList { .. }
             | Command::BookmarkKeys { .. }
