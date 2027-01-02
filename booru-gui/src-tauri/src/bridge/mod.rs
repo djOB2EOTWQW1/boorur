@@ -246,7 +246,8 @@ impl Bridge {
 
     async fn call(&self, client: &str, command: Command) -> Result<Reply> {
         match command {
-            cmd @ (Command::LocalMediaView { .. }
+            cmd @ (Command::LocalMediaPreview { .. }
+            | Command::LocalMediaView { .. }
             | Command::LocalMediaList { .. }
             | Command::LocalMediaOpen { .. }
             | Command::LocalMediaImport { .. }
@@ -396,6 +397,11 @@ async fn bridge_call(
     let label = window.label();
     if label == "settings" {
         match command {
+            Command::CloseSettings => {
+                state.with_settings(&client, |_| Ok(()))?;
+                window.close().map_err(|_| Error::Unavailable)?;
+                return Ok(Reply::Done);
+            }
             Command::Service { action } => {
                 return session::storage::run(window, &state, &client, action).await;
             }

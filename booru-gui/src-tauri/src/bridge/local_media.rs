@@ -133,7 +133,7 @@ fn describe(entry: LocalMediaEntry) -> Value {
         "name": file.path.file_name().unwrap_or_default().to_string_lossy(),
         "path": file.path.to_string_lossy(), "bytes": file.size.to_string(),
         "rating": dto::name(entry.post.rating), "status": status,
-        "tags": entry.post.tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>(),
+        "tags": dto::tags(&entry.post),
     })
 }
 
@@ -294,7 +294,9 @@ impl Bridge {
         let _guard = self.library.lock().await;
         if matches!(cmd, Command::LocalMediaView { .. }) {
             self.with_client(client, |s| {
-                s.clear_local_view();
+                #[cfg(target_os = "linux")]
+                s.end_local_player();
+                s.previews.lock().unwrap().clear_view();
                 Ok(())
             })?;
             if matches!(cmd, Command::LocalMediaView { id: None }) {
@@ -322,6 +324,25 @@ impl Bridge {
                     entries.truncate(PAGE_SIZE);
                     Ok(Reply::Library(json!({"entries": entries.into_iter().map(describe).collect::<Vec<_>>(), "more":more})))
                 }).await?
+            }
+            Command::LocalMediaPreview { id: key, binding } => {
+                let grant = worker(move || {
+                    let entry = db
+                        .local_media_entry(id(&key)?, |site| ratings(&prefs, site))
+                        .map_err(|_| Error::FileFailed)?
+                        .ok_or(Error::AccessDenied)?;
+                    if binding != entry.file.binding_version() {
+                        return Err(Error::Stale);
+                    }
+                    open::local_file(&entry.file, false)?;
+                    crate::bridge::local_stream::Grant::new(entry.file)
+                })
+                .await?;
+                self.with_client(client, |s| {
+                    s.check_media(revision)?;
+                    let (key, uri, video) = s.previews.lock().unwrap().local_tile(grant)?;
+                    Ok(Reply::Library(json!({"key":key,"uri":uri,"video":video})))
+                })?
             }
             Command::LocalMediaView { id: Some(key) } => {
                 let file = worker(move || {

@@ -67,6 +67,13 @@ pub enum Command {
         query: String,
         before: Option<String>,
     },
+    LocalMediaPreview {
+        id: String,
+        binding: String,
+    },
+    LocalMediaRelease {
+        key: String,
+    },
     LocalMediaView {
         id: Option<String>,
     },
@@ -177,6 +184,7 @@ pub enum Command {
         tag: String,
     },
     OpenSettings,
+    CloseSettings,
     SwitchSite {
         site: String,
     },
@@ -194,7 +202,6 @@ pub enum Command {
     DraftTab {
         site: String,
         tags: Vec<String>,
-        private: bool,
     },
     Reorder {
         keys: Vec<String>,
@@ -206,9 +213,7 @@ pub enum Command {
         #[serde(default)]
         display: DisplayOptions,
     },
-    NewTab {
-        private: bool,
-    },
+    NewTab {},
     Activate {
         tab: String,
     },
@@ -309,7 +314,6 @@ pub struct Entry {
     pub key: String,
     pub site: Option<String>,
     pub tags: Vec<String>,
-    pub private: bool,
     pub pending: bool,
     pub unloaded: bool,
 }
@@ -378,7 +382,6 @@ pub enum Reply {
         opened: bool,
         tab: String,
         tabs: Vec<String>,
-        private: bool,
         context: String,
         ratings: Ratings,
         posts: Vec<Post>,
@@ -688,14 +691,7 @@ impl Post {
             selection,
             returned: false,
             post: (&p.id).into(),
-            tags: p
-                .tags
-                .iter()
-                .map(|t| TagInfo {
-                    name: t.as_str().to_owned(),
-                    category: category(t.category.as_ref()),
-                })
-                .collect(),
+            tags: tags(p),
             media: (&p.media).into(),
             playback_kind: match booru_api::playback::kind(p) {
                 Some(booru_core::MediaKind::Video) => Some("video"),
@@ -912,9 +908,18 @@ impl From<&booru_core::TabView> for DisplayOptions {
 }
 
 #[derive(Debug, Serialize)]
-struct TagInfo {
+pub(super) struct TagInfo {
     name: String,
     category: Option<&'static str>,
+}
+pub(super) fn tags(post: &booru_core::Post) -> Vec<TagInfo> {
+    post.tags
+        .iter()
+        .map(|t| TagInfo {
+            name: t.as_str().to_owned(),
+            category: category(t.category.as_ref()),
+        })
+        .collect()
 }
 fn category(c: Option<&booru_core::TagCategory>) -> Option<&'static str> {
     use booru_core::TagCategory::*;

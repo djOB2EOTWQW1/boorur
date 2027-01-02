@@ -27,6 +27,7 @@ struct Entry {
 
 #[derive(Default)]
 pub struct Registry {
+    tiles: HashMap<String, Arc<super::local_stream::Grant>>,
     local: Option<Arc<super::local_stream::Grant>>,
     generation: u64,
     focus: Option<String>,
@@ -40,7 +41,34 @@ pub struct Registry {
 }
 
 impl Registry {
+    pub fn release_tile(&mut self, key: &str) {
+        if let Some(grant) = self.tiles.remove(key) {
+            grant.revoke();
+        }
+    }
+
+    pub fn local_tile(
+        &mut self,
+        grant: super::local_stream::Grant,
+    ) -> Result<(String, String, bool)> {
+        if self.tiles.len() >= 8 {
+            return Err(Error::PreviewCapacity);
+        }
+        let key = grant.key.clone();
+        let uri = preview_uri(&format!("media/{key}"));
+        let video = grant.video();
+        self.tiles.insert(key.clone(), Arc::new(grant));
+        Ok((key, uri, video))
+    }
+
     pub fn clear_local(&mut self) {
+        for (_, grant) in self.tiles.drain() {
+            grant.revoke();
+        }
+        self.clear_view();
+    }
+
+    pub fn clear_view(&mut self) {
         if let Some(grant) = self.local.take() {
             grant.revoke();
         }
@@ -56,7 +84,7 @@ impl Registry {
     }
 
     pub fn local_view(&mut self, grant: super::local_stream::Grant) -> (String, bool) {
-        self.clear_local();
+        self.clear_view();
         let uri = preview_uri(&format!("media/{}", grant.key));
         let video = grant.video();
         self.local = Some(Arc::new(grant));
@@ -81,6 +109,7 @@ impl Registry {
         self.local
             .as_ref()
             .filter(|grant| grant.key == key)
+            .or_else(|| self.tiles.get(key))
             .cloned()
     }
 

@@ -316,6 +316,12 @@ async fn batch_download_uses_each_adapter_and_applies_one_set_of_preferences() {
         let page = c.call(json!({
             "op":"search","context":open["context"],"revision":1,"tags":["panelquality"],"page":1,"size":50
         })).await.unwrap();
+        assert_eq!(
+            page["posts"][0]["tags"],
+            json!([
+            {"name":"panelquality","category":null},{"name":"sky","category":"artist"},
+            {"name":"ink","category":"general"},{"name":"sky","category":"artist"}])
+        );
         let selection = |number: &str| {
             page["posts"]
                 .as_array()
@@ -362,6 +368,17 @@ async fn batch_download_uses_each_adapter_and_applies_one_set_of_preferences() {
                 })
             })
             .await;
+        let library = c
+            .call(json!({"op":"local_media_list","query":"sky"}))
+            .await
+            .unwrap();
+        let local = library["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["post"]["site"] == site)
+            .unwrap();
+        assert_eq!(local["tags"], page["posts"][0]["tags"]);
         for (job, quality) in saved["jobs"].as_array().unwrap()[index * 2..]
             .iter()
             .zip(["sample", "original"])
@@ -393,9 +410,7 @@ async fn batch_permissions_expire_but_selection_scope_survives_tab_switch_and_pa
         .await
         .unwrap();
     assert_eq!(more["selection_scope"], page["selection_scope"]);
-    c.call(json!({"op":"new_tab","private":false}))
-        .await
-        .unwrap();
+    c.call(json!({"op":"new_tab"})).await.unwrap();
     let restored = c
         .call(json!({"op":"activate","tab":resumed["tab"]}))
         .await
@@ -818,10 +833,7 @@ async fn tab_switch_rekeys_the_same_post_and_preserves_continuation() {
     let key = &a["posts"][0]["selection"];
     let uri = c.ready(key, 1).await;
     let first = c.call(json!({"op":"resume"})).await.unwrap();
-    let second = c
-        .call(json!({"op":"new_tab","private":true}))
-        .await
-        .unwrap();
+    let second = c.call(json!({"op":"new_tab"})).await.unwrap();
     assert_eq!(c.status(&uri), 404);
     let ctx2 = c.open().await;
     let page = c.page(&ctx2, 1).await;
@@ -995,9 +1007,7 @@ async fn immediate_continuation_after_switch_does_not_wait_for_retired_request()
         .bridge
         .with_client(&c.scope(), |s| s.load_more(ctx.as_str().unwrap(), 2, 1))
         .unwrap();
-    c.call(json!({"op":"new_tab","private":false}))
-        .await
-        .unwrap();
+    c.call(json!({"op":"new_tab"})).await.unwrap();
     let restored = c.call(json!({"op":"activate","tab":"0"})).await.unwrap();
     c.call(json!({"op":"load_more","after":1,"revision":3,"context":restored["context"]}))
         .await
@@ -1216,22 +1226,6 @@ async fn records_only_confirmed_normal_searches_and_preserves_favorite_tags_on_c
         .await
         .unwrap();
     assert_eq!(saved["recent"], json!([["sky"]]));
-    c.call(json!({"op":"new_tab","private":true}))
-        .await
-        .unwrap();
-    let private = c.open().await;
-    c.call(
-        json!({"op":"search","context":private,"revision":1,"tags":["private"],
-        "record_history":true,"page":1,"size":50}),
-    )
-    .await
-    .unwrap();
-
-    let confidential = c
-        .call(json!({"op":"search_choices","context":private}))
-        .await
-        .unwrap();
-    assert_eq!(confidential["recent"], json!([]));
     let mut history =
         booru_storage::History::open(&paths, booru_storage::HistoryPolicy::Forever, 0).unwrap();
     let recent = history.recent(0).unwrap();
@@ -1366,7 +1360,7 @@ async fn dormant_child_duplicate_and_reopen_use_new_permissions() {
     let ctx = c.open().await;
     let a = c.page(&ctx, 1).await;
     let draft = c
-        .call(json!({"op":"draft_tab","site":"yande.re","tags":["sky"],"private":false}))
+        .call(json!({"op":"draft_tab","site":"yande.re","tags":["sky"]}))
         .await
         .unwrap();
     assert_eq!(draft["entries"].as_array().unwrap().len(), 2);
@@ -1492,9 +1486,7 @@ async fn background_account_change_keeps_query_without_posts() {
         .unwrap();
     c.call(json!({"op":"search","context":opened["context"],"revision":1,"tags":["sky"],"page":1,"size":50})).await.unwrap();
     let original = c.call(json!({"op":"resume"})).await.unwrap();
-    c.call(json!({"op":"new_tab","private":false}))
-        .await
-        .unwrap();
+    c.call(json!({"op":"new_tab"})).await.unwrap();
     c.bridge
         .with_client(&c.scope(), |s| Ok(s.account_changed()))
         .unwrap();
@@ -1511,7 +1503,7 @@ async fn duplicating_a_parked_draft_leaves_the_source_dormant() {
     let c = Client::new();
     c.open().await;
     let draft = c
-        .call(json!({"op":"draft_tab","site":"gelbooru","tags":["sky"],"private":true}))
+        .call(json!({"op":"draft_tab","site":"gelbooru","tags":["sky"]}))
         .await
         .unwrap();
     let key = &draft["entries"][1]["key"];
@@ -1519,7 +1511,7 @@ async fn duplicating_a_parked_draft_leaves_the_source_dormant() {
         .call(json!({"op":"duplicate_tab","tab":key}))
         .await
         .unwrap();
-    assert_eq!(copy["private"], true);
+    assert!(copy.get("private").is_none());
     assert_eq!(copy["entries"][1]["pending"], true);
     assert_eq!(copy["entries"][2]["pending"], true);
     assert_eq!(copy["entries"][2]["tags"], json!(["sky"]));
@@ -1565,9 +1557,7 @@ async fn favorites_require_current_tag_and_search_choices_respect_context() {
         c.call(req.clone()).await.unwrap()["favorites"],
         json!([tag])
     );
-    c.call(json!({"op":"new_tab","private":true}))
-        .await
-        .unwrap();
+    c.call(json!({"op":"new_tab"})).await.unwrap();
     assert!(c.call(req).await.is_err());
     assert!(c.call(save(tag)).await.is_err());
 }
@@ -1660,9 +1650,7 @@ async fn overlap_fixture_counts_and_two_tabs() {
     c.call(json!({"op":"reveal","shown":true,"token":first["token"]}))
         .await
         .unwrap();
-    c.call(json!({"op":"new_tab","private":false}))
-        .await
-        .unwrap();
+    c.call(json!({"op":"new_tab"})).await.unwrap();
     let second = c.call(search(c.open().await)).await.unwrap();
     assert_eq!(second["posts"].as_array().unwrap().len(), 40);
     let restored = c
@@ -2751,6 +2739,30 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
         assert_eq!(result["entries"][0]["post"]["site"], site);
         assert!(result["entries"][0]["post"]["number"].is_string());
         let row = &result["entries"][0];
+        assert_eq!(row["tags"], page["posts"][0]["tags"]);
+        let thumb = json!({"op":"local_media_preview","id":row["id"],"binding":row["binding"]});
+        let tile = c.call(thumb.clone()).await.unwrap();
+        let tile_alive = |tile: &Value| {
+            let uri = format!(
+                "booru-preview://localhost/media/{}",
+                tile["key"].as_str().unwrap()
+            );
+            let request = Request::get(uri).body(vec![]).unwrap();
+            let registry = c.bridge.previews.lock().unwrap();
+            assert!(registry.local_grant("settings", &request).is_none());
+            registry.local_grant("main", &request).is_some()
+        };
+        assert!(tile_alive(&tile));
+        c.call(json!({"op":"local_media_release","key":tile["key"]}))
+            .await
+            .unwrap();
+        assert!(!tile_alive(&tile));
+        let tile = c.call(thumb).await.unwrap();
+        assert!(
+            c.call(json!({"op":"local_media_preview","id":row["id"],"binding":"stale"}))
+                .await
+                .is_err()
+        );
         let show = json!({"op":"local_media_view","id":row["id"]});
         let image = c.call(show.clone()).await.unwrap();
         let uri = image["uri"].as_str().unwrap();
@@ -2759,7 +2771,7 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
         let next = c.call(show).await.unwrap();
         assert_ne!(next["uri"], uri);
         assert_eq!(row["status"], "ready");
-        for query in [&row["name"], &row["tags"][0]] {
+        for query in [&row["name"], &row["tags"][0]["name"]] {
             let found = c
                 .call(json!({"op":"local_media_list","query":query}))
                 .await
@@ -2779,6 +2791,7 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
         };
         let rev = policy(json!({"op":"policy","site":site})).unwrap()["revision"].clone();
         policy(json!({"op":"change_policy","site":site,"revision":rev,"ratings":[]})).unwrap();
+        assert!(!tile_alive(&tile));
         assert!(matches!(
             c.call(json!({"op":"local_media_view","id":row["id"]}))
                 .await,
@@ -2810,37 +2823,18 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
 
 #[tokio::test]
 #[cfg(any(target_os = "linux", windows))]
-async fn private_download_is_registered_only_by_explicit_queue_action() {
-    let mut c = Client::new();
-    c.call(json!({"op":"new_tab","private":true}))
-        .await
-        .unwrap();
-    let page = c.page(&c.open().await, 1).await;
-    c.call(json!({"op":"enqueue","selection":page["posts"][0]["selection"]}))
-        .await
-        .unwrap();
-    let queue = c
-        .event(|event| event["jobs"][0]["state"]["status"] == "succeeded")
-        .await;
-    assert_eq!(queue["jobs"][0]["can_add_to_library"], true);
-    let list = json!({"op":"local_media_list","query":""});
-    assert_eq!(c.call(list.clone()).await.unwrap()["entries"], json!([]));
-    c.call(json!({"op":"new_tab","private":false}))
-        .await
-        .unwrap();
-    c.call(json!({"op":"local_media_add_download","job_id":"1"}))
-        .await
-        .unwrap();
+async fn removed_tab_commands_cannot_silently_record_private_queries() {
+    let c = Client::new();
+    let before = c.call(json!({"op":"resume"})).await.unwrap();
+    for cmd in [
+        json!({"op":"new_tab","private":true}),
+        json!({"op":"draft_tab","site":"gelbooru","tags":["secret"],"private":true}),
+    ] {
+        assert!(matches!(c.call(cmd).await, Err(Error::InvalidArguments)));
+    }
     assert_eq!(
-        c.call(list).await.unwrap()["entries"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        c.call(json!({"op":"jobs"})).await.unwrap()["jobs"][0]["can_add_to_library"],
-        false
+        before["entries"],
+        c.call(json!({"op":"resume"})).await.unwrap()["entries"]
     );
 }
 

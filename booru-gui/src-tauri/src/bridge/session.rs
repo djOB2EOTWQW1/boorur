@@ -121,7 +121,6 @@ struct Tab {
     site: Option<booru_core::SiteId>,
     id: Option<SessionId>,
     source: Option<Arc<dyn Provider>>,
-    private: bool,
     size: Option<std::num::NonZeroU32>,
     defaults: bool,
     ratings: RatingSelection,
@@ -444,7 +443,6 @@ impl Session {
                 ratings: tab.ratings.clone(),
                 defaults: tab.defaults,
                 site: tab.site.clone(),
-                private: tab.private,
                 ..Default::default()
             };
         }
@@ -472,9 +470,6 @@ impl Session {
 
     fn switch(&mut self, key: u64, tab: Tab) -> Result<Reply> {
         self.ensure_id()?;
-        if !self.tab.private {
-            self.layout.last = Some(self.active.to_string());
-        }
         self.retire();
         if let Some(id) = self.tab.id {
             self.facade.background_session(id);
@@ -509,11 +504,7 @@ impl Session {
                 tags: vec![],
                 ratings: self.tab.ratings.clone(),
             };
-            self.tab.id = Some(if self.tab.private {
-                self.facade.create_private_session(site.clone(), query)
-            } else {
-                self.facade.create_session(site.clone(), query)
-            });
+            self.tab.id = Some(self.facade.create_session(site.clone(), query));
             self.tab.size = Some(size);
         }
         let account = if site.as_str() == "gelbooru" {
@@ -565,7 +556,6 @@ impl Session {
             self.facade.close_session(id);
         }
         self.tab = Tab {
-            private: self.tab.private,
             context: self.epoch,
             ratings: self.tab.ratings.clone(),
             ..Default::default()
@@ -648,7 +638,6 @@ impl Session {
             opened: self.tab.source.is_some(),
             tab: self.active.to_string(),
             tabs,
-            private: self.tab.private,
             posts: self.collect_posts(),
             context: self.tab.context.to_string(),
             ratings: self.display_ratings(),
@@ -952,13 +941,7 @@ impl Session {
         let clock = Arc::new(booru_storage::local_download_date);
         let id = if key.starts_with("bookmark:") {
             let post = self.live_bookmark(key)?.clone();
-            let privacy = if self.tab.private {
-                booru_core::Privacy::Private
-            } else {
-                booru_core::Privacy::Normal
-            };
-            self.facade
-                .enqueue_bookmark_with_privacy(post, options, clock, privacy)?
+            self.facade.enqueue_bookmarked_post(post, options, clock)?
         } else {
             let post = self.downloadable(key)?;
             self.facade
@@ -1161,7 +1144,12 @@ impl Session {
                 Ok(Reply::Done)
             }
             Command::LocalMediaDiscard { key } => self.discard_media(&key),
-            Command::LocalMediaView { .. }
+            Command::LocalMediaRelease { key } => {
+                self.previews.lock().unwrap().release_tile(&key);
+                Ok(Reply::Done)
+            }
+            Command::LocalMediaPreview { .. }
+            | Command::LocalMediaView { .. }
             | Command::LocalMediaRemove { .. }
             | Command::LocalMediaList { .. }
             | Command::LocalMediaOpen { .. }
@@ -1199,6 +1187,7 @@ impl Session {
             Command::Service { .. }
             | Command::PickPreferenceFolder
             | Command::ClearHistory
+            | Command::CloseSettings
             | Command::OpenSettings
             | Command::SwitchSite { .. } => Err(Error::AccessDenied),
             Command::SearchChoices { context } if context == self.tab.context.to_string() => {
@@ -1234,26 +1223,16 @@ impl Session {
                 Ok(self.context())
             }
             Command::Policy { .. } | Command::ChangePolicy { .. } => Err(Error::AccessDenied),
-            Command::NewTab { private } => {
+            Command::NewTab {} => {
                 let key = self.layout.allocate();
-                self.switch(
-                    key,
-                    Tab {
-                        private,
-                        ..Default::default()
-                    },
-                )
+                self.switch(key, Tab::default())
             }
             Command::Activate { tab } => {
                 let other = self.parked.remove(&tab).ok_or(Error::Stale)?;
                 self.switch(tab.parse().map_err(|_| Error::Stale)?, other)
             }
             Command::DropTab { tab } => self.close_parked(tab),
-            Command::DraftTab {
-                site,
-                tags,
-                private,
-            } => self.draft(site, tags, private),
+            Command::DraftTab { site, tags } => self.draft(site, tags),
             Command::Reorder { keys } => self.reorder(keys),
             Command::Remember {
                 anchor,

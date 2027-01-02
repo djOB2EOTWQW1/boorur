@@ -173,7 +173,7 @@ fn list(
     let rows = posts
         .into_iter()
         .map(|post| {
-            let tags = post.tags.iter().map(|t| t.as_str()).collect::<Vec<_>>();
+            let tags = dto::tags(&post);
             json!({"key":post_key(&post.id),"rating":dto::name(post.rating),"tags":tags})
         })
         .collect::<Vec<_>>();
@@ -604,7 +604,7 @@ impl Bridge {
                         .lock()
                         .unwrap()
                         .bookmark_focus(&post_key(&post.id), image);
-                    let tags = post.tags.iter().map(|tag| tag.as_str()).collect::<Vec<_>>();
+                    let tags = dto::tags(&post);
                     let reply = json!({
                         "selection": permission,
                         "image": image,

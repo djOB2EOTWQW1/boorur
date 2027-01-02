@@ -269,13 +269,13 @@ async fn restart(
     let (prompt, buttons) = match language {
         Language::English => (
             format!(
-                "Restart boorur and write to {path}? Existing data will be kept. Private tabs and queue history will close."
+                "Restart boorur and write to {path}? Existing data will be kept. The download queue history will be cleared."
             ),
             MessageDialogButtons::OkCancel,
         ),
         Language::Russian => (
             format!(
-                "Перезапустить boorur и записать данные в {path}? Существующие данные сохранятся. Приватные вкладки и история очереди закроются."
+                "Перезапустить boorur и записать данные в {path}? Существующие данные сохранятся. История очереди загрузок очистится."
             ),
             MessageDialogButtons::OkCancelCustom("Продолжить".into(), "Отмена".into()),
         ),

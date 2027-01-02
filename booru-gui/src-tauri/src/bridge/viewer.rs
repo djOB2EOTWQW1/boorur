@@ -418,8 +418,8 @@ pub(in crate::bridge) async fn open(
     let revision = menu.revision;
     let bridge = window.state::<Bridge>();
     let caps = Capabilities::current();
-    let (lease, prefs, events, mut plan, preview, playback, private, index, auto) = bridge
-        .with_client(&scope, |s| {
+    let (lease, prefs, events, mut plan, preview, playback, index, auto) =
+        bridge.with_client(&scope, |s| {
             let settings = s.preferences.snapshot();
             let prefs = settings.preferences.viewer;
             let playback = settings.preferences.playback;
@@ -457,9 +457,6 @@ pub(in crate::bridge) async fn open(
                     return Err(Error::AccessDenied);
                 }
                 if kind == Some(booru_core::MediaKind::Video) {
-                    if playback.external && s.tab.private {
-                        return Err(Error::AccessDenied);
-                    }
                     video_support.require()?;
                 }
                 if post.download_url().is_err() {
@@ -489,7 +486,6 @@ pub(in crate::bridge) async fn open(
                 plan,
                 preview,
                 playback,
-                s.tab.private,
                 index,
                 auto,
             ))
@@ -535,7 +531,6 @@ pub(in crate::bridge) async fn open(
                     let _ = handle.state::<Bridge>().with_client(&caller, |s| {
                         let snapshot = s.preferences.snapshot();
                         if valid.valid()
-                            && !s.tab.private
                             && snapshot.preferences.playback.remember
                             && snapshot.preferences.playback.volume != volume
                         {
@@ -601,7 +596,7 @@ pub(in crate::bridge) async fn open(
                         Err("missing_libmpv".into())
                     }
                     Ok(Media::Video(video)) if !playback.external => {
-                        match playback::Stream::new(video, private) {
+                        match playback::Stream::new(video, false) {
                             Err(_) => Err("stream_storage".into()),
                             Ok(stream) => {
                                 let current = active.clone();
@@ -611,7 +606,7 @@ pub(in crate::bridge) async fn open(
                                         step,
                                         Input::Movie(stream),
                                         playback,
-                                        private,
+                                        false,
                                         !explicit && !auto && !playback.video[index],
                                     )
                                 });
@@ -622,13 +617,11 @@ pub(in crate::bridge) async fn open(
                         }
                     }
                     Ok(Media::Video(_))
-                        if explicit
-                            && !private
-                            && caps.external_player != Availability::Available =>
+                        if explicit && caps.external_player != Availability::Available =>
                     {
                         Err("missing_external_mpv".into())
                     }
-                    Ok(Media::Video(video)) if explicit && !private => {
+                    Ok(Media::Video(video)) if explicit => {
                         use std::io::Write;
                         let file = match tempfile::tempfile() {
                             Ok(mut file) => video
@@ -648,7 +641,7 @@ pub(in crate::bridge) async fn open(
                                         step,
                                         Input::External(file),
                                         playback,
-                                        private,
+                                        false,
                                         false,
                                     )
                                 });
@@ -659,11 +652,7 @@ pub(in crate::bridge) async fn open(
                             Err(e) => Err(failure(&e)),
                         }
                     }
-                    Ok(Media::Video(_)) => Err(if private && explicit {
-                        "external_private".into()
-                    } else {
-                        "external_explicit_only".into()
-                    }),
+                    Ok(Media::Video(_)) => Err("external_explicit_only".into()),
                     Ok(Media::Image(image))
                         if playback::animation::candidate(&image.bytes)
                             && surface::animated(&image.bytes) =>
@@ -675,7 +664,7 @@ pub(in crate::bridge) async fn open(
                                 step,
                                 Input::Animation(image.bytes),
                                 playback,
-                                private,
+                                false,
                                 !explicit && !playback.animation[index],
                             )
                         });

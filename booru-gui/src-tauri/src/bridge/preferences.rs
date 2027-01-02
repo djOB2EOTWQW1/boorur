@@ -600,7 +600,6 @@ impl Session {
             .site
             .clone()
             .unwrap_or_else(|| self.preferences.snapshot().preferences.default_site.clone());
-        let private = self.tab.private;
         let store = self.tag_store()?;
         let favorites = store
             .favorites(&site)
@@ -608,9 +607,7 @@ impl Session {
             .into_iter()
             .map(|t| t.as_str().to_owned())
             .collect();
-        let recent = if private {
-            vec![]
-        } else {
+        let recent = {
             store
                 .recent(now())
                 .map_err(|_| Error::Unavailable)?

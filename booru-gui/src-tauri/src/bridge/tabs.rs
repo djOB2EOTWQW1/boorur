@@ -1,5 +1,5 @@
 use super::*;
-use booru_core::{Privacy, TabPhase};
+use booru_core::TabPhase;
 use booru_storage::Startup;
 use std::num::NonZeroU32;
 
@@ -7,7 +7,6 @@ use std::num::NonZeroU32;
 pub(super) struct Layout {
     serial: u64,
     pub(super) order: Vec<String>,
-    pub(super) last: Option<String>,
     pressure: u8,
     pub(super) memory_generation: u64,
     initialized: bool,
@@ -41,7 +40,6 @@ impl Session {
                 let draft = t.id.and_then(|id| self.facade.session_draft(id));
                 Some(dto::Entry {
                     key: key.clone(),
-                    private: t.private,
                     site: t.site.as_ref().map(|s| s.as_str().to_string()),
                     tags: draft
                         .map(|d| d.query.tags.iter().map(|t| t.as_str().to_owned()).collect())
@@ -65,12 +63,7 @@ impl Session {
         self.layout.order = keys;
         Ok(Reply::Done)
     }
-    pub(super) fn draft(
-        &mut self,
-        site: String,
-        tags: Vec<String>,
-        private: bool,
-    ) -> Result<Reply> {
+    pub(super) fn draft(&mut self, site: String, tags: Vec<String>) -> Result<Reply> {
         let site = preferences::site_id(&site)?;
         let tags = tags
             .iter()
@@ -78,7 +71,6 @@ impl Session {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| Error::InvalidArguments)?;
         let auto = !tags.is_empty();
-        let private = private || (auto && self.tab.private);
         let ratings = self
             .preferences
             .snapshot()
@@ -87,18 +79,13 @@ impl Session {
             tags,
             ratings: ratings.clone(),
         };
-        let id = if private {
-            self.facade.create_private_session(site.clone(), query)
-        } else {
-            self.facade.create_session(site.clone(), query)
-        };
+        let id = self.facade.create_session(site.clone(), query);
         let key = self.layout.allocate();
         self.parked.insert(
             key.to_string(),
             Tab {
                 id: Some(id),
                 site: Some(site),
-                private,
                 ratings,
                 auto,
                 ..Default::default()
@@ -113,7 +100,6 @@ impl Session {
         let site = draft.site;
         let mut tab = Tab {
             id: Some(id),
-            private: self.facade.privacy(id) == Some(Privacy::Private),
             defaults: self.preferences.snapshot().uses_default_ratings(&site),
             ratings: draft.query.ratings,
             site: Some(site.clone()),
@@ -134,7 +120,6 @@ impl Session {
             source: original.source.clone(),
             size: original.size,
             site: original.site.clone(),
-            private: original.private,
             auto: original.auto,
             ratings: original.ratings.clone(),
             defaults: original.defaults,
@@ -187,11 +172,7 @@ impl Session {
                 tags: vec![],
                 ratings: ratings.clone(),
             };
-            self.tab.id = Some(if self.tab.private {
-                self.facade.create_private_session(site.clone(), query)
-            } else {
-                self.facade.create_session(site.clone(), query)
-            });
+            self.tab.id = Some(self.facade.create_session(site.clone(), query));
             self.tab.defaults = prefs.uses_default_ratings(&site);
             self.tab.site = Some(site);
             self.tab.ratings = ratings;
@@ -209,11 +190,7 @@ impl Session {
             .iter()
             .filter_map(|key| self.lookup(key)?.id)
             .collect::<Vec<_>>();
-        let current = if self.tab.private {
-            self.layout.last.as_ref().and_then(|k| self.lookup(k)?.id)
-        } else {
-            self.tab.id
-        };
+        let current = self.tab.id;
         self.snapshots
             .keep_reveal(!self.preferences.snapshot().preferences.reset_restart);
         self.snapshots
