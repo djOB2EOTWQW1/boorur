@@ -617,7 +617,7 @@ fn personalization_roundtrip_and_rejection_are_atomic() {
     let (_root, paths) = sandbox();
     let mut store = PreferenceStore::open(&paths).unwrap();
     let p = &mut store.snapshot().preferences.personalization;
-    assert_eq!(p.version, 1);
+    assert_eq!(p.version, 2);
     p.profiles[0].bindings.insert("feed.next".into(), vec![]);
     store.apply(0, |v| v.personalization = p.clone()).unwrap();
     let saved = PreferenceStore::open(&paths)
@@ -642,7 +642,7 @@ fn personalization_roundtrip_and_rejection_are_atomic() {
                 .is_err()
         );
     }
-    assert!(store.apply(1, |v| v.personalization.version = 2).is_err());
+    assert!(store.apply(1, |v| v.personalization.version = 3).is_err());
     assert_eq!(store.snapshot().preferences, saved);
 }
 
@@ -727,4 +727,43 @@ fn language_round_trips_in_existing_preferences_and_export() {
     assert!(reopened.preferences.welcome_completed);
     let exported: serde_json::Value = serde_json::from_slice(&saved.export().unwrap()).unwrap();
     assert_eq!(exported["language"], "ru");
+}
+
+#[test]
+fn old_toolbar_and_tab_bindings_migrate_once() {
+    let (_root, paths) = sandbox();
+    std::fs::create_dir_all(paths.gui_file().parent().unwrap()).unwrap();
+    let old = serde_json::json!({"version":1,"preferences":{"personalization":{
+        "version":1,"active":0,"selected":null,"themes":[],
+        "profiles":[{"name":"old","bindings":{"tab.private":["Ctrl+Shift+n"],"tab.ordinary":[],"feed.next":[]}}],
+        "layout":{"toolbar":["library","hidden","settings"],"tabs":["private","ordinary","new","close"]}
+    }}});
+    std::fs::write(paths.gui_file(), old.to_string()).unwrap();
+    let mut store = PreferenceStore::open(&paths).unwrap();
+    let p = store.snapshot().preferences.personalization;
+    assert_eq!(
+        p.layout["toolbar"],
+        ["library", "media", "hidden", "settings"]
+    );
+    assert_eq!(p.layout["tabs"], ["new", "close"]);
+    assert_eq!(p.profiles[0].bindings.len(), 1);
+    assert!(p.profiles[0].bindings.contains_key("feed.next"));
+    store
+        .apply(0, |v| {
+            v.personalization
+                .layout
+                .get_mut("toolbar")
+                .unwrap()
+                .retain(|id| id != "media")
+        })
+        .unwrap();
+    assert_eq!(
+        PreferenceStore::open(&paths)
+            .unwrap()
+            .snapshot()
+            .preferences
+            .personalization
+            .layout["toolbar"],
+        ["library", "hidden", "settings"]
+    );
 }

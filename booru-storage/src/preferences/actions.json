@@ -2,8 +2,6 @@
   "window.toggleFullscreen": ["global", ["F11"]],
   "window.openSettings": ["global", []],
   "tab.new": ["global", ["Ctrl+t"]],
-  "tab.ordinary": ["global", []],
-  "tab.private": ["global", ["Ctrl+Shift+n"]],
   "tab.duplicate": ["global", []],
   "tab.close": ["global", ["Ctrl+w"]],
   "tab.reopen": ["global", ["Ctrl+Shift+t"]],

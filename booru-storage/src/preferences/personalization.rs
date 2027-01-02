@@ -9,7 +9,7 @@ static ACTIONS: LazyLock<Catalog> =
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
-    #[serde(deserialize_with = "unique_map")]
+    #[serde(deserialize_with = "read_bindings")]
     pub bindings: BTreeMap<String, Vec<String>>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +37,7 @@ pub struct Personalization {
 impl Default for Personalization {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             profiles: vec![Profile {
                 name: "Default".into(),
                 bindings: BTreeMap::new(),
@@ -206,7 +206,41 @@ impl Skin {
             .all(|bg| lum[3..].iter().all(|fg| fg.max(*bg) / fg.min(*bg) >= 4.5))
     }
 }
+fn read_bindings<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    let mut keys = unique_map(d)?;
+    keys.remove("tab.private");
+    keys.remove("tab.ordinary");
+    Ok(keys)
+}
+
 impl Personalization {
+    // Migrate once so later explicit removal of the media button is respected.
+    pub(super) fn upgrade(&mut self) {
+        if self.version != 1 {
+            return;
+        }
+        self.version = 2;
+        for (group, items) in &mut self.layout {
+            items.retain(|id| id != "private" && id != "ordinary");
+            if group != "toolbar" || items.iter().any(|id| id == "media") {
+                continue;
+            }
+            let hidden = items.iter().position(|id| id == "hidden");
+            let library = items.iter().position(|id| id == "library");
+            let index = match (hidden, library) {
+                (Some(a), Some(b)) => a.max(b),
+                (Some(a), None) | (None, Some(a)) => a + 1,
+                _ => items
+                    .iter()
+                    .position(|id| id == "search")
+                    .unwrap_or(items.len()),
+            };
+            items.insert(index, "media".into());
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -215,11 +249,11 @@ impl Personalization {
         let mut themes = BTreeSet::new();
         let valid_layout = self.layout.iter().all(|(group, list)| {
             let allowed = match group.as_str() {
-                "toolbar" => "settings hidden library search",
+                "toolbar" => "settings hidden media library search",
                 "post" => "download save bookmark",
                 "sections" => "file edit view submit tabs bookmarks tools help",
                 "file" | "edit" | "view" | "submit" | "tabs" | "bookmarks" | "tools" | "help" => {
-                    concat!("new private ordinary duplicate close reopen unload others sites ",
+                    concat!("new duplicate close reopen unload others sites ",
                             "masonry cells rows fullscreen search media downloads settings library shortcuts selectAll")
                 }
                 _ => return false,
@@ -228,7 +262,7 @@ impl Personalization {
             (group != "toolbar" || list.iter().any(|id| id == "settings"))
                 && list.iter().all(|id| seen.insert(id) && allowed.split_whitespace().any(|s| s == id))
         });
-        if self.version != 1
+        if self.version != 2
             || self.active >= self.profiles.len()
             || self.profiles.len() > 32
             || self.themes.len() > 32

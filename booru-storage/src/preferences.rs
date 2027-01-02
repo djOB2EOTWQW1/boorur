@@ -490,7 +490,8 @@ fn read_gui(paths: &AppPaths) -> Result<GuiPreferences, PreferenceError> {
     if version != VERSION {
         return Err(PreferenceError::UnsupportedVersion(version));
     }
-    let p = serde_json::from_slice::<Document>(&bytes)?.preferences;
+    let mut p = serde_json::from_slice::<Document>(&bytes)?.preferences;
+    p.personalization.upgrade();
     p.personalization.validate()?;
     Ok(p)
 }
