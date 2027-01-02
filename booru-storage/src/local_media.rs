@@ -24,6 +24,18 @@ pub struct LocalMediaFile {
 }
 
 impl LocalMediaFile {
+    /// Opaque version for matching a displayed row after a relink or restore.
+    pub fn binding_version(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let version = Sha256::new()
+            .chain_update(&self.identity)
+            .chain_update(self.size.to_be_bytes())
+            .chain_update(encode_path(&self.path))
+            .finalize();
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(version)
+    }
+
     pub fn from_saved(saved: &SavedFile) -> Option<Self> {
         let path = std::path::absolute(&saved.path).ok()?;
         let name = path.file_name()?;
@@ -261,6 +273,48 @@ impl MetadataStore {
             ],
         )?;
         if updated != 1 {
+            return Err(StorageError::InvalidLocalMedia);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove only the listed bindings, retaining posts, bookmarks and other copies.
+    /// Run any disk operation only after all SQL changes succeed, before commit.
+    pub fn remove_local_media(
+        &mut self,
+        entries: &[LocalMediaEntry],
+        ratings: impl Fn(&SiteId) -> RatingSelection,
+        before_commit: impl FnOnce() -> bool,
+    ) -> Result<(), StorageError> {
+        if entries.is_empty() {
+            return Err(StorageError::InvalidLocalMedia);
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for entry in entries {
+            let post = read_post(&tx, &entry.post.id)?.ok_or(StorageError::InvalidLocalMedia)?;
+            if !ratings(&post.id.site).allows(post.rating) {
+                return Err(StorageError::InvalidLocalMedia);
+            }
+            let removed = tx.execute(
+                "DELETE FROM local_media WHERE id = ?1 AND site = ?2 AND number = ?3
+                 AND path = ?4 AND identity = ?5 AND size = ?6",
+                params![
+                    entry.id,
+                    post.id.site.as_str(),
+                    post.id.number.to_be_bytes(),
+                    encode_path(&entry.file.path),
+                    entry.file.identity,
+                    entry.file.size.to_be_bytes()
+                ],
+            )?;
+            if removed != 1 {
+                return Err(StorageError::InvalidLocalMedia);
+            }
+        }
+        if !before_commit() {
             return Err(StorageError::InvalidLocalMedia);
         }
         tx.commit()?;

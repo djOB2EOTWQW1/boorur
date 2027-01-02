@@ -116,3 +116,49 @@ fn explicit_binding_rejects_replaced_candidates_and_conflicting_assignments() {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].post.id, dan.id);
 }
+
+#[test]
+fn removal_checks_the_entire_selection_and_keeps_files_and_post_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths::new(
+        dir.path().join("config"),
+        dir.path().join("data"),
+        dir.path().join("cache"),
+    );
+    let files = FileStore::in_directory(dir.path().join("Медиа"));
+    let mut store = MetadataStore::open(&paths).unwrap();
+    let dan = post("danbooru", Rating::General);
+    let gel = post("gelbooru", Rating::Safe);
+    let first = files.save(&dan.id, Some("png"), b"one".as_slice()).unwrap();
+    let second = files.save(&gel.id, Some("png"), b"two".as_slice()).unwrap();
+    store.record_local_media(&dan, &first).unwrap();
+    store.record_local_media(&gel, &second).unwrap();
+    let all = |_: &SiteId| RatingSelection::default();
+    let entries = store.local_media_page("", None, 50, all).unwrap();
+    let denied = |site: &SiteId| {
+        if site == &dan.id.site {
+            RatingSelection::Explicit(Default::default())
+        } else {
+            RatingSelection::default()
+        }
+    };
+    assert!(store.remove_local_media(&entries, denied, || true).is_err());
+    assert!(store.remove_local_media(&entries, all, || false).is_err());
+    assert_eq!(store.local_media_page("", None, 50, all).unwrap().len(), 2);
+    std::fs::remove_file(&second.path).unwrap();
+    store.remove_local_media(&entries, all, || true).unwrap();
+    assert!(
+        store
+            .local_media_page("", None, 50, all)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(std::fs::read(first.path).unwrap(), b"one");
+    assert!(store.get_post(&dan.id).unwrap().is_some());
+    assert!(store.get_post(&gel.id).unwrap().is_some());
+    assert!(
+        store
+            .remove_local_media(&entries, all, || panic!("stale entry"))
+            .is_err()
+    );
+}
