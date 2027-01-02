@@ -198,7 +198,9 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
   return {
     capabilities,
     localMedia: <K extends Extract<Op, `local_media_${string}`>>(command: Command<K>) =>
-      command.op === 'local_media_view' ? order(() => send<K>(command)) : send<K>(command),
+      command.op === 'local_media_view' || command.op === 'local_media_remove'
+        ? order(() => send<K>(command))
+        : send<K>(command),
     bookmarks: <K extends Extract<Op, `bookmark_${string}`>>(command: Command<K>) =>
       command.op === 'bookmark_inspect' ||
       command.op === 'bookmark_list' ||

@@ -1,6 +1,18 @@
 import type { Message, MessageKey } from './catalog';
 
 export const russian = {
+  'media.manage': 'Управление файлами',
+  'media.select': 'Выбрать {name}',
+  'media.selectLoaded': 'Выбрать загруженные в список',
+  'media.selected': 'Выбрано: {count}',
+  'media.remove': 'Удалить из медиатеки',
+  'media.keep': 'Файлы останутся на диске.',
+  'media.delete': 'Удалить с диска',
+  'media.notReady': 'С диска можно удалить только доступные файлы, прошедшие проверку.',
+  'media.permanent':
+    'После подтверждения файлы будут удалены безвозвратно, а записи исчезнут из медиатеки.',
+  'media.partial':
+    'Не удалось удалить {count} из {total}. Проверьте файлы и права доступа. Эти записи остались в медиатеке.',
   'media.prev': 'Предыдущий файл',
   'media.next': 'Следующий файл',
   'media.expand': 'Развернуть просмотр',

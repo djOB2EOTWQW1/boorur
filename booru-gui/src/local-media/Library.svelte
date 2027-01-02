@@ -6,7 +6,7 @@
   import { size } from '../downloads/jobs';
   import { t } from '../text/catalog';
   import { describe, labels, sites } from '../text/search';
-  import { canOpen, MediaPages } from './model';
+  import { canOpen, MediaPages, removalTargets } from './model';
 
   let { api, close }: { api: Client; close: () => void } = $props();
   let dialog: HTMLDialogElement;
@@ -22,10 +22,13 @@
   let error = $state('');
   let choices = $state<MediaChoice[]>();
   let checked = $state<string[]>([]);
+  let marked = $state<string[]>([]);
+  let targets = $state<LocalMediaEntry[]>([]);
+  let cancelRemoval = $state<HTMLButtonElement>();
   let relinking = $state<string>();
   let viewer = $state<ReturnType<typeof Viewer>>();
   export function native(selection: string, action: string) {
-    if (!viewer?.matches(selection)) return;
+    if (busy || targets.length || !viewer?.matches(selection)) return;
     if (action === 'close') {
       if (expanded) expanded = false;
       else dialog.close();
@@ -49,7 +52,15 @@
   }
 
   function navigate(event: KeyboardEvent) {
-    if (event.defaultPrevented || busy || choices || event.ctrlKey || event.metaKey || event.altKey)
+    if (
+      event.defaultPrevented ||
+      busy ||
+      targets.length ||
+      choices ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
       return;
     if (event.target instanceof HTMLInputElement) {
       if (event.target === search && event.key === 'ArrowDown') {
@@ -87,6 +98,7 @@
     const previous = append ? page.entries : [];
     const before = previous.at(-1)?.id;
     if (!append) {
+      marked = [];
       page = { entries: [], more: false };
       if (list) list.scrollTop = 0;
     }
@@ -159,6 +171,51 @@
     });
   }
 
+  async function manage(file?: LocalMediaEntry) {
+    if (busy || loading || targets.length) return;
+    error = '';
+    targets = removalTargets(page.entries, marked, file);
+    await tick();
+    cancelRemoval?.focus();
+  }
+
+  async function dismiss() {
+    targets = [];
+    error = '';
+    await tick();
+    list?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+  }
+
+  async function remove(deleteFiles: boolean) {
+    if (!targets.length || busy) return;
+    const entries = targets.map(({ id, binding }) => ({ id, binding }));
+    await action(async () => {
+      const result = await api.localMedia({
+        op: 'local_media_remove',
+        entries,
+        delete_files: deleteFiles,
+      });
+      if (!result) return;
+      targets = [];
+      const failed = new Set(result.failed);
+      const removed = new Set(
+        entries.filter((item) => !failed.has(item.id)).map((item) => item.id),
+      );
+      const remaining = page.entries.filter((row) => !removed.has(row.id));
+      marked = marked.filter((id) => !removed.has(id));
+      const next = remaining[Math.min(index, remaining.length - 1)];
+      page = { entries: remaining, more: page.more };
+      if (!current) selected = next?.id;
+      if (!remaining.length && page.more) await load();
+      if (failed.size) {
+        await load();
+        error = t('media.partial', { count: failed.size, total: entries.length });
+      }
+      await tick();
+      list?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
+    });
+  }
+
   async function open(entry: LocalMediaEntry) {
     await action(async () => {
       try {
@@ -182,6 +239,11 @@
     close();
   }}
   oncancel={(event) => {
+    if (targets.length) {
+      event.preventDefault();
+      if (!busy) void dismiss();
+      return;
+    }
     if (expanded) {
       event.preventDefault();
       expanded = false;
@@ -198,7 +260,29 @@
     <button disabled={busy} onclick={() => dialog.close()}>{t('ruleClose')}</button>
   </header>
   {#if error}<div role="alert">{error}</div>{/if}
-  {#if choices}
+  {#if targets.length}
+    <section class="removal" aria-label={t('media.manage')}>
+      <h3>{t('media.selected', { count: targets.length })}</h3>
+      <ul>
+        {#each targets as file (file.id)}
+          <li><bdi>{file.path}</bdi></li>
+        {/each}
+      </ul>
+      <button disabled={busy} onclick={() => remove(false)}>
+        {t('media.remove')}<span>{t('media.keep')}</span>
+      </button>
+      <button
+        class="danger"
+        disabled={busy || targets.some((file) => !canOpen(file))}
+        onclick={() => remove(true)}
+      >
+        {t('media.delete')}<span>
+          {t(targets.some((file) => !canOpen(file)) ? 'media.notReady' : 'media.permanent')}
+        </span>
+      </button>
+      <button bind:this={cancelRemoval} disabled={busy} onclick={dismiss}>{t('ui.cancel')}</button>
+    </section>
+  {:else if choices}
     {#if !relinking && choices.length}
       <footer>
         <button
@@ -244,24 +328,59 @@
       <button disabled={busy || loading} onclick={() => load()}>{t('storageText.refresh')}</button>
       <button disabled={busy || loading} onclick={() => choose()}>{t('media.scan')}</button>
     </div>
+    {#if marked.length}
+      <footer class="selection">
+        <strong>{t('media.selected', { count: marked.length })}</strong>
+        <button disabled={busy || loading} onclick={() => manage()}>{t('media.manage')}</button>
+        {#if marked.length < page.entries.length}
+          <button
+            disabled={busy || loading}
+            onclick={() => (marked = page.entries.map((row) => row.id))}
+          >
+            {t('media.selectLoaded')}
+          </button>
+        {/if}
+        <button disabled={busy} onclick={() => (marked = [])}>{t('media.uncheck')}</button>
+      </footer>
+    {/if}
     <div class="body">
       <div class="files" bind:this={list} aria-busy={loading}>
         {#each page.entries as row (row.id)}
-          <button
-            class="file"
-            aria-pressed={selected === row.id}
-            onclick={() => (selected = row.id)}
-            ondblclick={() => {
-              selected = row.id;
-              expanded = true;
-            }}
-            title={row.path}
-          >
-            <strong>{row.name}</strong>
-            <span class="format">{row.name.split('.').at(-1)?.toUpperCase()}</span>
-            <span>{sites[row.post.site]} #{row.post.number} · {size(row.bytes)}</span>
-            {#if !canOpen(row)}<small>{t(`media.${row.status}`)}</small>{/if}
-          </button>
+          <div class="row">
+            <input
+              type="checkbox"
+              aria-label={t('media.select', { name: row.name })}
+              title={row.path}
+              value={row.id}
+              bind:group={marked}
+              disabled={busy || loading}
+            />
+            <button
+              class="file"
+              oncontextmenu={(event) => {
+                event.preventDefault();
+                void manage(row);
+              }}
+              onkeydown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault();
+                  void manage(row);
+                }
+              }}
+              aria-pressed={selected === row.id}
+              onclick={() => (selected = row.id)}
+              ondblclick={() => {
+                selected = row.id;
+                expanded = true;
+              }}
+              title={row.path}
+            >
+              <strong>{row.name}</strong>
+              <span class="format">{row.name.split('.').at(-1)?.toUpperCase()}</span>
+              <span>{sites[row.post.site]} #{row.post.number} · {size(row.bytes)}</span>
+              {#if !canOpen(row)}<small>{t(`media.${row.status}`)}</small>{/if}
+            </button>
+          </div>
         {:else}
           {#if !loading && !error}<p>{t(query ? 'media.none' : 'media.empty')}</p>{/if}
         {/each}
@@ -295,6 +414,9 @@
                 onclick={() => open(file)}
               >
                 {t('media.system')}
+              </button>
+              <button disabled={busy || loading} onclick={() => manage(file)}>
+                {t('media.manage')}
               </button>
               <button disabled={busy} onclick={() => choose(file)}>{t('media.relink')}</button>
             </footer>
@@ -383,6 +505,52 @@
     opacity: 0.55;
     cursor: default;
   }
+  .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .row input {
+    width: 1.15rem;
+    height: 1.15rem;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .row:has(:checked) .file {
+    border-color: var(--accent);
+  }
+  .removal {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin: auto;
+    width: min(100%, 34rem);
+    min-height: 0;
+    overflow: auto;
+  }
+  .removal ul {
+    padding-inline-start: 1.4rem;
+    margin: 0;
+    max-height: 30vh;
+    overflow: auto;
+    user-select: text;
+  }
+  .removal button {
+    text-align: left;
+    flex-shrink: 0;
+  }
+  .removal button:last-child {
+    align-self: flex-end;
+  }
+  .removal span {
+    display: block;
+    font-size: var(--text-sm);
+    margin-top: 0.3rem;
+  }
+  .danger {
+    color: var(--error);
+  }
   .body {
     display: grid;
     grid-template-columns: minmax(15rem, 34%) minmax(0, 1fr);
@@ -457,6 +625,7 @@
   }
   .expanded header,
   .expanded .tools,
+  .expanded .selection,
   .expanded .files,
   .expanded .info {
     display: none;

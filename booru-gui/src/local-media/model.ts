@@ -19,3 +19,13 @@ export class MediaPages {
     }
   }
 }
+
+export function removalTargets(
+  rows: LocalMediaEntry[],
+  marked: string[],
+  context?: LocalMediaEntry,
+) {
+  const ids = new Set(marked);
+  if (context && !ids.has(context.id)) return [context];
+  return rows.filter((entry) => ids.has(entry.id));
+}

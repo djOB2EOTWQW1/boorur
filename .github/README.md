@@ -32,6 +32,8 @@ Open **Tools → Media library** or select **Media library** in **Downloads**. T
 
 Regular downloads appear automatically. To include a download from a private tab, select **Add to library** in the download queue.
 
+Right-click a file, or check several files and select **Manage files**. **Remove from library** keeps the files on disk. **Delete from disk** permanently deletes them after confirmation.
+
 ## Feedback
 
 Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your operating system and steps to reproduce it.

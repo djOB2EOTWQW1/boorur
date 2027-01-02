@@ -7,6 +7,18 @@ export type Message = string | PluralMessage;
 type Parameters = Readonly<Record<string, string | number>>;
 
 export const english = {
+  'media.manage': 'Manage files',
+  'media.select': 'Select {name}',
+  'media.selectLoaded': 'Select loaded files',
+  'media.selected': 'Selected: {count}',
+  'media.remove': 'Remove from library',
+  'media.keep': 'Files will stay on disk.',
+  'media.delete': 'Delete from disk',
+  'media.notReady': 'Only available, verified files can be deleted from disk.',
+  'media.permanent':
+    'After confirmation, the files will be permanently deleted and removed from the library.',
+  'media.partial':
+    'Could not delete {count} of {total}. Check the files and permissions. Failed entries remain in the library.',
   'media.prev': 'Previous file',
   'media.next': 'Next file',
   'media.expand': 'Expand viewer',

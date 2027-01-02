@@ -376,6 +376,7 @@ export type BookmarkEdit =
   | { kind: 'move'; key: string; from: string; to: string | null }
   | { kind: 'order'; key: string; view: string; target: string };
 export type LocalMediaEntry = {
+  binding: string;
   id: string;
   post: PostId;
   name: string;
@@ -390,6 +391,10 @@ export type MediaChoice = { key: string; post: PostId; path: string };
 type Choices = { candidates: MediaChoice[] } | null;
 
 type Operations = {
+  local_media_remove: [
+    { entries: Pick<LocalMediaEntry, 'id' | 'binding'>[]; delete_files: boolean },
+    { failed: string[] } | null,
+  ];
   local_media_list: [{ query: string; before?: string }, MediaPage];
   local_media_view: [{ id: string | null }, { uri: string; video: boolean } | null];
   local_media_open: [{ id: string }, null];
