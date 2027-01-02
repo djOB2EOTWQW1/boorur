@@ -99,7 +99,8 @@ pub(crate) fn configure(owner: &Lease, p: PlaybackPreferences) {
             t.controls.configure(p);
             t.minimize = p.minimize;
             t.permanent = p.controls;
-            t.visible = p.controls;
+            t.visible = true;
+            t.visibility.last_input = std::time::Instant::now();
             t.flush();
             s.area.queue_draw();
         }
@@ -132,6 +133,13 @@ pub(super) fn poll(
         let Some(t) = c.player.as_mut() else {
             return Continue;
         };
+        let visible = t
+            .visibility
+            .show(t.controls.paused || t.controls.seek.is_some(), t.permanent);
+        if t.visible != visible {
+            t.visible = visible;
+            area.queue_draw();
+        }
         t.controls.background = !area.is_mapped()
             || t.minimize && wayland && !t.external && !top.is_active()
             || t.minimize
@@ -235,9 +243,13 @@ pub(super) fn key(t: &mut Transport, id: &str) -> bool {
         return false;
     }
     if id == "video.toggleControls" {
-        t.visible = t.permanent || !t.visible;
+        t.visibility.keyboard = !t.visibility.keyboard;
+        if !t.visibility.keyboard {
+            t.visibility.last_input = std::time::Instant::now() - std::time::Duration::from_secs(3);
+        }
         return true;
     }
+    t.visibility.last_input = std::time::Instant::now();
     action(&mut t.controls, id, t.position, t.duration)
 }
 struct Strip {
@@ -439,6 +451,14 @@ pub(super) fn draw(
     }
     let _ = cr.restore();
 }
+pub(super) fn pointer(t: &mut Transport, area: &gtk::DrawingArea, (x, y): Point) -> bool {
+    t.visibility.last_input = std::time::Instant::now();
+    t.visibility.keyboard = false;
+    t.visibility.hover = !t.external && Strip::new(area).hit(x, y).is_some();
+    t.visible = true;
+    t.visibility.hover
+}
+
 pub(super) fn click(
     t: &mut Transport,
     area: &gtk::DrawingArea,
@@ -452,6 +472,7 @@ pub(super) fn click(
     let Some(hit) = Strip::new(area).hit(x, y) else {
         return false;
     };
+    t.visibility.pressed = true;
     let c = &mut t.controls;
     match hit {
         Hit::Seek(f) if t.duration > 0. => c.seek = Some(f * t.duration),

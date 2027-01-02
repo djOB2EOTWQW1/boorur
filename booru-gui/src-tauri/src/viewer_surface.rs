@@ -554,6 +554,8 @@ pub fn show(
     area.add_events(
         gdk::EventMask::BUTTON_PRESS_MASK
             | gdk::EventMask::BUTTON_RELEASE_MASK
+            | gdk::EventMask::ENTER_NOTIFY_MASK
+            | gdk::EventMask::LEAVE_NOTIFY_MASK
             | gdk::EventMask::POINTER_MOTION_MASK
             | gdk::EventMask::SCROLL_MASK
             | gdk::EventMask::SMOOTH_SCROLL_MASK,
@@ -685,11 +687,15 @@ pub fn show(
     let click = tx.clone();
     area.connect_button_press_event(move |area, e| {
         area.grab_focus();
-        if bounds.is_some()
-            && e.button() == 1
-            && e.event_type() == gdk::EventType::DoubleButtonPress
-        {
-            let _ = click.try_send("viewer".into());
+        let strip = model
+            .borrow_mut()
+            .player
+            .as_mut()
+            .is_some_and(|t| video::pointer(t, area, e.position()));
+        if e.button() == 1 && e.event_type() == gdk::EventType::DoubleButtonPress {
+            if !strip {
+                let _ = click.try_send(if bounds.is_some() { "viewer" } else { "close" }.into());
+            }
         } else if matches!(e.button(), 1 | 3)
             && model
                 .borrow()
@@ -725,12 +731,36 @@ pub fn show(
     });
     let model = canvas.clone();
     area.connect_button_release_event(move |_, _| {
-        model.borrow_mut().drag = None;
+        let mut c = model.borrow_mut();
+        c.drag = None;
+        if let Some(t) = &mut c.player {
+            t.visibility.pressed = false;
+            t.visibility.last_input = std::time::Instant::now();
+        }
         Propagation::Stop
+    });
+    let model = canvas.clone();
+    area.connect_enter_notify_event(move |area, e| {
+        if let Some(t) = &mut model.borrow_mut().player {
+            video::pointer(t, area, e.position());
+            area.queue_draw();
+        }
+        Propagation::Proceed
+    });
+    let model = canvas.clone();
+    area.connect_leave_notify_event(move |_, _| {
+        if let Some(t) = &mut model.borrow_mut().player {
+            t.visibility.hover = false;
+        }
+        Propagation::Proceed
     });
     let model = canvas.clone();
     area.connect_motion_notify_event(move |area, e| {
         let mut c = model.borrow_mut();
+        if let Some(t) = &mut c.player {
+            video::pointer(t, area, e.position());
+            area.queue_draw();
+        }
         if let Some((x, y)) = c.drag {
             let p = e.position();
             c.zoom.pan(p.0 - x, p.1 - y);
@@ -754,6 +784,9 @@ pub fn show(
             }
         };
         let mut c = model.borrow_mut();
+        if let Some(t) = &mut c.player {
+            video::pointer(t, area, e.position());
+        }
         let key = modified(e.state(), if up { "WheelUp" } else { "WheelDown" });
         match c.style.keys.get(&key).map(String::as_str) {
             Some("viewer.previous") => {
@@ -791,6 +824,9 @@ pub fn show(
     });
     area.connect_key_press_event(move |area, e| {
         let mut c = model.borrow_mut();
+        if let Some(t) = &mut c.player {
+            t.visibility.last_input = std::time::Instant::now();
+        }
         let key = native_key(e);
         if c.expanded && key == "Ctrl+c" && !c.details.is_empty() {
             gtk::Clipboard::for_display(&area.display(), &gdk::SELECTION_CLIPBOARD)

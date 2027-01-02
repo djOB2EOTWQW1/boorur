@@ -61,7 +61,52 @@ impl Controls {
         self.paused = !self.paused
     }
 }
+pub struct Visibility {
+    pub last_input: Instant,
+    pub hover: bool,
+    pub pressed: bool,
+    pub keyboard: bool,
+}
+impl Default for Visibility {
+    fn default() -> Self {
+        Self {
+            last_input: Instant::now(),
+            hover: false,
+            pressed: false,
+            keyboard: false,
+        }
+    }
+}
+impl Visibility {
+    pub fn show(&self, paused: bool, permanent: bool) -> bool {
+        permanent
+            || paused
+            || self.hover
+            || self.pressed
+            || self.keyboard
+            || self.last_input.elapsed() < Duration::from_millis(2500)
+    }
+}
+#[test]
+fn transport_stays_visible_during_interaction() {
+    let mut v = Visibility::default();
+    assert!(v.show(false, false));
+    v.last_input -= Duration::from_secs(3);
+    assert!(!v.show(false, false));
+    assert!(v.show(true, false));
+    assert!(v.show(false, true));
+    v.hover = true;
+    assert!(v.show(false, false));
+    v.hover = false;
+    v.pressed = true;
+    assert!(v.show(false, false));
+    v.pressed = false;
+    v.keyboard = true;
+    assert!(v.show(false, false));
+}
+
 pub struct Transport {
+    pub visibility: Visibility,
     pub controls: Controls,
     pub position: f64,
     pub duration: f64,
@@ -132,7 +177,8 @@ impl Transport {
             },
             position: 0.,
             duration: 0.,
-            visible: p.controls,
+            visible: true,
+            visibility: Default::default(),
             external,
             minimize: p.minimize,
             permanent: p.controls,
