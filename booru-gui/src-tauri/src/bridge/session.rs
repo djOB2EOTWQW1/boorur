@@ -1162,6 +1162,7 @@ impl Session {
             }
             Command::LocalMediaDiscard { key } => self.discard_media(&key),
             Command::LocalMediaView { .. }
+            | Command::LocalMediaRemove { .. }
             | Command::LocalMediaList { .. }
             | Command::LocalMediaOpen { .. }
             | Command::LocalMediaScan

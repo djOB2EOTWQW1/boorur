@@ -2789,6 +2789,17 @@ async fn local_media_lists_offline_downloads_from_each_site_and_checks_rating() 
                 .await,
             Err(Error::AccessDenied)
         ));
+        assert!(matches!(
+            c.bridge
+                .remove_media(
+                    &c.scope(),
+                    vec![media_target(row)],
+                    true,
+                    async |_, _| panic!()
+                )
+                .await,
+            Err(Error::AccessDenied)
+        ));
         let hidden = c
             .call(json!({"op":"local_media_list","query":""}))
             .await
@@ -2935,4 +2946,137 @@ async fn local_media_scan_confirmation_rejects_stale_choices_and_relink_preserve
         c.call(json!({"op":"local_media_open","id":id})).await,
         Err(Error::FileChanged)
     ));
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn media_target(row: &Value) -> dto::MediaTarget {
+    serde_json::from_value(json!({"id":row["id"], "binding":row["binding"]})).unwrap()
+}
+
+#[tokio::test]
+#[cfg(any(target_os = "linux", windows))]
+async fn local_media_removal_respects_cancellation_and_selected_copies() {
+    use std::{fs, path::PathBuf};
+    for site in ["danbooru", "yande.re", "gelbooru"] {
+        let mut c = Client::new();
+        let context = c.call(json!({"op":"open","site":site})).await.unwrap();
+        let page = c.page(&context["context"], 1).await;
+        for i in 1..=3 {
+            c.call(json!({"op":"enqueue","selection":page["posts"][0]["selection"]}))
+                .await
+                .unwrap();
+            c.event(|e| {
+                e["jobs"].as_array().is_some_and(|jobs| {
+                    jobs.len() == i && jobs.iter().all(|job| job["state"]["status"] == "succeeded")
+                })
+            })
+            .await;
+        }
+        let list = json!({"op":"local_media_list","query":""});
+        let rows = c.call(list.clone()).await.unwrap();
+        let rows = rows["entries"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        let paths: Vec<_> = rows
+            .iter()
+            .map(|r| PathBuf::from(r["path"].as_str().unwrap()))
+            .collect();
+        let scope = c.scope();
+        let targets = || rows[1..].iter().map(media_target).collect();
+        let image = c
+            .call(json!({"op":"local_media_view","id":rows[0]["id"]}))
+            .await
+            .unwrap();
+        let url = image["uri"].as_str().unwrap().replace(
+            "http://booru-preview.localhost",
+            "booru-preview://localhost",
+        );
+        let request = Request::get(url).body(vec![]).unwrap();
+        let preview = || {
+            c.bridge
+                .previews
+                .lock()
+                .unwrap()
+                .local_grant("main", &request)
+        };
+        assert!(preview().is_some());
+        let mut stale = media_target(&rows[0]);
+        stale.binding.push('x');
+        assert!(matches!(
+            c.bridge
+                .remove_media(&scope, vec![stale], true, async |_, _| panic!())
+                .await,
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            c.bridge
+                .remove_media(
+                    &scope,
+                    vec![media_target(&rows[0]), media_target(&rows[0])],
+                    true,
+                    async |_, _| panic!()
+                )
+                .await,
+            Err(Error::InvalidArguments)
+        ));
+        let cancelled = c
+            .bridge
+            .remove_media(&scope, targets(), true, async |_, files: Vec<PathBuf>| {
+                assert_eq!(files, paths[1..]);
+                false
+            })
+            .await
+            .unwrap();
+        assert!(matches!(cancelled, Reply::Done));
+        assert!(preview().is_some());
+        assert!(paths.iter().all(|p| p.exists()));
+        c.bridge
+            .remove_media(
+                &scope,
+                vec![media_target(&rows[0])],
+                false,
+                async |_, _| panic!(),
+            )
+            .await
+            .unwrap();
+        assert!(paths[0].exists());
+        assert!(preview().is_none());
+        assert_eq!(
+            c.call(list.clone()).await.unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let reply = c
+            .bridge
+            .remove_media(&scope, targets(), true, async |_, _| {
+                let replaced = paths[2].with_extension("replaced");
+                fs::rename(&paths[2], &replaced).unwrap();
+                fs::copy(&replaced, &paths[2]).unwrap();
+                true
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(reply).unwrap()["failed"],
+            json!([rows[2]["id"]])
+        );
+        assert!(paths[0].exists());
+        assert!(!paths[1].exists());
+        assert!(paths[2].exists());
+        let remaining = c.call(list.clone()).await.unwrap();
+        assert_eq!(remaining["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(remaining["entries"][0]["status"], "changed");
+        c.bridge
+            .remove_media(
+                &scope,
+                vec![media_target(&rows[2])],
+                false,
+                async |_, _| panic!(),
+            )
+            .await
+            .unwrap();
+        assert!(paths[2].exists());
+        assert_eq!(c.call(list).await.unwrap()["entries"], json!([]));
+    }
 }

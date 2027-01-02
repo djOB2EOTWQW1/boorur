@@ -129,7 +129,7 @@ fn describe(entry: LocalMediaEntry) -> Value {
         },
     };
     json!({
-        "id": entry.id.to_string(), "post": dto::Id::from(&entry.post.id),
+        "id": entry.id.to_string(), "binding":file.binding_version(), "post": dto::Id::from(&entry.post.id),
         "name": file.path.file_name().unwrap_or_default().to_string_lossy(),
         "path": file.path.to_string_lossy(), "bytes": file.size.to_string(),
         "rating": dto::name(entry.post.rating), "status": status,
@@ -187,6 +187,93 @@ impl Session {
 }
 
 impl Bridge {
+    pub(in crate::bridge) async fn remove_media(
+        &self,
+        client: &str,
+        targets: Vec<dto::MediaTarget>,
+        delete_files: bool,
+        confirm: impl AsyncFnOnce(booru_storage::Language, Vec<PathBuf>) -> bool,
+    ) -> Result<Reply> {
+        if targets.is_empty() {
+            return Err(Error::InvalidArguments);
+        }
+        let (paths, prefs, writer) = self.with_client(client, |s| {
+            Ok((
+                s.paths.clone(),
+                s.preferences.snapshot(),
+                s.directory_writer(),
+            ))
+        })?;
+        let revision = prefs.revision;
+        let language = prefs.preferences.language;
+        let (mut db, entries, prefs) = worker(move || {
+            let mut db = MetadataStore::open(&paths).map_err(|_| Error::FileFailed)?;
+            let mut seen = std::collections::HashSet::new();
+            let mut entries = Vec::new();
+            for target in targets {
+                let key = id(&target.id)?;
+                if !seen.insert(key) {
+                    return Err(Error::InvalidArguments);
+                }
+                let entry = db
+                    .local_media_entry(key, |site| ratings(&prefs, site))
+                    .map_err(|_| Error::FileFailed)?
+                    .ok_or(Error::AccessDenied)?;
+                if entry.file.binding_version() != target.binding {
+                    return Err(Error::Stale);
+                }
+                entries.push(entry);
+            }
+            Ok((db, entries, prefs))
+        })
+        .await?;
+        self.with_client(client, |s| s.check_media(revision))?;
+        // Never hold the session, preference writer or a transaction over the dialog.
+        if delete_files
+            && !confirm(
+                language,
+                entries.iter().map(|e| e.file.path.clone()).collect(),
+            )
+            .await
+        {
+            return Ok(Reply::Done);
+        }
+        let _guard = self.library.lock().await;
+        self.with_client(client, |s| {
+            s.check_media(revision)?;
+            s.clear_local_view();
+            s.media_choices.pending = None;
+            Ok(())
+        })?;
+        worker(move || {
+            let current = writer.lock().unwrap();
+            if current.snapshot().revision != revision {
+                return Err(Error::Stale);
+            }
+            let policy = |site: &booru_core::SiteId| ratings(&prefs, site);
+            let mut failed = Vec::new();
+            if delete_files {
+                // A filesystem operation cannot be rolled back across files. Commit
+                // each successful removal separately and report every failed row.
+                for entry in entries {
+                    if db
+                        .remove_local_media(std::slice::from_ref(&entry), policy, || {
+                            open::delete_local(&entry.file).is_ok()
+                        })
+                        .is_err()
+                    {
+                        failed.push(entry.id.to_string());
+                    }
+                }
+            } else {
+                db.remove_local_media(&entries, policy, || true)
+                    .map_err(|_| Error::FileFailed)?;
+            }
+            Ok(Reply::Library(json!({"failed":failed})))
+        })
+        .await
+    }
+
     pub(in crate::bridge) fn begin_media_choice(&self, client: &str) -> Result<(u64, u64)> {
         self.with_client(client, |s| {
             s.media_choices.pending = None;

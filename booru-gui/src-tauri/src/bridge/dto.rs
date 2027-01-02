@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaTarget {
+    pub id: String,
+    pub binding: String,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     PanelPreviewDecoded {
@@ -51,6 +58,10 @@ pub enum Command {
     PlaybackClose {
         selection: String,
         revision: u32,
+    },
+    LocalMediaRemove {
+        entries: Vec<MediaTarget>,
+        delete_files: bool,
     },
     LocalMediaList {
         query: String,

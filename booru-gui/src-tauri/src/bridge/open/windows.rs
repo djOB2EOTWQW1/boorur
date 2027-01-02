@@ -107,8 +107,43 @@ pub(super) fn local_file(entry: &booru_storage::LocalMediaFile, handoff: bool) -
     })
 }
 
+pub(super) fn delete_local(entry: &booru_storage::LocalMediaFile) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    with_pinned_file(&entry.path, true, |file, path| {
+        if !entry.matches(file).map_err(|_| Error::FileChanged)? {
+            return Err(Error::FileChanged);
+        }
+        verify_format(file, path)?;
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: the handle and the disposition buffer live through this call.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&info).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(Error::FileFailed);
+        }
+        Ok(())
+    })
+}
+
 fn with_checked_file<T>(
     file_path: &Path,
+    use_file: impl FnOnce(&mut File, &Path) -> Result<T>,
+) -> Result<T> {
+    with_pinned_file(file_path, false, use_file)
+}
+
+fn with_pinned_file<T>(
+    file_path: &Path,
+    delete: bool,
     use_file: impl FnOnce(&mut File, &Path) -> Result<T>,
 ) -> Result<T> {
     let path = shell_path(file_path)?;
@@ -122,7 +157,7 @@ fn with_checked_file<T>(
         .into_iter()
         .rev()
     {
-        let directory = locked(parent, FILE_FLAG_BACKUP_SEMANTICS)?;
+        let directory = locked(parent, FILE_FLAG_BACKUP_SEMANTICS, false)?;
         if !directory
             .metadata()
             .map_err(|_| Error::FileChanged)?
@@ -132,7 +167,7 @@ fn with_checked_file<T>(
         }
         directories.push(directory);
     }
-    let mut file = locked(&path, 0)?;
+    let mut file = locked(&path, 0, delete)?;
     // Keep every handle until the synchronous file action has returned.
     let result = use_file(&mut file, &path);
     drop(file);
@@ -140,8 +175,13 @@ fn with_checked_file<T>(
     result
 }
 
-fn locked(path: &Path, flags: u32) -> Result<File> {
-    let file = OpenOptions::new()
+fn locked(path: &Path, flags: u32, delete: bool) -> Result<File> {
+    let mut options = OpenOptions::new();
+    if delete {
+        use windows_sys::Win32::{Foundation::GENERIC_READ, Storage::FileSystem::DELETE};
+        options.access_mode(GENERIC_READ | DELETE);
+    }
+    let file = options
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | flags)

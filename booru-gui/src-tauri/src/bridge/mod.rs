@@ -496,6 +496,16 @@ async fn bridge_call(
     capabilities::Capabilities::current()
         .check_main(&command, || state.with_client(&scope, |_| Ok(())))?;
     match command {
+        Command::LocalMediaRemove {
+            entries,
+            delete_files,
+        } => {
+            state
+                .remove_media(&scope, entries, delete_files, |language, paths| {
+                    confirm_media_deletion(window, language, paths)
+                })
+                .await
+        }
         cmd @ (Command::LocalMediaScan | Command::LocalMediaRelink { key: None, .. }) => {
             let revision = state.begin_media_choice(&scope)?;
             let chosen = if matches!(cmd, Command::LocalMediaScan) {
@@ -674,6 +684,55 @@ async fn bridge_call(
         }
         other => state.call(&scope, other).await,
     }
+}
+
+async fn confirm_media_deletion(
+    window: WebviewWindow,
+    language: booru_storage::Language,
+    paths: Vec<std::path::PathBuf>,
+) -> bool {
+    use booru_storage::Language;
+    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
+    let count = paths.len();
+    let (title, warning, delete, cancel) = match language {
+        Language::English => (
+            "Delete from disk",
+            format!("Permanently delete the selected files ({count})? This cannot be undone."),
+            "Delete",
+            "Cancel",
+        ),
+        Language::Russian => (
+            "Удалить с диска",
+            format!(
+                "Удалить выбранные файлы безвозвратно ({count})? Отменить это действие нельзя."
+            ),
+            "Удалить",
+            "Отмена",
+        ),
+    };
+    let mut lines = paths
+        .iter()
+        .take(4)
+        .map(|p| p.to_string_lossy().replace(['\n', '\r'], " "))
+        .collect::<Vec<_>>();
+    if count > lines.len() {
+        lines.push("…".into());
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .message(format!("{warning}\n\n{}", lines.join("\n")))
+        .title(title)
+        .parent(&window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            delete.into(),
+            cancel.into(),
+        ))
+        .show(move |ok| {
+            let _ = tx.send(ok);
+        });
+    rx.await.unwrap_or(false)
 }
 
 async fn pick_folder(window: &WebviewWindow) -> Result<Option<std::path::PathBuf>> {

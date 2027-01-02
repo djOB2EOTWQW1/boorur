@@ -144,6 +144,90 @@ fn verify_format(file: &mut fs::File, path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn delete_local(entry: &booru_storage::LocalMediaFile) -> Result<()> {
+    use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+    let path = &entry.path;
+    let parent =
+        fs::File::open(path.parent().ok_or(Error::FileChanged)?).map_err(|_| Error::FileChanged)?;
+    let dir = std::path::PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
+    let name = path.file_name().ok_or(Error::FileChanged)?;
+    let original = dir.join(name);
+    let handle = entry.open_matching().map_err(|_| Error::FileChanged)?;
+    let verified = checked_linux(&original, |file| {
+        entry.matches(file).map_err(|_| Error::FileChanged)
+    })?;
+    let snapshot = verified.metadata().map_err(|_| Error::FileChanged)?;
+
+    // Linux has no conditional unlink by inode. Move the name into a private
+    // directory on the same filesystem and recheck the pinned inode there.
+    // Never let TempDir recursively clean up a file we didn't verify.
+    let staging = tempfile::Builder::new()
+        .prefix(".partial-")
+        .tempdir_in(&dir)
+        .map_err(|_| Error::FileFailed)?
+        .keep();
+    let result = (|| {
+        use std::{
+            ffi::CString,
+            os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+        };
+        let private = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(&staging)
+            .map_err(|_| Error::FileFailed)?;
+        let staged =
+            std::path::PathBuf::from(format!("/proc/self/fd/{}", private.as_raw_fd())).join(name);
+        let name = CString::new(name.as_bytes()).map_err(|_| Error::FileChanged)?;
+        let transfer = |from: &fs::File, to: &fs::File| {
+            // SAFETY: name is a single NUL-terminated component. Both directories
+            // stay open and neither direction may overwrite another file.
+            unsafe {
+                libc::renameat2(
+                    from.as_raw_fd(),
+                    name.as_ptr(),
+                    to.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::RENAME_NOREPLACE,
+                ) == 0
+            }
+        };
+        if !entry.matches(&handle).map_err(|_| Error::FileChanged)? {
+            return Err(Error::FileChanged);
+        }
+        if !transfer(&parent, &private) {
+            return Err(Error::FileFailed);
+        }
+        let same = fs::symlink_metadata(&staged).is_ok_and(|m| {
+            m.is_file()
+                && m.dev() == snapshot.dev()
+                && m.ino() == snapshot.ino()
+                && m.len() == snapshot.len()
+                && m.mtime() == snapshot.mtime()
+                && m.mtime_nsec() == snapshot.mtime_nsec()
+        });
+        if same && fs::remove_file(&staged).is_ok() {
+            return Ok(());
+        }
+        // Restore without replacing anything newly created at the old name.
+        transfer(&private, &parent);
+        Err(Error::FileFailed)
+    })();
+    let _ = fs::remove_dir(staging);
+    result
+}
+
+#[cfg(windows)]
+pub(super) fn delete_local(entry: &booru_storage::LocalMediaFile) -> Result<()> {
+    windows::delete_local(entry)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(super) fn delete_local(_: &booru_storage::LocalMediaFile) -> Result<()> {
+    Err(Error::Unavailable)
+}
+
 pub(super) fn saved_file(saved: &SavedFile) -> Result<Reply> {
     #[cfg(target_os = "linux")]
     {
