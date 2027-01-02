@@ -1,17 +1,22 @@
-<h1 align="center">Boorur - a viewer for booru sites</h1>
+<h1 align="center">Boorur</h1>
 
 <p align="center">
-  A desktop booru viewer built with Rust and Tauri 2.<br>
-  Search by tags, browse posts, and download original files.
+  A desktop viewer for Danbooru, yande.re, and Gelbooru.<br>
+  Search by tag, save originals, and browse your media library offline.
 </p>
 
-Modular architecture
---------------------
+<p align="center"><a href=".github/README.md">English</a> · <a href=".github/README-RU.md">Русский</a></p>
 
-Boorur separates application logic from networking and storage:
+## Media library
 
-- **`booru-core`** defines the application logic and the interfaces it needs. It does not depend on the HTTP client, SQLite, or the user interface.
-- **`booru-api`** implements the interfaces for communicating with booru sites over HTTP.
-- **`booru-storage`** handles caching, local files, and SQLite persistence.
+Open **Tools → Media library** to find downloads by filename or tag. You can zoom in on images, play videos, and switch between files without leaving the library.
 
-The API and storage modules depend on the core, not the other way around. This lets the core be tested without talking to live booru sites or opening a real database.
+## Modular architecture
+
+- [`booru-core`](booru-core/) handles search, filtering, tabs, and the download queue.
+- [`booru-api`](booru-api/) connects to booru sites over HTTP.
+- [`booru-storage`](booru-storage/) manages SQLite metadata, cached data, and local files.
+- [`booru-gui`](booru-gui/) provides the desktop interface built with Tauri and Svelte.
+- [`booru-cli`](booru-cli/) provides terminal tools for testing.
+
+The core defines the interfaces for networking and storage, so its tests can run offline without a database.
