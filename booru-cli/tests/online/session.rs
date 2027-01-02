@@ -121,7 +121,7 @@ fn search(page: u32) -> Value {
 
 const DAN_SEARCH: &str =
     "https://danbooru.donmai.us/posts.json?tags=landscape+rating%3Ag&page=1&limit=2";
-const YAN_SEARCH: &str = "https://yande.re/post.json?tags=landscape+rating%3As&page=1&limit=2";
+const YAN_SEARCH: &str = "https://yande.re/post.json?tags=landscape+rating%3As&page=1&limit=2&api_version=2&include_tags=1";
 
 fn paths(root: &std::path::Path) -> AppPaths {
     AppPaths::new(root.join("config"), root.join("data"), root.join("cache"))

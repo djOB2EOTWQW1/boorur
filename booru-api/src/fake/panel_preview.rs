@@ -34,7 +34,11 @@ pub fn panel_preview_posts(site: &SiteId, page: PageRequest) -> Result<PostPage,
                 "id": id, "rating": if gelbooru { "general" } else if yandere { "s" } else { "g" },
                 "file_url": (!matches!(id, 3 | 6)).then_some(original)
             });
-            row[if danbooru { "tag_string" } else { "tags" }] = json!("panelquality");
+            row[if danbooru { "tag_string" } else { "tags" }] = json!("panelquality sky ink sky");
+            if danbooru {
+                row["tag_string_artist"] = json!("sky");
+                row["tag_string_general"] = json!("ink");
+            }
             row[if danbooru {
                 "preview_file_url"
             } else {
@@ -57,12 +61,27 @@ pub fn panel_preview_posts(site: &SiteId, page: PageRequest) -> Result<PostPage,
     let bytes = if gelbooru {
         json!({ "@attributes": {"count": rows.len(), "offset": 0}, "post": rows }).to_string()
     } else {
-        json!(rows).to_string()
+        if yandere {
+            json!({"posts":rows,"tags":{"sky":"artist","ink":"general"}}).to_string()
+        } else {
+            json!(rows).to_string()
+        }
     };
-    match name {
+    let mut result = match name {
         "danbooru" => crate::danbooru::response::posts(site, bytes.as_bytes(), page.size),
         "gelbooru" => crate::gelbooru::response::posts(site, bytes.as_bytes(), page),
         "yande.re" => crate::yandere::response::posts(site, bytes.as_bytes(), page.size),
         _ => unreachable!("fixture is only registered for supported sites"),
+    }?;
+    if gelbooru {
+        let bytes = json!({"@attributes":{"count":2,"offset":0},"tag":[{"name":"sky","type":1},{"name":"ink","type":"0"}]}).to_string();
+        let tags = crate::gelbooru::response::suggestions(bytes.as_bytes(), "", page.size)?;
+        for tag in result.posts.iter_mut().flat_map(|post| &mut post.tags) {
+            tag.category = tags
+                .iter()
+                .find(|t| t.name == tag.name)
+                .and_then(|t| t.category.clone());
+        }
     }
+    Ok(result)
 }

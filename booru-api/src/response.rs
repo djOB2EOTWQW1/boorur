@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::RatingMappingError;
-use booru_core::{Rating, ResponseIssue};
+use booru_core::{Rating, ResponseIssue, TagCategory};
 
 pub(crate) async fn body(response: Response) -> Result<Vec<u8>, ProviderError> {
     match response.status() {
@@ -79,7 +79,44 @@ impl<T> Required<T> {
     }
 }
 
+pub(crate) fn category(value: &Value, moebooru: bool) -> Option<TagCategory> {
+    use TagCategory::*;
+    let code = match value {
+        Value::Number(n) if n.is_u64() => n.to_string(),
+        Value::String(s) if !s.is_empty() && s.len() <= 64 => s.clone(),
+        _ => return None,
+    };
+    Some(match code.as_str() {
+        "0" | "general" => General,
+        "1" | "artist" => Artist,
+        "3" | "copyright" => Copyright,
+        "4" | "character" => Character,
+        "5" if !moebooru => Meta,
+        "meta" | "metadata" => Meta,
+        _ => Other(code),
+    })
+}
+
+#[test]
+fn category_codes_are_site_specific_and_optional() {
+    use TagCategory::*;
+    for (n, expected) in [
+        (0, General),
+        (1, Artist),
+        (3, Copyright),
+        (4, Character),
+        (5, Meta),
+        (6, Other("6".into())),
+    ] {
+        assert_eq!(category(&Value::from(n), false), Some(expected.clone()));
+        assert_eq!(category(&Value::from(n.to_string()), false), Some(expected));
+    }
+    assert_eq!(category(&Value::from(5), true), Some(Other("5".into())));
+    assert_eq!(category(&Value::Null, false), None);
+}
+
 pub(crate) struct PostFields {
+    pub categories: std::collections::HashMap<String, Option<TagCategory>>,
     pub id: u64,
     pub tags: Required<String>,
     pub preview_url: Option<String>,
@@ -180,6 +217,9 @@ pub(crate) fn post_rows(
         };
         let mut post = Post::new(id, tags, rating, fields.preview_url, fields.file_url)
             .with_sample(fields.sample_url);
+        for tag in &mut post.tags {
+            tag.category = fields.categories.get(tag.as_str()).cloned().flatten();
+        }
         post.media = fields.media;
         page.posts.push(post);
     }
@@ -187,6 +227,7 @@ pub(crate) fn post_rows(
 }
 
 pub(crate) struct TagFields {
+    pub category: Option<TagCategory>,
     pub name: Required<String>,
     pub count: Option<u64>,
 }
@@ -202,7 +243,7 @@ pub(crate) fn suggestions(
         let name = row.name.get()?;
         if result.len() < limit.get() as usize && name.starts_with(prefix) {
             result.push(TagSuggestion {
-                category: None,
+                category: row.category,
                 name: Tag::new(&name).map_err(|_| invalid())?,
                 post_count: row.count,
             });

@@ -77,6 +77,7 @@ pub(crate) fn posts(
         let extension = original_extension(&row).map(str::to_ascii_lowercase);
         let row: PostRow = serde_json::from_value(row)?;
         Ok(PostFields {
+            categories: Default::default(),
             id: row.id,
             tags: row.tags,
             preview_url: media(row.preview_url),
@@ -98,12 +99,14 @@ struct Tags {
 }
 #[derive(Deserialize)]
 struct TagRow {
+    #[serde(default, rename = "type")]
+    kind: serde_json::Value,
     #[serde(default)]
     name: Required<String>,
     count: Option<u64>,
 }
 
-pub(super) fn suggestions(
+pub(crate) fn suggestions(
     bytes: &[u8],
     prefix: &str,
     limit: NonZeroU32,
@@ -116,6 +119,7 @@ pub(super) fn suggestions(
     }
     response::suggestions(
         tag.into_iter().map(|row| TagFields {
+            category: response::category(&row.kind, false),
             name: row.name,
             count: row.count,
         }),

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 const POSTS: &[u8] = include_bytes!("fixtures/yandere/posts.json");
 const TAGS: &[u8] = include_bytes!("fixtures/yandere/tags.json");
-const POST_URL: &str = "https://yande.re/post.json?tags=landscape+rating%3As&page=1&limit=2";
+const POST_URL: &str = "https://yande.re/post.json?tags=landscape+rating%3As&page=1&limit=2&api_version=2&include_tags=1";
 const TAG_URL: &str = "https://yande.re/tag.json?name=landsc*&order=count&limit=3";
 
 struct Replay {
@@ -129,7 +129,9 @@ async fn application_search_with_no_tags_filters_previews_in_source_order() {
             tags: vec![],
             ratings,
         };
-        let url = format!("https://yande.re/post.json?tags={filter}&page=1&limit=3");
+        let url = format!(
+            "https://yande.re/post.json?tags={filter}&page=1&limit=3&api_version=2&include_tags=1"
+        );
         let provider = replay(&url, serde_json::to_vec(&rows).unwrap());
         let result = search_posts(&provider, &query, page(1, 3)).await.unwrap();
         assert!(result.has_next);
@@ -202,7 +204,7 @@ async fn unknown_ratings_preserve_diagnostics_and_source_page_length() {
     )
     .await;
     let second = replay(
-        "https://yande.re/post.json?tags=landscape+rating%3As&page=2&limit=2",
+        "https://yande.re/post.json?tags=landscape+rating%3As&page=2&limit=2&api_version=2&include_tags=1",
         b"[]".into(),
     );
     check_search(&second, &search(), page(2, 2), Ok(PostPage::default())).await;
@@ -250,7 +252,9 @@ async fn explicit_ratings_and_special_characters_reach_the_query() {
             tags: vec![tag("a&b"), tag("c+d")],
             ratings: RatingSelection::Explicit(ratings.into_iter().collect()),
         };
-        let url = format!("https://yande.re/post.json?tags=a%26b+c%2Bd{filter}&page=2&limit=1");
+        let url = format!(
+            "https://yande.re/post.json?tags=a%26b+c%2Bd{filter}&page=2&limit=1&api_version=2&include_tags=1"
+        );
         check_search(
             &replay(&url, b"[]".into()),
             &query,

@@ -249,6 +249,7 @@ async fn feed_retries_the_same_id_boundary_and_advances_past_filtered_posts() {
                 body(5, vec![row(100, "general"), row(90, "unknown")]),
                 200,
             ),
+            Replay("s=tag&limit=100&names=landscape",serde_json::json!({"@attributes":{"count":1,"offset":0},"tag":[{"name":"landscape","type":3}]}).to_string(),200),
             Replay(second, "temporarily unavailable".into(), 200),
             Replay(
                 second,
@@ -290,6 +291,12 @@ async fn feed_retries_the_same_id_boundary_and_advances_past_filtered_posts() {
     let last = site.request_filtered().unwrap().await;
     assert!(!site.finish_filtered(last).unwrap().has_next);
     assert_eq!(visible_ids(site), [100, 60]);
+    assert!(
+        site.filtered()
+            .unwrap()
+            .visible()
+            .all(|p| p.post().tags[0].category == Some(booru_core::TagCategory::Copyright))
+    );
 }
 
 #[tokio::test]

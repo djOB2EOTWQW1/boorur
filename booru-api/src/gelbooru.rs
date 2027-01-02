@@ -61,7 +61,10 @@ impl GelbooruTransport for GelbooruSession {
     }
 }
 
+type Categories = std::collections::HashMap<String, booru_core::TagCategory>;
+
 pub struct GelbooruProvider<T = GelbooruSession> {
+    categories: std::sync::Mutex<Categories>,
     site: SiteId,
     transport: T,
 }
@@ -96,8 +99,71 @@ impl<T: GelbooruTransport> GelbooruProvider<T> {
     pub fn with_transport(transport: T) -> Self {
         Self {
             site: SiteId::new(SITE).unwrap(),
+            categories: Default::default(),
             transport,
         }
+    }
+    fn remember(&self, tags: &[TagSuggestion]) {
+        let mut known = self.categories.lock().unwrap();
+        if known.len() + tags.len() > 8192 {
+            known.clear();
+        }
+        for tag in tags {
+            if let Some(category) = &tag.category {
+                known.insert(tag.name.as_str().to_owned(), category.clone());
+            }
+        }
+    }
+    // DAPI posts contain flat tags. Bound the optional lookup to one batch per feed page.
+    async fn categorize(
+        &self,
+        page: &mut PostPage,
+        query: &SearchQuery,
+    ) -> Result<(), ProviderError> {
+        let mut names = Vec::new();
+        let mut length = 0;
+        {
+            let known = self.categories.lock().unwrap();
+            for tag in page
+                .posts
+                .iter()
+                .filter(|p| query.ratings.allows(p.rating))
+                .flat_map(|p| &p.tags)
+            {
+                let name = tag.as_str();
+                if known.contains_key(name) || names.contains(&name) || length + name.len() > 1600 {
+                    continue;
+                }
+                names.push(name);
+                length += name.len() + 1;
+                if names.len() == 100 {
+                    break;
+                }
+            }
+        }
+        if !names.is_empty() {
+            let mut url = request::endpoint();
+            url.query_pairs_mut()
+                .append_pair("s", "tag")
+                .append_pair("limit", "100")
+                .append_pair("names", &names.join(" "));
+            match self.body(url).await {
+                Ok(bytes) => {
+                    if let Ok(tags) =
+                        response::suggestions(&bytes, "", NonZeroU32::new(100).unwrap())
+                    {
+                        self.remember(&tags);
+                    }
+                }
+                Err(e @ ProviderError::RateLimited { .. }) => return Err(e),
+                Err(_) => {}
+            }
+        }
+        let known = self.categories.lock().unwrap();
+        for tag in page.posts.iter_mut().flat_map(|p| &mut p.tags) {
+            tag.category = known.get(tag.as_str()).cloned();
+        }
+        Ok(())
     }
     async fn body(&self, url: Url) -> Result<Vec<u8>, ProviderError> {
         let response = self.transport.get_response(url).await?;
@@ -156,7 +222,9 @@ impl<T: GelbooruTransport> Provider for GelbooruProvider<T> {
                     && !matches!(term.as_str(), "sort:id" | "sort:id:desc"))
         });
         if !by_id {
-            return Ok((self.search(query, page).await?, None));
+            let mut result = self.search(query, page).await?;
+            self.categorize(&mut result, query).await?;
+            return Ok((result, None));
         }
         if before.is_some() {
             page.number = NonZeroU32::MIN;
@@ -164,7 +232,7 @@ impl<T: GelbooruTransport> Provider for GelbooruProvider<T> {
         let Some(url) = request::search(query, page, before) else {
             return Ok((PostPage::default(), None));
         };
-        let result = response::posts(&self.site, &self.body(url).await?, page)?;
+        let mut result = response::posts(&self.site, &self.body(url).await?, page)?;
         let ids = result
             .posts
             .iter()
@@ -184,6 +252,7 @@ impl<T: GelbooruTransport> Provider for GelbooruProvider<T> {
                 booru_core::ResponseIssue::Invalid,
             ));
         }
+        self.categorize(&mut result, query).await?;
         Ok((result, oldest))
     }
 
@@ -193,6 +262,8 @@ impl<T: GelbooruTransport> Provider for GelbooruProvider<T> {
         limit: NonZeroU32,
     ) -> Result<Vec<TagSuggestion>, ProviderError> {
         let url = request::suggestions(prefix, limit);
-        response::suggestions(&self.body(url).await?, prefix, limit)
+        let tags = response::suggestions(&self.body(url).await?, prefix, limit)?;
+        self.remember(&tags);
+        Ok(tags)
     }
 }

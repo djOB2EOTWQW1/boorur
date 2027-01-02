@@ -29,7 +29,9 @@ pub(super) fn search(query: &SearchQuery, page: PageRequest) -> Option<Url> {
     url.query_pairs_mut()
         .append_pair("tags", &tags)
         .append_pair("page", &page.number.to_string())
-        .append_pair("limit", &page.size.to_string());
+        .append_pair("limit", &page.size.to_string())
+        .append_pair("api_version", "2")
+        .append_pair("include_tags", "1");
     Some(url)
 }
 
