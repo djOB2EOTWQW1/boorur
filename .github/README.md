@@ -13,12 +13,13 @@
 
 ## Features
 
-- Tag autocomplete and side-by-side previews
+- Tag search with autocomplete
+- Artwork previews alongside search results
 - Rating filters and a tag blacklist
-- Private tabs and session restore for regular tabs
+- Private tabs and the option to restore regular tabs at startup
 - Bookmark folders and previews without downloading the original
 - One download queue across tabs, with retries for failed downloads
-- Offline search by filename or tag, with a built-in image and video viewer
+- A media library for finding files by name or tag, viewing images, and playing videos
 - Themes and adjustable interface scale
 
 ## Media library
@@ -31,37 +32,7 @@ Open **Tools → Media library** or select **Media library** in **Downloads**. T
 
 Regular downloads appear automatically. To include a download from a private tab, select **Add to library** in the download queue.
 
-## Platform support
-
-Linux and Windows support search, thumbnails, the post preview panel, bookmarks, and downloads.
-
-| Feature | Linux | Windows x64 |
-|---|---|---|
-| Images and videos in the local media library | Built-in playback with `libmpv` | Built-in playback with WebView2 for supported codecs |
-| Full image viewer for online posts in the main window or a separate window | Available | Unavailable |
-| Native animation and video playback for online posts | Available. Built-in video requires `libmpv` | Unavailable |
-| External video player | `/usr/bin/mpv`, launched explicitly in regular tabs | Unavailable |
-| Open a saved file from a completed download | Available through `gio` | Available through the system file association for verified local files |
-| Open application folders and links from Boorur | Available through `gio` | Available through File Explorer and the default browser |
-| Copy post fields from the image menu | Available | Available |
-| Unload idle tabs | Available | Available |
-| Unload tabs using a memory limit | Uses PSS | Uses the private working set of Boorur and its WebView2 process group |
-
-Boorur uses WebKitGTK on Linux and WebView2 on Windows. The installer can install WebView2. The standalone EXE requires it to be installed already. Restart Boorur after installing a Linux player or library to refresh playback availability.
-
-On Windows, the memory limit requires the private working set counter and WebView2 process enumeration. Settings explains when these measurements are unavailable. Idle tab unloading works independently of either measurement.
-
-## Install
-
-[Download Boorur](https://github.com/djOB2EOTWQW1/boorur/releases)
-
-Choose the package for your system. Run the Linux commands in a folder containing just the downloaded package.
-
-- **Windows x64** — run the installer ending in `_x64-setup.exe`.
-- **Ubuntu or Debian** — run `sudo apt install ./boorur_*_amd64.deb`.
-- **CachyOS** — run `sudo pacman -U ./boorur-*-x86_64.pkg.tar.zst`.
-- **AppImage** — run `chmod +x ./boorur_*_amd64.AppImage`, then `./boorur_*_amd64.AppImage`.
-- **Linux archive** — extract the `.tar.gz` file and run `./boorur`. See the included README for dependencies.
+## Feedback
 
 Found a bug? [Open an issue](https://github.com/djOB2EOTWQW1/boorur/issues/new/choose) with your operating system and steps to reproduce it.
 
