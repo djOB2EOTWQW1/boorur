@@ -11,7 +11,7 @@ const row = (id: string): LocalMediaEntry => ({
   bytes: '100',
   rating: 'general',
   status: 'ready',
-  tags: ['sky'],
+  tags: [{ name: 'sky', category: null }],
 });
 
 it('keeps copies separate and ignores a late page after a new search', async () => {

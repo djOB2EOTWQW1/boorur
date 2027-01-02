@@ -10,7 +10,6 @@
     preferences,
     selected,
     blocked,
-    privateTab,
     items,
     report,
     act,
@@ -21,7 +20,6 @@
     preferences: Preferences | undefined;
     selected?: string;
     blocked: boolean;
-    privateTab: boolean;
     items: (post: SearchPost) => MenuItem[];
     report: (text: string) => void;
     act: (post: SearchPost, action: string) => Promise<void>;
@@ -39,11 +37,7 @@
   }
   export function play(key: string) {
     const post = posts.find((item) => item.selection === key);
-    if (
-      !post ||
-      playbackReason(post, api.capabilities, !!preferences?.playback.external, privateTab)
-    )
-      return;
+    if (!post || playbackReason(post, api.capabilities, !!preferences?.playback.external)) return;
     dismissed = '';
     manual = key;
     close();
@@ -83,7 +77,7 @@
         : posts.find((i) => i.selection === selected);
       if (
         !item ||
-        playbackReason(item, api.capabilities, p.external, privateTab) ||
+        playbackReason(item, api.capabilities, p.external) ||
         dismissed === item.selection ||
         (!automatic(item.playback_kind ?? item.media?.kind, p, feed) && manual !== item.selection)
       )
@@ -156,7 +150,6 @@
     posts;
     selected;
     blocked;
-    privateTab;
     manual;
     dismissed;
     schedule();

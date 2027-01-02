@@ -295,7 +295,6 @@ export type Policy = { ratings: Ratings; revision: string };
 export type Entry = {
   key: string;
   site: Site | null;
-  private: boolean;
   tags: string[];
   pending: boolean;
   unloaded: boolean;
@@ -315,7 +314,6 @@ export type Resumed = Context & {
   opened: boolean;
   tab: string;
   tabs: string[];
-  private: boolean;
   posts: SearchPost[];
   after: number | null;
   revision: number;
@@ -356,12 +354,12 @@ export type LibraryTree = {
   rules: FolderRule[];
 };
 export type BookmarkDraft = LibraryTree & { members: string[]; suggested: string[] };
-export type LocalPost = { key: string; tags: string[]; rating: Rating };
+export type LocalPost = { key: string; tags: TagInfo[]; rating: Rating };
 export type LibraryPage = LibraryTree & { posts: LocalPost[]; total: number; inspection: string };
 export type BookmarkPreview = {
   selection: string;
   image: string | null;
-  tags: string[];
+  tags: TagInfo[];
   rating: Rating;
 };
 export type BookmarkEdit =
@@ -383,7 +381,7 @@ export type LocalMediaEntry = {
   path: string;
   bytes: string;
   rating: Rating;
-  tags: string[];
+  tags: TagInfo[];
   status: 'ready' | 'missing' | 'changed' | 'unavailable' | 'unsupported';
 };
 export type MediaPage = { entries: LocalMediaEntry[]; more: boolean };
@@ -396,6 +394,11 @@ type Operations = {
     { failed: string[] } | null,
   ];
   local_media_list: [{ query: string; before?: string }, MediaPage];
+  local_media_preview: [
+    { id: string; binding: string },
+    { key: string; uri: string; video: boolean },
+  ];
+  local_media_release: [{ key: string }, null];
   local_media_view: [{ id: string | null }, { uri: string; video: boolean } | null];
   local_media_open: [{ id: string }, null];
   local_media_discard: [{ key: string }, null];
@@ -446,13 +449,14 @@ type Operations = {
   edit_preferences: [{ revision: string; edit: PreferenceEdit }, { preferences: Preferences }];
   pick_preference_folder: [{}, { choice: FolderChoice | null }];
   clear_history: [{}, null];
+  close_settings: [{}, null];
   open_settings: [{}, null];
   switch_site: [{ site: Site }, null];
   resume: [{}, Resumed];
   startup_tabs: [{}, Resumed];
   duplicate_tab: [{ tab: string }, Resumed];
   reopen_tab: [{}, Resumed];
-  draft_tab: [{ site: Site; tags: string[]; private: boolean }, { entries: Entry[] }];
+  draft_tab: [{ site: Site; tags: string[] }, { entries: Entry[] }];
   reorder: [{ keys: string[] }, null];
   search_choices: [{ context: string }, { favorites: string[]; recent: string[][] }];
   favorite_tag: [{ selection: string; tag: string }, null];
@@ -461,7 +465,7 @@ type Operations = {
     null,
   ];
   sweep: [{}, { tab: string | null }];
-  new_tab: [{ private: boolean }, Resumed];
+  new_tab: [{}, Resumed];
   activate: [{ tab: string }, Resumed];
   unload: [{ tab: string }, null];
   drop_tab: [{ tab: string }, { truncated: boolean }];

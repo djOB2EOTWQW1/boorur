@@ -1,16 +1,6 @@
 import type { Site } from '../bridge/types';
 export type Operation =
-  | 'new'
-  | 'private'
-  | 'ordinary'
-  | 'duplicate'
-  | 'close'
-  | 'reopen'
-  | 'unload'
-  | 'others'
-  | 'activate'
-  | 'next'
-  | Site;
+  'new' | 'duplicate' | 'close' | 'reopen' | 'unload' | 'others' | 'activate' | 'next' | Site;
 export class Navigation {
   private parents = new Map<string, string>();
   private recent: string[] = [];

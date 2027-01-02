@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Lock from '../tabs/Lock.svelte';
   import { onDestroy, tick, untrack } from 'svelte';
   import { resolveKey } from '../actions/keyboard';
   import type { Suggestions } from '../bridge/types';
@@ -14,7 +13,6 @@
   let {
     choices,
     choicesRevision,
-    locked = false,
     value = $bindable(''),
     disabled,
     suggestions,
@@ -23,7 +21,6 @@
   }: {
     choices: Client['searchChoices'];
     choicesRevision: number;
-    locked?: boolean;
     value?: string;
     disabled: boolean;
     suggestions?: Suggestions;
@@ -174,7 +171,6 @@
 
 <div class="field">
   <div class="entry">
-    {#if locked}<span class="lock"><Lock /></span>{/if}
     <input
       id="query"
       aria-label={text.tags}
@@ -212,7 +208,7 @@
       onkeydown={key}
       onblur={dismiss}
     />
-    <div aria-hidden="true" class="paint" class:privateField={locked}>
+    <div aria-hidden="true" class="paint">
       <div style:transform={'translateX(' + -scroll + 'px)'}>
         {#each syntax(value) as part}<span class={part.kind}>{part.value}</span>{/each}
       </div>
@@ -279,9 +275,6 @@
     align-items: center;
     pointer-events: none;
   }
-  .paint.privateField {
-    left: calc(2.1rem + 1px);
-  }
   .negative {
     color: var(--tag-artist);
   }
@@ -299,17 +292,6 @@
     font-size: var(--text-sm);
   }
 
-  .lock {
-    position: absolute;
-    left: 0.55rem;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--accent);
-    display: flex;
-  }
-  .entry .lock + input[type='text'] {
-    padding-left: 2.1rem;
-  }
   .field {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

@@ -45,7 +45,7 @@ it('locates maintenance, privacy, search and project controls', () => {
   for (const [query, target] of [
     ['backup', 'storage'],
     ['cache limit', 'storage'],
-    ['private tabs', 'privacy'],
+    ['search history', 'privacy'],
     ['suggestions', 'search'],
     ['GitHub', 'about'],
     ['export settings', 'general'],

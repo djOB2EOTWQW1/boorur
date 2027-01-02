@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PostTags from '../post/PostTags.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type { Client } from '../bridge/client';
   import type {
@@ -683,7 +684,7 @@
         {:else}<button onclick={() => open('create')}>{t('bmNew')}</button>{/if}
       {:else if mode === 'post' && active}
         <h3>{active.key} · {active.rating}</h3>
-        <p>{active.tags.join(' ')}</p>
+        <PostTags tags={active.tags} wrap />
         {#if current}
           <button onclick={() => edit({ kind: 'cover', id: view, key: chosen })}>
             {t('bmCover')}

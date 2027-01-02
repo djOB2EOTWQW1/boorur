@@ -244,6 +244,25 @@
     section = next;
   }
 
+  async function escape(event: KeyboardEvent) {
+    if (
+      event.key !== 'Escape' ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.repeat ||
+      welcome ||
+      document.querySelector('dialog[open]')
+    )
+      return;
+    event.preventDefault();
+    if (!api || busy || editor?.canClose() === false) return;
+    try {
+      await api.closeSettings();
+    } catch (reason) {
+      error = describe(reason);
+    }
+  }
+
   function finishWelcome() {
     welcome = false;
     preview = undefined;
@@ -263,6 +282,7 @@
   }
 </script>
 
+<svelte:window onkeydown={escape} />
 <svelte:head><title>{text.title} — boorur</title></svelte:head>
 
 {#if welcome && preferences && api}
@@ -608,7 +628,7 @@
                   {t(label)}{#if key === 'minimize'}<small>
                       {t('playbackFocus')}
                     </small>{/if}{#if key === 'external'}<small>
-                      {externalReason ?? t('playbackPrivacy')}
+                      {externalReason ?? t('externalHint')}
                     </small>{/if}
                 </span>
                 <input
@@ -849,7 +869,6 @@
               </button>
             {/if}
           {:else}
-            <p>{more.private}</p>
             <label class="row">
               <span>{text.history}</span><select value={preferences.history} onchange={setHistory}>
                 {#each Object.entries(historyNames) as [id, name] (id)}<option value={id}>

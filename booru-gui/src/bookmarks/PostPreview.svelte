@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PostTags from '../post/PostTags.svelte';
   import type { Client } from '../bridge/client';
   import type { BookmarkPreview } from '../bridge/types';
   import { t } from '../text/catalog';
@@ -149,9 +150,7 @@
     {#if actionError}<p role="alert">{actionError}</p>{/if}
     <div class="details">
       <strong>{labels[preview.rating]}</strong>
-      <ul>
-        {#each preview.tags as tag}<li>{tag}</li>{/each}
-      </ul>
+      <PostTags tags={preview.tags} wrap />
     </div>
   {/if}
 </aside>
@@ -169,8 +168,7 @@
     background: var(--surface);
   }
   header,
-  .actions,
-  ul {
+  .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -207,14 +205,5 @@
   }
   .details {
     overflow-wrap: anywhere;
-  }
-  ul {
-    list-style: none;
-    padding: 0;
-    margin: var(--space-2) 0;
-  }
-  li {
-    padding: 0 var(--space-1);
-    color: var(--muted);
   }
 </style>

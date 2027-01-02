@@ -198,9 +198,6 @@ export const otherText = {
   get none() {
     return t('otherText.none');
   },
-  get private() {
-    return t('otherText.private');
-  },
   get about() {
     return t('otherText.about');
   },

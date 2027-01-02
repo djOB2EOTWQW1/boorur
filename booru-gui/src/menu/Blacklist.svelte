@@ -20,7 +20,6 @@
     api,
     selected,
     blocked,
-    privateTab,
     view,
     report,
     jobs,
@@ -37,7 +36,6 @@
     api: Client;
     selected?: string;
     blocked: boolean;
-    privateTab: boolean;
     view: Snapshot;
     report: (message: string) => void;
     bookmark: (post: import('../bridge/types').SearchPost, create?: boolean) => void;
@@ -266,7 +264,6 @@
   {preferences}
   {selected}
   blocked={blocked || !!viewerKey || !!popup}
-  {privateTab}
   {items}
   {report}
   {act}

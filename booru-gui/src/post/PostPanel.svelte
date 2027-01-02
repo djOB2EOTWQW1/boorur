@@ -13,7 +13,6 @@
   import PostTags from './PostTags.svelte';
   let {
     api,
-    privateTab,
     play,
     post,
     display = $bindable(),
@@ -31,7 +30,6 @@
     bookmark,
   }: {
     api: Client;
-    privateTab: boolean;
     play: (key: string) => void;
     post?: SearchPost;
     display: import('../bridge/types').DisplayOptions;
@@ -96,12 +94,7 @@
     </button>
     {#if post}
       {#if post.has_original && post.playback_kind && !display.image_collapsed}
-        {@const reason = playbackReason(
-          post,
-          api.capabilities,
-          !!preferences?.playback.external,
-          privateTab,
-        )}
+        {@const reason = playbackReason(post, api.capabilities, !!preferences?.playback.external)}
         <button disabled={!!reason} title={reason} onclick={() => play(post!.selection)}>
           {t('playMedia')}
         </button>

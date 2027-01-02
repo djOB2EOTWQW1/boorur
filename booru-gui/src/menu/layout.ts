@@ -2,14 +2,14 @@ import { ui } from '../text/personalization';
 import { t } from '../text/catalog';
 import { actions, actionLabel } from '../actions/registry';
 export const defaults: Record<string, string[]> = {
-  toolbar: ['settings', 'hidden', 'library', 'search'],
+  toolbar: ['settings', 'hidden', 'media', 'library', 'search'],
   post: ['download', 'save', 'bookmark'],
   sections: ['file', 'edit', 'view', 'submit', 'tabs', 'bookmarks', 'tools', 'help'],
-  file: ['new', 'private', 'ordinary', 'sites', 'close'],
+  file: ['new', 'sites', 'close'],
   edit: ['selectAll'],
   view: ['masonry', 'cells', 'rows', 'fullscreen'],
   submit: ['search'],
-  tabs: ['new', 'private', 'ordinary', 'duplicate', 'close', 'reopen', 'unload', 'others', 'sites'],
+  tabs: ['new', 'duplicate', 'close', 'reopen', 'unload', 'others', 'sites'],
   bookmarks: ['library'],
   tools: ['media', 'downloads', 'settings'],
   help: ['shortcuts'],

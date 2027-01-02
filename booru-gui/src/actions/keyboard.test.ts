@@ -84,10 +84,11 @@ it('matches only a solo Alt release outside editing or a modal', () => {
   expect(alt.keyup(up, false, true)).toBeUndefined();
 });
 it('routes tab commands while typing without intercepting text', () => {
+  expect(resolveKey({ ...key, key: 'N', ctrlKey: true, shiftKey: true }, true)).toBeUndefined();
   for (const [letter, shift, id] of [
     ['w', false, 'close'],
     ['Tab', false, 'next'],
-    ['N', true, 'private'],
+    ['t', false, 'new'],
     ['T', true, 'reopen'],
   ] as const) {
     expect(resolveKey({ ...key, key: letter, ctrlKey: true, shiftKey: shift }, true)).toBe(

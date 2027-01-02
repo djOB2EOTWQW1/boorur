@@ -16,7 +16,7 @@
 - Tag search with autocomplete
 - Artwork previews alongside search results
 - Rating filters and a tag blacklist
-- Private tabs and the option to restore regular tabs at startup
+- Tabs with optional session restore at startup
 - Bookmark folders and previews without downloading the original
 - One download queue across tabs, with retries for failed downloads
 - A media library for finding files by name or tag, viewing images, and playing videos
@@ -24,13 +24,13 @@
 
 ## Media library
 
-Open **Tools → Media library** or select **Media library** in **Downloads**. Type a filename or tag, or click a tag in the file details to find related downloads.
+Select **Media library** on the toolbar, in **Tools**, or in **Downloads**. Type a filename or tag, or click a tag in the file details to find related downloads.
 
-- Double-click a file to expand the viewer. Use the arrow buttons to browse and Esc to return to the list.
+- Click a preview to expand the viewer. Use the arrows to browse. Double-click the image or video, or press Esc, to return to the grid.
 - Zoom with the mouse wheel and drag to pan. For videos, use the playback controls to pause, seek, or adjust the volume.
 - Select **Find older downloads** to scan a folder and confirm matches with saved posts. If a file moved, select **Locate file** to link it again.
 
-Regular downloads appear automatically. To include a download from a private tab, select **Add to library** in the download queue.
+New downloads appear in the media library automatically.
 
 Right-click a file, or check several files and select **Manage files**. **Remove from library** keeps the files on disk. **Delete from disk** permanently deletes them after confirmation.
 

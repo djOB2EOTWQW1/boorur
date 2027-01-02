@@ -64,6 +64,14 @@
     error = '';
     imported = undefined;
   }
+  export function canClose() {
+    if (busy) return false;
+    if (active && imported !== undefined) {
+      imported = undefined;
+      return false;
+    }
+    return !dirty || window.confirm(t('ruleDiscard'));
+  }
   function leave() {
     if (dirty && !window.confirm(t('ruleDiscard'))) return false;
     reset();

@@ -363,7 +363,7 @@ it.each(['available', 'unsupported_platform'] as const)(
     expect(imageGesture({ ...key, button: 0, detail: 2 }, enabled)).toBe(
       available ? 'feed.view' : undefined,
     );
-    expect(playbackReason(post, api.capabilities, false, false)).toBe(
+    expect(playbackReason(post, api.capabilities, false)).toBe(
       available ? undefined : 'Unavailable on this platform.',
     );
     const operations = [
@@ -442,20 +442,17 @@ it('explains unavailable memory measurements while Settings can edit the idle ti
   );
 });
 
-it('shows missing dependencies separately from missing media and private playback', () => {
+it('shows missing dependencies separately from missing media', () => {
   const post = { has_original: true, playback_kind: 'video' } as SearchPost;
   const noPlayers = {
     ...capabilitiesFixture(),
     video: 'missing_libmpv',
     external_player: 'missing_external_mpv',
   } as const;
-  expect(playbackReason(post, noPlayers, false, false)).toContain('libmpv.so.2');
-  expect(playbackReason(post, noPlayers, true, false)).toContain('/usr/bin/mpv');
+  expect(playbackReason(post, noPlayers, false)).toContain('libmpv.so.2');
+  expect(playbackReason(post, noPlayers, true)).toContain('/usr/bin/mpv');
+  expect(playbackReason({ ...post, playback_kind: 'animation' }, noPlayers, false)).toBeUndefined();
   expect(
-    playbackReason({ ...post, playback_kind: 'animation' }, noPlayers, false, false),
-  ).toBeUndefined();
-  expect(playbackReason(post, capabilitiesFixture(), true, true)).toContain('private');
-  expect(
-    playbackReason({ ...post, has_original: false }, capabilitiesFixture(), false, false),
+    playbackReason({ ...post, has_original: false }, capabilitiesFixture(), false),
   ).toBeTruthy();
 });

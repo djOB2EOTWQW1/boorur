@@ -6,7 +6,7 @@
     tags,
     tagClick,
     wrap,
-  }: { tags: TagInfo[]; tagClick: (tag: string, e: MouseEvent) => void; wrap: boolean } = $props();
+  }: { tags: TagInfo[]; tagClick?: (tag: string, e: MouseEvent) => void; wrap: boolean } = $props();
 </script>
 
 <div class="post-tags">
@@ -14,15 +14,17 @@
     <h4 data-tag-category={category}>{t(category)} · {names.length}</h4>
     <ul class:wrap>
       {#each names as tag}<li>
-          <button
-            onclick={(e) => tagClick(tag, e)}
-            oncontextmenu={(e) => {
-              e.preventDefault();
-              tagClick(tag, e);
-            }}
-          >
-            <span data-tag-category={category}>{tag}</span>
-          </button>
+          {#if tagClick}
+            <button
+              onclick={(e) => tagClick?.(tag, e)}
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                tagClick?.(tag, e);
+              }}
+            >
+              <span data-tag-category={category}>{tag}</span>
+            </button>
+          {:else}<span data-tag-category={category}>{tag}</span>{/if}
         </li>{/each}
     </ul>
   {/each}

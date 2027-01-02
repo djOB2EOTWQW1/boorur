@@ -17,7 +17,6 @@ export function playbackReason(
   post: SearchPost,
   capabilities: Capabilities,
   external: boolean,
-  privateTab: boolean,
 ): string | undefined {
   const kind = post.playback_kind ?? post.media?.kind;
   const status =
@@ -26,8 +25,6 @@ export function playbackReason(
         ? capabilities.external_player
         : capabilities.video
       : capabilities.animation;
-  if (external && privateTab && kind === 'video' && status === 'available')
-    return t('playbackPrivacy');
   return availabilityReason(status) ?? (post.has_original ? undefined : t('viewerNoSource'));
 }
 

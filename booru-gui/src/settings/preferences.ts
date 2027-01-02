@@ -135,7 +135,7 @@ function settingsSearchLabels(): Record<Section, readonly string[]> {
     ],
     bookmarks: [t('bmAuto'), t('bmAutoHint')],
     keybindings: [t('keybindings'), ui.mouse, ui.newProfile, ui.resetKeys, ui.record],
-    privacy: [other.private, text.history, ...Object.values(historyNames), text.clearHistory],
+    privacy: [text.history, ...Object.values(historyNames), text.clearHistory],
     logs: Object.values(logText),
   };
 }

@@ -171,7 +171,6 @@
   let transitioning = $state(false);
   let config = $derived(preferences?.personalization?.layout ?? {});
   let toolbar = $derived(visible(config, 'toolbar'));
-  let locked = $derived(entries.find((x) => x.key === currentTab)?.private ?? false);
   let keys = $derived(entries.map((x) => x.key));
   let popup = $state<{ key: string; x: number; y: number }>();
   function context(e: MouseEvent, key: string) {
@@ -231,8 +230,8 @@
           if (target === currentTab) return;
           present(await api.activate(target));
         }
-        async function create(parent: Entry, site: Site, privateMode: boolean) {
-          const result = await api.draftTab(site, query, privateMode);
+        async function create(parent: Entry, site: Site) {
+          const result = await api.draftTab(site, query);
           entries = result.entries;
           const added = entries.at(-1)!.key;
           await reorder(
@@ -268,7 +267,7 @@
             if (source === currentTab) {
               const target = navigation.successor(keys, source);
               if (target) await activate(target);
-              else if (op === 'close') await create(item, site, item.private);
+              else if (op === 'close') await create(item, site);
               else return;
             }
             if (op === 'unload') await unload(source);
@@ -311,11 +310,7 @@
             }
             break;
           default:
-            await create(
-              item,
-              op === 'new' || op === 'ordinary' || op === 'private' ? (item.site ?? site) : op,
-              op === 'private' || (op !== 'ordinary' && item.private),
-            );
+            await create(item, op === 'new' ? (item.site ?? site) : op);
         }
       })
       .catch((e) => {
@@ -937,7 +932,6 @@
           {#if settingsIssue}<span class="settings-issue" role="alert">{settingsIssue}</span>{/if}
         {:else if part === 'hidden'}
           <Blacklist
-            privateTab={locked}
             hideCount={!toolbar.includes('hidden')}
             bind:this={blacklist}
             selected={selected?.selection}
@@ -953,6 +947,25 @@
             toggle={toggleRules}
             report={(message) => (settingsIssue = message)}
           />
+        {:else if part === 'media'}
+          <button
+            class="books media-button"
+            aria-label={t('media.title')}
+            title={t('media.title')}
+            onclick={() => (mediaOpen = true)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <circle cx="9" cy="9" r="1.5" />
+              <path d="m3 17 5-4 3 2 5-5 5 5" />
+            </svg><span>{t('media.title')}</span>
+          </button>
         {:else if part === 'library'}<button
             class="books"
             aria-pressed={library}
@@ -978,7 +991,6 @@
                 aria-label={t('bmSearch')}
               />{:else}
               {#key currentTab}<TagField
-                  {locked}
                   choices={api.searchChoices}
                   {choicesRevision}
                   bind:value={input}
@@ -1093,7 +1105,6 @@
     </section>
     {#if api && (selected || hiddenSelection || display.pinned)}
       <PostPanel
-        privateTab={locked}
         play={(key) => blacklist.play(key)}
         openViewer={(key) => blacklist.open(key)}
         context={(e, key) => blacklist.context(e, key)}
@@ -1125,6 +1136,7 @@
   {#key preferences?.revision}
     <MediaLibrary
       bind:this={mediaDialog}
+      permanent={!!preferences?.playback.controls}
       {api}
       close={() => {
         mediaOpen = false;
@@ -1196,6 +1208,11 @@
   }
   .query-wrap:not([hidden]) {
     display: grid;
+  }
+  @media (max-width: 62rem) {
+    .media-button span {
+      display: none;
+    }
   }
   .toolbar {
     display: grid;

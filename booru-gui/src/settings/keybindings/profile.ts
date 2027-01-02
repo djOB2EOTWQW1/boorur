@@ -31,7 +31,7 @@ export function wheelMode(input: Map) {
 }
 export function current(p: Preferences): Personalization {
   const v = p.personalization ?? {
-    version: 1,
+    version: 2,
     active: 0,
     profiles: [{ name: 'Default', bindings: {} }],
     themes: [],

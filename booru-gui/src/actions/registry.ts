@@ -44,8 +44,6 @@ export const actions = [
   action('feed.menu', 'showImageMenu', 'feed'),
   settings,
   action('tab.new', 'newTab', 'global', { allowInInput: true }),
-  action('tab.ordinary', 'ordinaryTab', 'global', { allowInInput: true }),
-  action('tab.private', 'privateTab', 'global', { allowInInput: true }),
   action('tab.duplicate', 'duplicateTab', 'global', { allowInInput: true }),
   action('tab.close', 'closeTab', 'global', { allowInInput: true }),
   action('tab.reopen', 'reopenTab', 'global', { allowInInput: true }),

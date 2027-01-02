@@ -222,8 +222,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
     startupTabs: () => restore({ op: 'startup_tabs' }),
     duplicateTab: (tab: string) => restore({ op: 'duplicate_tab', tab }),
     reopenTab: () => restore({ op: 'reopen_tab' }),
-    draftTab: (site: Site, tags: string[], isPrivate: boolean) =>
-      order(() => send({ op: 'draft_tab', site, tags, private: isPrivate })),
+    draftTab: (site: Site, tags: string[]) => order(() => send({ op: 'draft_tab', site, tags })),
     reorder: (keys: string[]) => order(() => send({ op: 'reorder', keys })),
     searchChoices: () => order(() => send({ op: 'search_choices', context })),
     favoriteTag: (selection: string, tag: string) =>
@@ -240,7 +239,7 @@ export async function connect(onUpdate: (event: ClientUpdate) => void) {
       ),
     sweep: () => order(() => send({ op: 'sweep' })),
     resume: () => restore({ op: 'resume' }),
-    newTab: (isPrivate = false) => restore({ op: 'new_tab', private: isPrivate }),
+    newTab: () => restore({ op: 'new_tab' }),
     activate: (tab: string) => restore({ op: 'activate', tab }),
     unload: (tab: string) => order(() => send({ op: 'unload', tab })),
     dropTab: (tab: string) => order(() => send({ op: 'drop_tab', tab })),
@@ -435,6 +434,7 @@ async function auxiliary(onEvent: (event: WindowEvent) => void) {
   );
   function call<
     K extends
+      | 'close_settings'
       | 'template_preview'
       | 'rules'
       | 'rule_target'
@@ -479,6 +479,7 @@ export async function connectSettings(onEvent: (event: WindowEvent) => void) {
   const { call, capabilities, disconnect } = await auxiliary(onEvent);
   return {
     capabilities,
+    closeSettings: () => call({ op: 'close_settings' }),
     templatePreview: (folders: string[], filename: string) =>
       call({ op: 'template_preview', folders, filename }),
     rules: () => call({ op: 'rules' }),

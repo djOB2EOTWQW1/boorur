@@ -25,6 +25,9 @@ body {
     color var(--color-transition);
 }
 
+[data-tag-category='uncategorized'] {
+  color: var(--tag-unclassified);
+}
 [data-tag-category='artist'] {
   color: var(--tag-artist);
 }

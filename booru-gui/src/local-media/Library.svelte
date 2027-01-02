@@ -2,13 +2,15 @@
   import { onMount, tick } from 'svelte';
   import type { Client } from '../bridge/client';
   import type { LocalMediaEntry, MediaChoice, MediaPage } from '../bridge/types';
+  import PostTags from '../post/PostTags.svelte';
+  import { thumbnail } from './thumbnail';
   import Viewer from './Viewer.svelte';
   import { size } from '../downloads/jobs';
   import { t } from '../text/catalog';
   import { describe, labels, sites } from '../text/search';
   import { canOpen, MediaPages, removalTargets } from './model';
 
-  let { api, close }: { api: Client; close: () => void } = $props();
+  let { api, close, permanent }: { api: Client; permanent: boolean; close: () => void } = $props();
   let dialog: HTMLDialogElement;
   let search = $state<HTMLInputElement>();
   let list = $state<HTMLDivElement>();
@@ -37,6 +39,16 @@
     else if (action === 'previous' || action === 'next') void move(action === 'next' ? 1 : -1);
   }
   let expanded = $state(false);
+  $effect(() => {
+    if (!expanded) return;
+    return () => {
+      void tick().then(() => {
+        const card = list?.querySelector<HTMLButtonElement>('[aria-pressed=true]');
+        card?.focus({ preventScroll: true });
+        card?.scrollIntoView({ block: 'nearest' });
+      });
+    };
+  });
   let index = $derived(page.entries.findIndex((row) => row.id === selected));
 
   async function move(delta: number) {
@@ -72,13 +84,6 @@
     if (['ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight'].includes(event.key)) {
       event.preventDefault();
       void move(['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1);
-    } else if (
-      event.key === 'Enter' &&
-      event.target instanceof Element &&
-      event.target.classList.contains('file')
-    ) {
-      event.preventDefault();
-      expanded = true;
     }
   }
 
@@ -346,7 +351,7 @@
     <div class="body">
       <div class="files" bind:this={list} aria-busy={loading}>
         {#each page.entries as row (row.id)}
-          <div class="row">
+          <div class="tile">
             <input
               type="checkbox"
               aria-label={t('media.select', { name: row.name })}
@@ -368,16 +373,23 @@
                 }
               }}
               aria-pressed={selected === row.id}
-              onclick={() => (selected = row.id)}
-              ondblclick={() => {
+              onclick={() => {
                 selected = row.id;
-                expanded = true;
+                expanded = canOpen(row);
               }}
               title={row.path}
             >
+              <span class="thumbnail">
+                {#if canOpen(row)}
+                  <canvas aria-hidden="true" use:thumbnail={{ api, row }}></canvas>
+                  <span class="fallback">{row.name.split('.').at(-1)?.toUpperCase()}</span>
+                  <span class="movie">{t('search.video')}</span>
+                {/if}
+              </span>
               <strong>{row.name}</strong>
-              <span class="format">{row.name.split('.').at(-1)?.toUpperCase()}</span>
-              <span>{sites[row.post.site]} #{row.post.number} · {size(row.bytes)}</span>
+              <span class="caption">
+                {sites[row.post.site]} #{row.post.number} · {size(row.bytes)}
+              </span>
               {#if !canOpen(row)}<small>{t(`media.${row.status}`)}</small>{/if}
             </button>
           </div>
@@ -394,6 +406,7 @@
         <aside>
           <Viewer
             bind:this={viewer}
+            {permanent}
             {api}
             {file}
             {index}
@@ -422,14 +435,7 @@
             </footer>
             {#if file.tags.length}
               <strong>{t('imageTags')}</strong>
-              <div class="tags">
-                {#each file.tags as tag}<button
-                    title={t('media.filter')}
-                    onclick={() => filter(tag)}
-                  >
-                    {tag}
-                  </button>{/each}
-              </div>
+              <PostTags tags={file.tags} tagClick={filter} wrap />
             {/if}
           </section>
         </aside>
@@ -457,8 +463,7 @@
   }
   header,
   .tools,
-  footer,
-  .tags {
+  footer {
     display: flex;
     gap: 0.6rem;
     align-items: center;
@@ -505,19 +510,21 @@
     opacity: 0.55;
     cursor: default;
   }
-  .row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0.45rem;
-    align-items: center;
+  .tile {
+    position: relative;
+    min-width: 0;
   }
-  .row input {
+  .tile input {
+    position: absolute;
+    inset: 0.35rem auto auto 0.35rem;
+    z-index: 1;
     width: 1.15rem;
     height: 1.15rem;
     accent-color: var(--accent);
+    outline: 2px solid var(--surface);
     cursor: pointer;
   }
-  .row:has(:checked) .file {
+  .tile:has(:checked) .file {
     border-color: var(--accent);
   }
   .removal {
@@ -553,7 +560,7 @@
   }
   .body {
     display: grid;
-    grid-template-columns: minmax(15rem, 34%) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);
     flex: 1;
     min-height: 0;
   }
@@ -563,9 +570,12 @@
     overflow: auto;
   }
   .files {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    align-content: start;
+    gap: 0.4rem;
     padding: 0.4rem 0.8rem 0.4rem 0.4rem;
   }
-  .file,
   label {
     display: grid;
     gap: 0.3rem;
@@ -596,23 +606,70 @@
     max-height: 15rem;
     user-select: text;
   }
-  .file {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .file span:not(.format),
-  .file small {
+  .files > p,
+  .files > button {
     grid-column: 1/-1;
   }
-  .format {
-    font-size: var(--text-sm);
-    letter-spacing: 0.03em;
+  .file {
+    display: grid;
+    width: 100%;
+    padding: 0;
+    border-radius: 0;
+    text-align: left;
+    overflow: hidden;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+    padding-bottom: 0.4rem;
   }
-  .tags button {
-    color: var(--tag-general);
-    min-height: 0;
-    padding: 0.22rem 0.48rem;
-    border-radius: var(--radius-sm);
+  .thumbnail {
+    aspect-ratio: 1;
+    width: 100%;
+    display: grid;
+    place-items: center;
+    position: relative;
+    background: var(--canvas);
+  }
+  canvas {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .fallback,
+  .movie {
+    display: none;
+  }
+  canvas:global([data-ready='false']) ~ .fallback {
+    display: block;
+  }
+  canvas:global([data-video='true']) ~ .movie {
+    position: absolute;
+    bottom: 0.35rem;
+    right: 0.35rem;
+    display: block;
+    font-size: var(--text-sm);
+    color: var(--text);
+    background: var(--surface);
+    padding: 0.15rem 0.4rem;
+  }
+  .file strong,
+  .file small,
+  .caption {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline: 0.45rem;
+    font-size: var(--text-sm);
+  }
+  .file small {
+    grid-area: 1/1;
+    z-index: 1;
+    align-self: center;
+    white-space: normal;
+    text-align: center;
+  }
+  .thumbnail {
+    grid-area: 1/1;
   }
   .expanded[open] {
     max-width: none;
@@ -645,9 +702,6 @@
   small,
   [role='alert'] {
     color: var(--error);
-  }
-  .tags {
-    gap: 0.4rem 0.8rem;
   }
   @media (max-width: 42rem) {
     .body {

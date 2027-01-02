@@ -8,6 +8,7 @@
 
   let {
     api,
+    permanent,
     file,
     index,
     count,
@@ -16,6 +17,7 @@
     expanded = $bindable(),
   }: {
     api: Client;
+    permanent: boolean;
     file: LocalMediaEntry;
     index: number;
     count: number;
@@ -37,6 +39,39 @@
     return selection === key;
   }
   let paused = $state(true);
+  let idle = $state(false);
+  let hover = $state(false);
+  let dragging = $state(false);
+  let seeking = $state(false);
+  let activity = $state(0);
+  function wake() {
+    activity++;
+    idle = false;
+  }
+  $effect(() => {
+    activity;
+    const player = video;
+    idle = false;
+    if (!player || permanent || paused || seeking || hover || dragging) return;
+    const timer = setTimeout(() => {
+      idle = true;
+    }, 2500);
+    return () => clearTimeout(timer);
+  });
+  function interact(node: HTMLElement) {
+    node.addEventListener('pointermove', wake);
+    node.addEventListener('pointerenter', wake);
+    node.addEventListener('pointerdown', wake);
+    node.addEventListener('keydown', wake);
+    return {
+      destroy() {
+        node.removeEventListener('pointermove', wake);
+        node.removeEventListener('pointerenter', wake);
+        node.removeEventListener('pointerdown', wake);
+        node.removeEventListener('keydown', wake);
+      },
+    };
+  }
   let volume = $state(0.7);
   let muted = $state(false);
   let position = $state(0);
@@ -63,6 +98,7 @@
     naturalWidth = naturalHeight = 0;
     position = duration = 0;
     paused = true;
+    seeking = hover = dragging = false;
     reset();
     if (canOpen(entry)) {
       void api
@@ -199,8 +235,13 @@
   }
 </script>
 
-<svelte:window onkeydown={key} />
-<div class="viewer">
+<svelte:window
+  onkeydown={key}
+  onpointerup={() => (dragging = false)}
+  onpointercancel={() => (dragging = false)}
+  onblur={() => (dragging = false)}
+/>
+<div class="viewer" use:interact>
   <div bind:this={stage} class="stage" bind:clientWidth={width} bind:clientHeight={height}>
     {#if !canOpen(file)}<span>{t(`media.${file.status}`)}</span>
     {:else if failed || source === null}<span role="alert">{t('media.decode')}</span>
@@ -214,6 +255,11 @@
           src={source.uri}
           preload="metadata"
           playsinline
+          ondblclick={(e) => {
+            if (e.button === 0) expanded = !expanded;
+          }}
+          onseeking={() => (seeking = true)}
+          onseeked={() => (seeking = false)}
           bind:paused
           bind:currentTime={position}
           bind:duration
@@ -232,9 +278,8 @@
         onclick={(e) => {
           if (e.detail === 0) expanded = !expanded;
         }}
-        ondblclick={() => {
-          if (zoom === undefined) magnify(fit === 1 ? 2 : 1);
-          else reset();
+        ondblclick={(e) => {
+          if (e.button === 0) expanded = !expanded;
         }}
         onwheel={wheel}
         onpointerdown={(e) => {
@@ -266,44 +311,54 @@
         />
       </button>
     {/if}
-  </div>
-  {#if source?.video && !native && !failed}
-    <div class="transport">
-      <button
-        onclick={play}
-        aria-label={t(paused ? 'media.play' : 'media.pause')}
-        title={t(paused ? 'media.play' : 'media.pause')}
+    {#if source?.video && !native && !failed}
+      <div
+        class="transport"
+        class:idle
+        role="group"
+        aria-label={t('video')}
+        onpointerenter={() => (hover = true)}
+        onpointerleave={() => (hover = false)}
+        onpointerdown={() => (dragging = true)}
+        onfocusin={wake}
+        onfocusout={wake}
       >
-        {paused ? '▶' : 'Ⅱ'}
-      </button>
-      <span>{time(position)}</span>
-      <input
-        type="range"
-        class="timeline"
-        aria-label={t('media.seek')}
-        min="0"
-        max={Number.isFinite(duration) ? duration : 0}
-        step="0.1"
-        value={position}
-        oninput={(e) => (position = e.currentTarget.valueAsNumber)}
-      />
-      <span>{time(duration)}</span>
-      <button aria-pressed={muted} onclick={() => (muted = !muted)}>{t('videoMute')}</button>
-      <input
-        type="range"
-        class="volume"
-        aria-label={t('media.volume')}
-        min="0"
-        max="1"
-        step="0.01"
-        value={muted ? 0 : volume}
-        oninput={(e) => {
-          muted = false;
-          volume = e.currentTarget.valueAsNumber;
-        }}
-      />
-    </div>
-  {/if}
+        <button
+          onclick={play}
+          aria-label={t(paused ? 'media.play' : 'media.pause')}
+          title={t(paused ? 'media.play' : 'media.pause')}
+        >
+          {paused ? '▶' : 'Ⅱ'}
+        </button>
+        <span>{time(position)}</span>
+        <input
+          type="range"
+          class="timeline"
+          aria-label={t('media.seek')}
+          min="0"
+          max={Number.isFinite(duration) ? duration : 0}
+          step="0.1"
+          value={position}
+          oninput={(e) => (position = e.currentTarget.valueAsNumber)}
+        />
+        <span>{time(duration)}</span>
+        <button aria-pressed={muted} onclick={() => (muted = !muted)}>{t('videoMute')}</button>
+        <input
+          type="range"
+          class="volume"
+          aria-label={t('media.volume')}
+          min="0"
+          max="1"
+          step="0.01"
+          value={muted ? 0 : volume}
+          oninput={(e) => {
+            muted = false;
+            volume = e.currentTarget.valueAsNumber;
+          }}
+        />
+      </div>
+    {/if}
+  </div>
   <div class="controls">
     <button
       disabled={index <= 0}
@@ -404,7 +459,7 @@
     padding: 0;
     touch-action: none;
     border: 0;
-    cursor: zoom-in;
+    cursor: pointer;
     background: transparent;
     outline-offset: -3px;
   }
@@ -440,7 +495,15 @@
     color: var(--accent);
   }
   .transport {
-    border-bottom: 1px solid var(--border);
+    position: absolute;
+    inset: auto 0 0;
+    background: var(--surface);
+    color: var(--text);
+    border-top: 1px solid var(--border);
+  }
+  .transport.idle:not(:has(:focus-visible)):not(:hover) {
+    opacity: 0;
+    pointer-events: none;
   }
   input {
     accent-color: var(--accent);

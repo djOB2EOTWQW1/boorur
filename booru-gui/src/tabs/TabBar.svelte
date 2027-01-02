@@ -2,7 +2,6 @@
   import type { Entry } from '../bridge/types';
   import type { Operation } from './model';
   import { t } from '../text/catalog';
-  import Lock from './Lock.svelte';
   let {
     entries,
     current,
@@ -65,7 +64,7 @@
           title={title(item)}
           onclick={() => command('activate', item.key)}
         >
-          {#if item.private}<Lock />{/if}<span>{title(item)}</span>
+          <span>{title(item)}</span>
         </button>
         <button aria-label={t('closeTab')} onclick={() => command('close', item.key)}>×</button>
       </div>
@@ -98,7 +97,7 @@
             command('activate', item.key);
           }}
         >
-          {#if item.private}<Lock />{/if}{title(item)}
+          {title(item)}
         </button>
       {/each}
     </div>
