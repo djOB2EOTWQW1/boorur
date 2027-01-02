@@ -49,7 +49,7 @@ impl Registry {
 
     pub fn local_tile(
         &mut self,
-        grant: super::local_stream::Grant,
+        mut grant: super::local_stream::Grant,
     ) -> Result<(String, String, bool)> {
         if self.tiles.len() >= 8 {
             return Err(Error::PreviewCapacity);
@@ -57,6 +57,7 @@ impl Registry {
         let key = grant.key.clone();
         let uri = preview_uri(&format!("media/{key}"));
         let video = grant.video();
+        grant.poster = video && cfg!(target_os = "linux");
         self.tiles.insert(key.clone(), Arc::new(grant));
         Ok((key, uri, video))
     }

@@ -89,6 +89,47 @@ pub mod animation;
 mod worker;
 pub use worker::{Controls, Input, Transport, Update};
 
+// Render one muted frame through the same verified stream as the local viewer.
+// This runs on the URI worker, outside the session and database locks.
+pub(crate) fn poster(
+    file: &booru_storage::LocalMediaFile,
+    cancelled: impl Fn() -> bool,
+) -> Option<Vec<u8>> {
+    use std::time::{Duration, Instant};
+    let mut player = mpv::Player::new(Default::default()).ok()?;
+    player.init_render().ok()?;
+    player.command(&[c"set", c"aid", c"no"]).ok()?;
+    player.open_stream(Stream::local(file.clone()).ok()?).ok()?;
+    let mut clocks = mpv::Clocks::default();
+    let start = Instant::now();
+    const SIDE: usize = 320;
+    let mut pixels = vec![0; SIDE * SIDE * 4];
+    while !cancelled() && start.elapsed() < Duration::from_secs(3) {
+        player.poll(&mut clocks).ok()?;
+        if player.dirty() {
+            player
+                .draw_sw(SIDE as i32, SIDE as i32, SIDE * 4, &mut pixels)
+                .ok()?;
+            if clocks.position.is_some() {
+                for pixel in pixels.as_chunks_mut::<4>().0 {
+                    if cfg!(target_endian = "little") {
+                        pixel.swap(0, 2);
+                    } else {
+                        pixel.rotate_left(1);
+                    }
+                    pixel[3] = 255;
+                }
+                let image = image::RgbaImage::from_raw(SIDE as u32, SIDE as u32, pixels)?;
+                let mut out = std::io::Cursor::new(Vec::new());
+                image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+                return Some(out.into_inner());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    None
+}
+
 mod stream;
 pub use stream::Stream;
 

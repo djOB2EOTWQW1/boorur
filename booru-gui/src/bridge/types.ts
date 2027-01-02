@@ -396,7 +396,7 @@ type Operations = {
   local_media_list: [{ query: string; before?: string }, MediaPage];
   local_media_preview: [
     { id: string; binding: string },
-    { key: string; uri: string; video: boolean },
+    { key: string; uri: string; video: boolean; poster: boolean },
   ];
   local_media_release: [{ key: string }, null];
   local_media_view: [{ id: string | null }, { uri: string; video: boolean } | null];

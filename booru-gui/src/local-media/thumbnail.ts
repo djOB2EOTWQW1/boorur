@@ -83,7 +83,7 @@ export function thumbnail(
       try {
         if (signal.aborted) return;
         canvas.dataset.video = String(grant.video);
-        await frame(canvas, grant, signal);
+        await frame(canvas, { uri: grant.uri, video: grant.video && !grant.poster }, signal);
         if (!signal.aborted) canvas.dataset.ready = 'true';
       } finally {
         await api.localMedia({ op: 'local_media_release', key: grant.key });

@@ -18,6 +18,7 @@ pub(super) struct Grant {
     pub key: String,
     pub(super) file: LocalMediaFile,
     mime: &'static str,
+    pub(super) poster: bool,
     revoked: AtomicBool,
 }
 
@@ -48,6 +49,7 @@ impl Grant {
             key: format!("{:032x}", u128::from_be_bytes(nonce)),
             file,
             mime,
+            poster: false,
             revoked: AtomicBool::new(false),
         })
     }
@@ -97,6 +99,22 @@ pub(super) fn respond(grant: Option<Arc<Grant>>, request: &Request<Vec<u8>>) -> 
     let Some(grant) = grant else {
         return response.status(404).body(vec![]).unwrap();
     };
+    #[cfg(target_os = "linux")]
+    if grant.poster {
+        let cancelled = || grant.revoked.load(Ordering::Acquire);
+        let response = response.header(header::CONTENT_TYPE, "image/png");
+        if request.method() == Method::HEAD {
+            return response.body(vec![]).unwrap();
+        }
+        if !cancelled()
+            && let Some(png) = crate::playback::poster(&grant.file, cancelled)
+            && !cancelled()
+            && grant.file.open_matching().is_ok()
+        {
+            return response.body(png).unwrap();
+        }
+        return response.status(404).body(vec![]).unwrap();
+    }
     let size = grant.file.size;
     let head = request.method() == Method::HEAD;
     let mut response = response
@@ -136,6 +154,33 @@ pub(super) fn respond(grant: Option<Arc<Grant>>, request: &Request<Vec<u8>>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires libmpv"]
+    fn local_video_poster_uses_verified_file_and_revocable_png() {
+        use std::io::Write;
+        let mut movie = tempfile::NamedTempFile::new().unwrap();
+        movie
+            .write_all(include_bytes!("samples/playback.webm"))
+            .unwrap();
+        let file = LocalMediaFile::capture(movie.path().into(), movie.as_file()).unwrap();
+        let mut grant = Grant::new(file).unwrap();
+        grant.poster = true;
+        let grant = Arc::new(grant);
+        let read = || {
+            respond(
+                Some(grant.clone()),
+                &Request::get("/").body(vec![]).unwrap(),
+            )
+        };
+        let reply = read();
+        assert_eq!(reply.status(), 200);
+        assert_eq!(reply.headers()[header::CONTENT_TYPE], "image/png");
+        let image = image::load_from_memory(reply.body()).unwrap().to_rgb8();
+        assert!(image.as_raw().iter().any(|&v| v > 32));
+        grant.revoke();
+        assert_eq!(read().status(), 404);
+    }
     #[test]
     fn large_movie_supports_seeking_and_revocation() {
         let mut movie = tempfile::Builder::new().suffix(".webm").tempfile().unwrap();

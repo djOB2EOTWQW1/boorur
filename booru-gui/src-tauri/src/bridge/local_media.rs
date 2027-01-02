@@ -341,7 +341,7 @@ impl Bridge {
                 self.with_client(client, |s| {
                     s.check_media(revision)?;
                     let (key, uri, video) = s.previews.lock().unwrap().local_tile(grant)?;
-                    Ok(Reply::Library(json!({"key":key,"uri":uri,"video":video})))
+                    Ok(Reply::Library(json!({"key":key,"uri":uri,"video":video, "poster":video && cfg!(target_os="linux")})))
                 })?
             }
             Command::LocalMediaView { id: Some(key) } => {
